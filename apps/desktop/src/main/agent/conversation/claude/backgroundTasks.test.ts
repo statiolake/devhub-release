@@ -688,7 +688,7 @@ describe("what works in the background", () => {
 		expect(statusOf(adapter)).toBe("idle");
 	});
 
-	it("names a subagent's task and a workflow's by DevHub's names, and any other kind by the CLI's own", () => {
+	it("names a subagent's task and a workflow's by DevHub's names, and any other kind as other", () => {
 		const adapter = inTurn();
 		adapter.received(
 			listed(
@@ -702,7 +702,7 @@ describe("what works in the background", () => {
 		).toEqual([
 			["a1", "subagent"],
 			["w1", "workflow"],
-			["m1", "monitor"],
+			["m1", "other"],
 		]);
 	});
 
@@ -860,7 +860,7 @@ describe("what works in the background", () => {
 			}),
 		);
 		expect(adapter.transcript.backgroundTasks).toMatchObject([
-			{ id: "b1", kind: "task", title: "x" },
+			{ id: "b1", kind: "other", title: "x" },
 			{ id: "w1", title: "w1" },
 		]);
 		expect(skippedLines(adapter)).toEqual([]);

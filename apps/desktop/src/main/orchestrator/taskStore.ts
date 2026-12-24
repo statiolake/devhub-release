@@ -34,14 +34,19 @@
  * to one open task at most), writes and tells.
  */
 
-import { type Plan } from "../../model/plan.js";
-import { type PictureSubject } from "./personPictures.js";
+import {
+	type PictureSubject,
+	picturesOf,
+	SUBJECT_FOLDER,
+} from "./personPictures.js";
 import type { SessionId, AgentId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { SuppressedEvent } from "../../model/escalationKinds.js";
 import type { FailedAct } from "../../model/failedAct.js";
 import { sameCondition, type Condition } from "../../model/condition.js";
 import {
+	taskMark,
+	gateMark,
 	type TaskIdOrNone,
 	type GateId,
 	type TaskId,
@@ -51,7 +56,6 @@ import {
 	troubleId,
 	escalationId,
 } from "../../model/orchestrationIds.js";
-import { isGateRef } from "../../model/plan.js";
 import {
 	type Numbered,
 	ARCHIVE_FILE,
@@ -115,6 +119,7 @@ import {
 	type TaskAgent,
 	type TaskAgentPick,
 	type TaskAgentPlace,
+	onePrimary,
 } from "../../model/taskAgents.js";
 import {
 	completeTask,
@@ -148,6 +153,9 @@ import {
 import { troubleOn, type Trouble } from "../../model/troubles.js";
 import type { ItemChange } from "../../model/gateTerms.js";
 import {
+	refWords,
+	type Plan,
+	isGateRef,
 	PlanError,
 	isTaskRef,
 	refId,
@@ -238,19 +246,19 @@ class DuplicateTask extends Refusal {
 		readonly link: string,
 	) {
 		super(
-			`${link} はもう %${String(existing.id)} 「${existing.title}」 のものです。開いたタスクは Issue に 1 つです。%${String(existing.id)} で作業するか (agent new --task ${String(existing.id)} … / issue assign <url> --task ${String(existing.id)} …)、先にそれを捨ててください (task drop ${String(existing.id)})。何も作っていません。`,
+			`${link} はもう ${taskMark(existing.id)} 「${existing.title}」 のものです。開いたタスクは Issue に 1 つです。${taskMark(existing.id)} で作業するか (agent new --task ${String(existing.id)} … / issue assign <url> --task ${String(existing.id)} …)、先にそれを捨ててください (task drop ${String(existing.id)})。何も作っていません。`,
 			`${link} はもう「${existing.title}」のタスクのものです。開いたタスクは Issue に 1 つです。そのタスクで作業するか、先にそれを捨ててください。何も作っていません。`,
 		);
 	}
 }
 
 /** What is asked of a board that is off: its file is a newer DevHub's, and what is in it is not this one's to add to. */
-class TasksOff extends Refusal {
+export class TasksOff extends Refusal {
 	override readonly name = "TasksOff";
 	constructor(path: string) {
 		super(
-			`${path} はこの DevHub より新しい DevHub が書いたものなので、この DevHub ではタスク機能を止めています。タスク、エスカレーション、困りごと、ゲート、教訓は作れません。何も作っていません。待っても、もう一度試しても変わりません。使えるようにするには、使っている人がその DevHub に更新して起動します。必要なら、会話でそう伝えてください。`,
-			`この DevHub より新しい DevHub が書いたタスクの記録があるため、タスク機能を止めています。何も作っていません。その DevHub に更新して起動すると使えます。`,
+			`${path} はこの DevHub より新しい DevHub が書いたものなので、この DevHub ではタスク機能を止めています。タスク、エスカレーション、困りごと、ゲート、教訓は、読むことも作ることもできません (ないという意味ではありません)。何も変えていません。待っても、もう一度試しても変わりません。使えるようにするには、使っている人がその DevHub に更新して起動します。必要なら、会話でそう伝えてください。`,
+			`この DevHub より新しい DevHub が書いたタスクの記録があるため、タスク機能を止めています。何も変えていません。その DevHub に更新して起動すると使えます。`,
 		);
 	}
 }
@@ -260,6 +268,31 @@ const holdsWork = (file: TasksFile): boolean =>
 	[file.tasks, file.escalations, file.troubles, file.gates, file.lessons].some(
 		(list) => list.length > 0,
 	);
+
+/**
+ * `file`, what it numbers next past every folder there is of a task or an
+ * escalation: one made after a file that did not read is never given the
+ * folder of one that was in it.
+ */
+function pastFolders(
+	file: TasksFile,
+	folder: string,
+	io: TaskStoreIo,
+): TasksFile {
+	const past = (kind: PictureSubject["kind"], next: number) =>
+		Math.max(
+			next,
+			...io
+				.names(picturesOf(folder, kind))
+				.filter((name) => SUBJECT_FOLDER.test(name))
+				.map((name) => Number(name) + 1),
+		);
+	return {
+		...file,
+		nextTask: past("task", file.nextTask),
+		nextEscalation: past("escalation", file.nextEscalation),
+	};
+}
 
 export class TaskStore {
 	#file: TasksFile;
@@ -278,14 +311,18 @@ export class TaskStore {
 	#lost = false;
 	#off: TasksOff | undefined;
 
-	/** Its file is a newer DevHub's: it is empty, and nothing is made in it (`TasksOff`). */
-	get off(): boolean {
-		return this.#off !== undefined;
+	/**
+	 * Why it is off, if it is: its file is a newer DevHub's. It is empty then,
+	 * which says nothing of what tasks there are, and nothing is made in it.
+	 */
+	get off(): Refusal | undefined {
+		return this.#off;
 	}
 
 	/**
-	 * Its file did not read: this run began empty, so
-	 * that no task holds something says nothing of whether one did.
+	 * Its file did not read, or some of its records: what this run began with
+	 * is not all there was, so that no task holds something says nothing of
+	 * whether one did.
 	 */
 	get lost(): boolean {
 		return this.#lost;
@@ -378,6 +415,7 @@ export class TaskStore {
 					: recordsUnread(path, setAside, copy ?? `${path}.${copyAs}`);
 			const changed = said.length > 0;
 			const store = new TaskStore(path, io, file);
+			store.#lost = setAside !== undefined;
 			if (changed) {
 				try {
 					if (copyAs !== undefined) copy = io.keepAside(path, copyAs);
@@ -441,7 +479,11 @@ export class TaskStore {
 			// Whatever reading it threw, it does not read. Never moved
 			// before: it is there to move aside.
 			const aside = io.setAside(path);
-			const store = new TaskStore(path, io, EMPTY_TASKS);
+			const store = new TaskStore(
+				path,
+				io,
+				pastFolders(EMPTY_TASKS, folder, io),
+			);
 			store.#lost = true;
 			return {
 				store,
@@ -473,35 +515,33 @@ export class TaskStore {
 	} {
 		const store = new TaskStore(path, io, EMPTY_TASKS);
 		const converted = convertOldFiles(folder, io, now, (file) => {
-			store.#commit(file);
+			store.#commit(pastFolders(file, folder, io));
 			store.flush();
 		});
+		store.#lost =
+			converted?.setAside !== undefined || converted?.unread !== undefined;
 		return converted === undefined
 			? { store, refused: undefined }
 			: {
 					store,
-					refused: bothSaid(
-						converted.setAside === undefined
-							? undefined
-							: recordsUnread(
-									converted.setAside.path,
-									converted.setAside.records,
-									converted.setAside.copy,
-								),
+					refused: [
+						...converted.setAside.map(({ path, records, copy }) =>
+							recordsUnread(path, records, copy),
+						),
 						converted.unread === undefined
 							? undefined
 							: {
 									summary: `以前の Orchestrator のファイルを読めませんでした（${converted.unread.join("、")}）。`,
 									detail: `その内容はタスクに含まれていません。元のファイルは ${folder} に、名前の末尾に .migrated を付けて残しました。DevHub はこのまま使えます。`,
 								},
-					),
+					].reduce(bothSaid, undefined),
 					migrated: converted.said,
 				};
 	}
 
 	// --- reading -----------------------------------------------------------------
 
-	/** The tasks it holds: the open ones, and a done one an open node still reads. */
+	/** The tasks it holds: the open ones (`settled`). */
 	tasks(): readonly Task[] {
 		return this.#file.tasks;
 	}
@@ -1034,7 +1074,7 @@ export class TaskStore {
 		}
 		if (task.done !== undefined)
 			throw new PlanError(
-				`%${String(id)} は完了しています。固定するものはありません。`,
+				`${taskMark(id)} は完了しています。固定するものはありません。`,
 			);
 		if (task.pinned === true) return;
 		this.#replace({ ...task, pinned: true });
@@ -1090,7 +1130,7 @@ export class TaskStore {
 		for (const edge of requested)
 			if (letGo(edge.to))
 				throw new PlanError(
-					`%${String(refId(edge.to))} は完了しています。もうその前には何も置けません。`,
+					`${refWords(edge.to)} は完了しています。もうその前には何も置けません。`,
 				);
 		const edges = requested.filter((edge) => !letGo(edge.from));
 		if (edges.length === 0) return base;
@@ -1158,10 +1198,10 @@ export class TaskStore {
 			);
 			throw new PlanError(
 				emptied?.how !== undefined
-					? `gate=${String(id)} は満たされ (${emptied.how})、消しました。満たされたゲートは何も止めません。また待つなら新しいゲートを付けてください (task gate new)。`
+					? `${gateMark(id)} は満たされ (${emptied.how})、消しました。満たされたゲートは何も止めません。また待つなら新しいゲートを付けてください (task gate new)。`
 					: emptied !== undefined
-						? `gate=${String(id)} 「${emptied.words}」 は空になったので消しました。何も止めていませんでした (後のものが完了したか、もう後にありません)。また待つなら新しいゲートを付けてください (task gate new)。`
-						: `gate=${String(id)} はありません。'devhub --tell task plan' で確かめてください。`,
+						? `${gateMark(id)} 「${emptied.words}」 は空になったので消しました。何も止めていませんでした (後のものが完了したか、もう後にありません)。また待つなら新しいゲートを付けてください (task gate new)。`
+						: `${gateMark(id)} はありません。'devhub --tell task plan' で確かめてください。`,
 			);
 		}
 		return found;
@@ -1284,10 +1324,7 @@ export class TaskStore {
 		/** `primary` takes one agent alone (`Task.primary`). */
 		role: TaskRole,
 	): Task {
-		if (role === "primary" && agents.length !== 1)
-			throw new Refusal(
-				`タスクの主担当は 1 体です。--primary で付けるのは 1 体にし (${String(agents.length)} 体渡されました)、ほかは --secondary で付けてください。`,
-			);
+		onePrimary(agents, role);
 		let bound = this.requireTask(id);
 		for (const agent of agents) bound = bindAgent(bound, agent, now, role);
 		return this.#onTask(bound, new Set(agents.map((one) => one.agentId)), now);
@@ -1320,7 +1357,7 @@ export class TaskStore {
 	 * was on (an agent works on one task at a time; a done task keeps it, as
 	 * the work's history) — its primary there with it (`unbindAgent`).
 	 */
-	#onTask(bound: Task, ids: ReadonlySet<string>, now: number): Task {
+	#onTask(bound: Task, ids: ReadonlySet<AgentId>, now: number): Task {
 		const tasks = this.#file.tasks.map((one) => {
 			if (one.id === bound.id) return bound;
 			if (one.done !== undefined) return one;
@@ -1383,11 +1420,11 @@ export class TaskStore {
 		place: (agent: Agent) => TaskAgentPlace,
 		now: number,
 		/** Every Agent open now, followed or not (`recordTakes`'s `isOpen`). */
-		open: ReadonlySet<string>,
+		open: ReadonlySet<AgentId>,
 	): readonly TaskAgent[] {
 		const stopped: TaskAgent[] = [];
-		const byId = new Map<string, Agent>(live.map((one) => [one.id, one]));
-		const isOpen = (id: string) => open.has(id);
+		const byId = new Map<AgentId, Agent>(live.map((one) => [one.id, one]));
+		const isOpen = (id: AgentId) => open.has(id);
 		let changed = false;
 		const tasks = this.#file.tasks.map((task) => {
 			let moved = false;
@@ -1569,7 +1606,7 @@ export class TaskStore {
 			const task = this.task(raise.taskId);
 			if (task === undefined || task.done !== undefined)
 				throw new EscalationError(
-					`%${String(raise.taskId)} は開いていません。DevHub が上げるのは開いている作業についてだけです。`,
+					`${taskMark(raise.taskId)} は開いていません。DevHub が上げるのは開いている作業についてだけです。`,
 				);
 		}
 		const standing = standingFor(this.#file, raise.condition);
@@ -1889,15 +1926,15 @@ export class TaskStore {
 
 	/**
 	 * Whether the folder of a task or an escalation is still held
-	 * (`releaseFolders`): one open or kept, or given its number and not made
-	 * yet. `key` is another once what is held is.
+	 * (`releaseFolders`): let go of only once the archive says that it is over.
+	 * One it does not know (a record that did not read, now or in an earlier
+	 * run) is held for good: whose it was is not known. `key` is another once
+	 * what is held is.
 	 */
 	foldersHeld(): {
 		readonly key: string;
 		readonly holds: (subject: PictureSubject) => boolean;
 	} {
-		// What was there before this run is nobody's to let go of: the file that
-		// names it did not read.
 		if (this.#lost) return { key: "lost", holds: () => true };
 		const { nextTaskId, nextEscalationId } = this;
 		const tasks = new Set<number>(
@@ -1911,9 +1948,10 @@ export class TaskStore {
 		return {
 			key: `${[...tasks].join(",")}|${[...escalations].join(",")}|${String(nextTaskId)}|${String(nextEscalationId)}`,
 			holds: (subject) =>
-				subject.kind === "task"
+				(subject.kind === "task"
 					? subject.id >= nextTaskId || tasks.has(subject.id)
-					: subject.id >= nextEscalationId || escalations.has(subject.id),
+					: subject.id >= nextEscalationId || escalations.has(subject.id)) ||
+				this.#archive.closed(subject) === undefined,
 		};
 	}
 

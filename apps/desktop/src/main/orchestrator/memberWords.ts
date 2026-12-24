@@ -1,9 +1,10 @@
+import { shortId } from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
 import { judge } from "../../model/loop.js";
 import type { Ledger } from "./ledger.js";
 import { memberCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import {
 	pointReferences,
 	sharedNames,
@@ -31,7 +32,6 @@ import { MemberRuns } from "./runBackground.js";
 import type { WriteAt } from "./handover.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
-import { shortId } from "./eventWords.js";
 import type { OrchestratorEvent } from "./events.js";
 import { PictureError, type PictureSubject } from "./personPictures.js";
 import { ForkPool } from "./forks.js";
@@ -168,7 +168,7 @@ export class MemberWords {
 			return false;
 		}
 		if (!words.some((one) => one.from === "person")) return false;
-		const who = `%${String(task.id)}: the person's instruction to ${shortId(agentId)}`;
+		const who = `${taskMark(task.id)}: the person's instruction to ${shortId(agentId)}`;
 		const asked = this.#interrupted.get(agentId);
 		const now = this.ports.now();
 		if (asked === undefined) {
@@ -194,7 +194,7 @@ export class MemberWords {
 						origin: "devhub",
 						condition: memberCondition("interrupt_failed", task.id, agentId),
 						reason: why,
-						title: `%${String(task.id)} のメンバーのターンを人の指示のために止められなかった`,
+						title: `${taskMark(task.id)} のメンバーのターンを人の指示のために止められなかった`,
 						markdown: [
 							`DevHub は人の指示のためにメンバー ${shortId(agentId)} のターンを止めようとして失敗した: ${why.shown}`,
 							"指示はメンバーの次の入力点で届く。",
@@ -274,7 +274,7 @@ export class MemberWords {
 			if (now === undefined) return false;
 			if (still !== undefined && !still()) {
 				this.ports.host.log(
-					`[loop] %${String(id)}: ${field} to ${shortId(agentId)} dropped: its event is no longer the one in flight`,
+					`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} dropped: its event is no longer the one in flight`,
 				);
 				return true;
 			}
@@ -290,7 +290,7 @@ export class MemberWords {
 						: undefined;
 			if (why === undefined) return false;
 			this.ports.host.log(
-				`[loop] %${String(id)}: ${field} to ${shortId(agentId)} dropped: ${why}`,
+				`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} dropped: ${why}`,
 			);
 			return true;
 		};
@@ -313,7 +313,7 @@ export class MemberWords {
 				)?.id === agentId
 			) {
 				this.ports.host.log(
-					`[loop] %${String(id)}: ${field} to ${shortId(agentId)} held: the member stands stopped`,
+					`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} held: the member stands stopped`,
 				);
 				return Promise.resolve(false);
 			}
@@ -338,7 +338,7 @@ export class MemberWords {
 							bothRead("相手のエージェントが受け取る前に終わった"),
 						);
 						this.ports.host.log(
-							`[loop] %${String(id)}: ${field} to ${shortId(agentId)} not taken (the agent ended first)`,
+							`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} not taken (the agent ended first)`,
 						);
 						this.ports.publish();
 						return false;
@@ -349,7 +349,7 @@ export class MemberWords {
 						// The person took them out of the member's conversation: said
 						// again, they would only be taken out again.
 						this.ports.host.log(
-							`[loop] %${String(id)}: ${field} to ${shortId(agentId)} taken back by the person before it was sent: not said again`,
+							`[loop] ${taskMark(id)}: ${field} to ${shortId(agentId)} taken back by the person before it was sent: not said again`,
 						);
 						delivered();
 						this.ports.publish();
@@ -393,7 +393,7 @@ export class MemberWords {
 			if (holder?.kind === "resumable" && holder.record.agentId === agentId)
 				return false;
 			this.ports.host.log(
-				`[loop] %${String(id)}: ${label} dropped: that member is no longer the one to resume (${holder?.kind ?? "no task"})`,
+				`[loop] ${taskMark(id)}: ${label} dropped: that member is no longer the one to resume (${holder?.kind ?? "no task"})`,
 			);
 			return true;
 		};
@@ -418,7 +418,7 @@ export class MemberWords {
 		// flight is: one refused here is a DevHub bug, said, never dropped.
 		if (!accepted)
 			this.ports.host.log(
-				`[devhub] DevHub bug: %${String(id)}: the loop asked to ${label} while ${this.ports.runs.inFlightStart(id) ?? "a start"} is in flight`,
+				`[devhub] DevHub bug: ${taskMark(id)}: the loop asked to ${label} while ${this.ports.runs.inFlightStart(id) ?? "a start"} is in flight`,
 			);
 	}
 
@@ -457,7 +457,7 @@ export class MemberWords {
 		const other = this.ports.runs.inFlightStart(task);
 		return other === undefined
 			? undefined
-			: `%${String(task)} にはもう始めているもの (${other}) があり、起動したらエージェントを付けます (task show ${String(task)})。別のものを始める前に、待つか止めてください。`;
+			: `${taskMark(task)} にはもう始めているもの (${other}) があり、起動したらエージェントを付けます (task show ${String(task)})。別のものを始める前に、待つか止めてください。`;
 	}
 
 	/**
@@ -472,13 +472,13 @@ export class MemberWords {
 		try {
 			const reply = await start();
 			this.ports.host.log(
-				`[run.start] %${String(id)}: ${what}: ${reply.split("\n")[0] ?? ""}`,
+				`[run.start] ${taskMark(id)}: ${what}: ${reply.split("\n")[0] ?? ""}`,
 			);
 			return true;
 		} catch (error: unknown) {
 			const reason = reasonOf(error);
 			this.ports.host.log(
-				`[run.start] %${String(id)}: ${what} failed: ${reason.message}`,
+				`[run.start] ${taskMark(id)}: ${what} failed: ${reason.message}`,
 			);
 			this.ports.ledger().startFailed(id, what, reason);
 			this.ports.observe();
@@ -508,7 +508,7 @@ export class MemberWords {
 		const task = this.ports.store.task(id);
 		if (task === undefined || task.done !== undefined)
 			throw new Refusal(
-				`%${String(id)} は開いているタスクではありません。指示は開いているタスクに出してください`,
+				`${taskMark(id)} は開いているタスクではありません。指示は開いているタスクに出してください`,
 				"このタスクはもう開いていません。指示は開いているタスクに出してください。",
 			);
 		this.#refuseUnreachable(task.id, {
@@ -667,6 +667,23 @@ export class MemberWords {
 	}
 
 	/**
+	 * The leader's words to Agent `agentId`: where a task holds it, they are
+	 * that task's instruction, the one way for every word to its member; a
+	 * terminal a task holds is refused by the same door (`instructMember`).
+	 * Undefined: no task holds it, and nothing is said. An Agent beside the
+	 * member (a reviewer, a second one) is held by none.
+	 */
+	instructAgent(
+		agentId: AgentId,
+		text: string,
+	): { readonly task: TaskId; readonly reach: TaskHolder["kind"] } | undefined {
+		const held = this.ports.members.taskHeldBy(agentId);
+		return held === undefined
+			? undefined
+			: { task: held.task, reach: this.instructMember(held.task, text) };
+	}
+
+	/**
 	 * The leader's words for task `id`'s member (`agent send` to it): the
 	 * task's `instruction`, sent by the loop, even while it works. Returns
 	 * who holds the task (`Members.holderOf`), as it is: the words are
@@ -806,7 +823,7 @@ export function unreachableRefusal(
 	terminal: { readonly name: string },
 	what: UntoldWords,
 ): string {
-	const task = `%${String(id)}`;
+	const task = taskMark(id);
 	return what.by === "person"
 		? `${task} の${what.what}は届けられません: このタスクの agent (${terminal.name}) はターミナル (TUI) で動いています。伝えることは、そのターミナルに直接入力してください (タスクの指示にはなりません)。DevHub に任せるなら GUI のあるプロファイルで起動し直してください (agent new、task bind)。何も変えていません。`
 		: `${task} の${what.what}は届けられません: このタスクは人がターミナル (TUI) で進めています。リーダーからは何も送らず、人が GUI で起動し直すのを待ってください。何も変えていません。`;

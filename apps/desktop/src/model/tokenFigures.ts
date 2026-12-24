@@ -4,12 +4,34 @@
 
 import type { TokenTotalsWire } from "../ipc/tokenUsage.js";
 
-/** Dollars as the view writes them: $0.004 · $1.23 · $1,234. */
+/** Dollars DevHub counts, at list price: $0.004 · $1.23 · $1,234, wherever they are shown. */
 export function formatCost(dollars: number): string {
   if (dollars === 0) return "$0";
   if (dollars < 0.01) return `$${dollars.toFixed(3)}`;
   if (dollars < 1_000) return `$${dollars.toFixed(2)}`;
   return `$${Math.round(dollars).toLocaleString("en-US")}`;
+}
+
+/** The currency of a bill that names none. */
+export const BILLED_CURRENCY = "USD";
+
+/**
+ * Money a provider bills, in minor units of its currency (cents): always to
+ * the cent, as its bill has it, where DevHub's own count (`formatCost`) is an
+ * estimate.
+ */
+export function formatBilled(
+  minor: number,
+  currency = BILLED_CURRENCY,
+): string {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+    }).format(minor / 100);
+  } catch {
+    return `${(minor / 100).toFixed(2)} ${currency}`;
+  }
 }
 
 /**

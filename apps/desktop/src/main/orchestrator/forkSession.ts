@@ -5,11 +5,13 @@
 
 import type { SessionId } from "../../model/ids.js";
 import {
-	codexForkArgs,
 	forkArgs,
-	forkedCodexThread,
 	forksClaudeSession,
-} from "../agent/conversation/sessionArgs.js";
+} from "../agent/conversation/claude/sessionArgs.js";
+import {
+	codexForkArgs,
+	forkedCodexThread,
+} from "../agent/conversation/codex/sessionArgs.js";
 
 /**
  * A fork's extra arguments: it continues the router's `session` as a new

@@ -4,10 +4,11 @@
  * the file as it was.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { taskId } from "../../model/orchestrationIds.js";
+import { releaseFolders } from "./personPictures.js";
 import { TASKS_FILE, TaskStore } from "./taskStore.js";
 import { folder } from "./taskStore.testKit.js";
 
@@ -76,7 +77,8 @@ describe("a damaged file of an old version", () => {
 			const dir = folder({ [TASKS_FILE]: file });
 			const { store, refused, migrated } = TaskStore.load(dir);
 			expect(store.tasks().map((one) => one.id)).toEqual(kept);
-			expect(store.lost).toBe(false);
+			// What it held is not all known: nothing is judged over by it.
+			expect(store.lost).toBe(true);
 			const copy = join(dir, `${TASKS_FILE}.v${String(file.version)}.migrated`);
 			expect(refused?.summary).toContain(`${String(left.length)} 件`);
 			expect(refused?.detail).toContain(left.join("、"));
@@ -277,5 +279,80 @@ describe("a damaged file of an old version", () => {
 		expect(refused?.summary).toContain("escalations.json");
 		expect(migrated?.join("\n")).toContain("題は 1 行にしてください");
 		expect(existsSync(join(dir, "escalations.json.migrated"))).toBe(true);
+	});
+});
+
+describe("what is on disk of a record that did not read", () => {
+	/** The user data with `file` as its tasks file and a picture in each of `folders`. */
+	const withFolders = (file: unknown, folders: readonly string[]) => {
+		const dir = folder({ [TASKS_FILE]: file });
+		for (const one of folders) {
+			mkdirSync(join(dir, one), { recursive: true });
+			writeFileSync(join(dir, one, "answer-1.png"), "x");
+		}
+		return dir;
+	};
+	/** One start: the store read, `act` done, and the first pass's release. */
+	const start = (dir: string, act: (store: TaskStore) => void = () => {}) => {
+		const { store } = TaskStore.load(dir);
+		act(store);
+		releaseFolders(dir, store.foldersHeld().holds);
+		store.flush();
+		return store;
+	};
+	const escalation = (id: number, on: unknown) => ({
+		id,
+		taskId: on,
+		title: `question ${String(id)}`,
+		question: { markdown: "Which?", at: 5 },
+		links: [],
+		createdAt: 5,
+		origin: "leader",
+		kind: "question",
+	});
+
+	it("is kept when an escalation was set aside, at that start and at every one after", () => {
+		const dir = withFolders(
+			{
+				...v1([
+					{ ...task(1), rev: 1 },
+					{ ...task(2), rev: 1 },
+				]),
+				version: 11,
+				nextEscalation: 9,
+				escalations: [escalation(3, 1.5), escalation(4, 1)],
+			},
+			["escalations/3", "escalations/4", "tasks/1", "tasks/2"],
+		);
+		const there = (one: string) => existsSync(join(dir, one, "answer-1.png"));
+		expect(
+			start(dir)
+				.escalations()
+				.map((one) => one.id),
+		).toEqual([4]);
+		expect(there("escalations/3")).toBe(true);
+		start(dir, (store) => {
+			store.complete(taskId(2), undefined, 10);
+		});
+		start(dir);
+		expect(there("escalations/3")).toBe(true);
+		expect(there("escalations/4")).toBe(true);
+		expect(there("tasks/1")).toBe(true);
+		expect(TaskStore.load(dir).store.lost).toBe(true);
+		// A task known to be done takes its own with it.
+		expect(there("tasks/2")).toBe(false);
+	});
+
+	it("is kept when the whole file did not read, and nothing made since is given its number", () => {
+		const dir = withFolders("{ not json", ["escalations/3", "tasks/2"]);
+		start(dir, (store) => {
+			const made = store.createTask({ title: "new" }, 10);
+			expect(made.id).toBe(3);
+			store.complete(made.id, undefined, 11);
+			expect(store.nextEscalationId).toBe(4);
+		});
+		start(dir);
+		expect(existsSync(join(dir, "escalations/3/answer-1.png"))).toBe(true);
+		expect(existsSync(join(dir, "tasks/2/answer-1.png"))).toBe(true);
 	});
 });

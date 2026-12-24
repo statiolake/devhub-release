@@ -23,7 +23,7 @@ export interface BrowserComment extends ElementPlace {
 	readonly tag: string;
 	readonly text: string;
 	readonly box: Rect;
-	/** What the person wrote about it: "" until they do. */
+	/** What the person wrote about it, all of it, however long: "" until they do. */
 	readonly comment: string;
 	/** The element as it looked when picked: a JPEG of DevHub's, absent when none could be taken. */
 	readonly screenshot?: string;
@@ -44,19 +44,12 @@ export type Unpinned = Exclude<FoundElement["kind"], "drawn">;
 
 /** How many comments one Workspace holds at once: more is refused, said. */
 export const MAX_COMMENTS = 30;
-/** How long one comment's words may be. */
-export const MAX_COMMENT_LENGTH = 4_000;
 
 /** Why a comment could not be added. */
 export function addRefusal(held: number): string | undefined {
 	return held >= MAX_COMMENTS
 		? `This workspace already holds ${String(MAX_COMMENTS)} comments: send them or remove some first.`
 		: undefined;
-}
-
-/** The person's words, as kept: at most `MAX_COMMENT_LENGTH`. */
-export function commentWords(text: string): string {
-	return text.slice(0, MAX_COMMENT_LENGTH);
 }
 
 /** Whether a comment is on the page a tab shows now (the same page: `samePageKey`). */
@@ -148,7 +141,7 @@ function readComment(
 			width: box["width"] as number,
 			height: box["height"] as number,
 		},
-		comment: commentWords(one["comment"] as string),
+		comment: one["comment"] as string,
 		...(typeof one["screenshot"] === "string" &&
 		one["screenshot"] === join(folder, basename(one["screenshot"]))
 			? { screenshot: one["screenshot"] }

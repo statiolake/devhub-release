@@ -1,6 +1,7 @@
 import { AGENT_KIND_NAMES } from "./agentProfile.js";
 import { joined } from "./japaneseSpacing.js";
 import {
+  accountWindows,
   type ExtraUsage,
   type UsageWindow,
   usageWindowWords,
@@ -14,7 +15,7 @@ import {
  * Claude and Codex are profile kinds of their own, and their GUI Agents
  * report the same limits too. Antigravity is not a kind: it is an ACP
  * profile (`kind = "acp"`) whose agent says, in ACP's `initialize`, that it
- * is Antigravity (`main/shell/antigravityUsage.ts`).
+ * is Antigravity (`main/agent/conversation/acp/antigravityUsage.ts`).
  */
 export const LIMITED_CLIS = ["claude", "codex", "antigravity"] as const;
 export type LimitedCli = (typeof LIMITED_CLIS)[number];
@@ -71,4 +72,41 @@ export function planWindowWords(over: {
     ? LIMITED_CLI_NAMES[over.cli as LimitedCli]
     : over.cli;
   return joined(`${cli} の`, usageWindowWords(over.window));
+}
+
+/** A window at or over the threshold: why saving was entered automatically. */
+export interface UsageOver {
+  readonly cli: string;
+  readonly window: string;
+  readonly usedPercent: number;
+  readonly threshold: number;
+  readonly resetsAt?: number;
+}
+
+/**
+ * The window most over `threshold` now, if any: the highest use, in its
+ * current period (one whose reset has passed is the last period's, and says
+ * nothing).
+ */
+export function usageOver(
+  clis: readonly CliLimits[],
+  threshold: number,
+  now: number,
+): UsageOver | undefined {
+  let best: UsageOver | undefined;
+  for (const one of clis)
+    for (const window of accountWindows(one.windows ?? [])) {
+      const used = window.usedPercent;
+      if (used === undefined || used < threshold) continue;
+      if (window.resetsAt !== undefined && window.resetsAt <= now) continue;
+      if (best !== undefined && best.usedPercent >= used) continue;
+      best = {
+        cli: one.cli,
+        window: window.window,
+        usedPercent: used,
+        threshold,
+        ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),
+      };
+    }
+  return best;
 }

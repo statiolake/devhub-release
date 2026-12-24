@@ -10,7 +10,7 @@
  * first is the one read; the others are assumed to share its account.
  * Claude's and Codex's are the profiles of their kind. Antigravity's is the
  * first ACP profile (`kind = "acp"`) whose agent says it is Antigravity in
- * ACP's `initialize` (`agentInfo.name`, `antigravityUsage.ts`): each ACP
+ * ACP's `initialize` (`agentInfo.name`, `acp/antigravityUsage.ts`): each ACP
  * profile is started once per start of DevHub, with its arguments — they
  * are what start its ACP server — sent `initialize` alone, which opens no
  * session, and stopped.
@@ -131,6 +131,7 @@ import {
 	withReason,
 } from "../../model/failure.js";
 import { CLAUDE_USAGE_FLAGS } from "../agent/conversation/claude/argv.js";
+import { APP_SERVER } from "../agent/conversation/codex/argv.js";
 import type { MachineCommand, Runtime } from "../runtime/runtime.js";
 import { acpAgentInfo } from "../agent/conversation/acp/agentInfo.js";
 import type { AcpAgentInfo } from "../agent/conversation/acp/initialize.js";
@@ -143,7 +144,7 @@ import {
 	ANTIGRAVITY_USAGE_SINCE,
 	AntigravityUsageSource,
 	hasUsageCommand,
-} from "./antigravityUsage.js";
+} from "../agent/conversation/acp/antigravityUsage.js";
 import { ANTIGRAVITY_AGENT_NAME } from "../../model/cliDefaults.js";
 import {
 	describeWindow,
@@ -307,6 +308,8 @@ export interface UsageReadersDeps {
 	/** Whether nobody can be looking (`pollCadence.ts`, `nobodyLooking`). */
 	readonly quiet: () => boolean;
 	readonly wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+	/** Which account these read, where the log has readers of more than one. */
+	readonly account?: string;
 	/** Main's log; `console.log` by default. */
 	readonly log?: (line: string) => void;
 	/** The clock; `Date.now` by default. */
@@ -316,7 +319,7 @@ export interface UsageReadersDeps {
 /** What a reader of each CLI runs after the profile's program. */
 const USAGE_ARGS: Readonly<Record<LimitedCli, readonly string[]>> = {
 	claude: CLAUDE_USAGE_FLAGS,
-	codex: ["app-server"],
+	codex: [APP_SERVER],
 	antigravity: ANTIGRAVITY_USAGE_ARGS,
 };
 
@@ -396,7 +399,9 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 	};
 	const start = (cli: LimitedCli, profile: ConfiguredAgentProfile): void => {
 		const say = (line: string) => {
-			log(`[devhub] usage reader ${cli}: ${line}`);
+			log(
+				`[devhub] usage reader ${cli}${deps.account === undefined ? "" : ` (${deps.account})`}: ${line}`,
+			);
 		};
 		let program: string | undefined;
 		// One reading on a process of its own, started for it and stopped

@@ -12,6 +12,7 @@
 
 import { isVisual } from "../types";
 import { defineTextObject } from "../registry";
+import { isBlankLine } from "../text";
 import { TextWalk } from "../textWalk";
 
 export const paragraph = defineTextObject({
@@ -22,7 +23,7 @@ export const paragraph = defineTextObject({
     const include = kind === "around";
     const lines = ctx.buffer.getLineCount();
     const white = (n: number): boolean =>
-      /^[ \t]*$/u.test(ctx.buffer.getLineContent(n));
+      isBlankLine(ctx.buffer.getLineContent(n));
     const walk = new TextWalk(ctx.buffer);
     const startsParagraph = (n: number): boolean => walk.startsParagraph(n);
 

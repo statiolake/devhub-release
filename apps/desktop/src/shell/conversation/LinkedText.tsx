@@ -11,7 +11,8 @@
  * at it.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
+import { textParts } from "../../model/textParts";
 import { IssueLink, useIssueTargets } from "./issueLinks";
 import { PathLink } from "./pathLinks";
 import { RefLink } from "./RefLink";
@@ -33,29 +34,33 @@ export function LinkedText({
     text,
     spans.some((span) => span.kind === "issue"),
   );
-  if (spans.length === 0) return <>{text}</>;
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const span of spans) {
-    if (span.start > at) parts.push(text.slice(at, span.start));
-    const shown = text.slice(span.start, span.end);
-    parts.push(
-      span.kind === "path" ? (
-        <PathLink key={span.start} candidate={span}>
-          {shown}
-        </PathLink>
-      ) : span.kind === "task" || span.kind === "escalation" ? (
-        <RefLink key={span.start} to={span}>
-          {shown}
-        </RefLink>
-      ) : (
-        <IssueLink key={span.start} target={targets.get(span.start)}>
-          {shown}
-        </IssueLink>
-      ),
-    );
-    at = span.end;
-  }
-  if (at < text.length) parts.push(text.slice(at));
-  return <>{parts}</>;
+  return (
+    <>
+      {textParts(text, spans).map((span) => {
+        if (typeof span === "string") return span;
+        const shown = text.slice(span.start, span.end);
+        switch (span.kind) {
+          case "path":
+            return (
+              <PathLink key={span.start} candidate={span}>
+                {shown}
+              </PathLink>
+            );
+          case "task":
+          case "escalation":
+            return (
+              <RefLink key={span.start} to={span}>
+                {shown}
+              </RefLink>
+            );
+          case "issue":
+            return (
+              <IssueLink key={span.start} target={targets.get(span.start)}>
+                {shown}
+              </IssueLink>
+            );
+        }
+      })}
+    </>
+  );
 }

@@ -3,7 +3,7 @@
  * and moving off it (`socketChange.ts`).
  */
 
-import type { PersistedAppState } from "../../model/stateRecord.js";
+import type { BesidesModel } from "../../model/stateRecord.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
 import { activeProfile } from "../../model/profile.js";
@@ -26,7 +26,7 @@ export interface TerminalSocketPorts {
 
 const onSocket =
 	(name: string) =>
-	(tmux: PersistedAppState["tmux"]): PersistedAppState["tmux"] => ({
+	(tmux: BesidesModel["tmux"]): BesidesModel["tmux"] => ({
 		...tmux,
 		effective_socket_name: name,
 	});

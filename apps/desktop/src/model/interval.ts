@@ -1,11 +1,14 @@
 /** An interval as a person writes one: `90s`, `5m`, `1h30m`. */
 
+import { DAY_MS, HOUR_MS, MINUTE_MS } from "./clock.js";
+import { InvariantViolation } from "./invariant.js";
+
 const UNIT_MS = {
   ms: 1,
   s: 1000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 24 * 3_600_000,
+  m: MINUTE_MS,
+  h: HOUR_MS,
+  d: DAY_MS,
 } as const;
 
 /**
@@ -23,9 +26,17 @@ export function parseInterval(text: string): number | undefined {
   return total;
 }
 
+/** The milliseconds of an interval the settings hold: their declaration refused any other text. */
+export function settledInterval(text: string): number {
+  const ms = parseInterval(text);
+  if (ms === undefined)
+    throw new InvariantViolation(`The settings hold no interval: ${text}`);
+  return ms;
+}
+
 export function intervalProblem(text: string, minimumMs: number): boolean {
   const ms = parseInterval(text);
-  return ms === undefined || ms < minimumMs || ms > 7 * 24 * 3_600_000;
+  return ms === undefined || ms < minimumMs || ms > 7 * DAY_MS;
 }
 
 /** `90s`, `5m`, `1h30m`: an interval as a person writes one. */

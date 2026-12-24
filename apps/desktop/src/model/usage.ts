@@ -259,6 +259,16 @@ export function usageWindowWords(window: string): string {
   return `${span}枠${of === undefined ? "" : `（${WINDOW_OF[of] ?? of}）`}`;
 }
 
+/** A share of a window as the person reads it, used or left: `42%`; `estimate`: DevHub's own reckoning, not the CLI's word. */
+export function usageShareWords(
+  percent: number | undefined,
+  { estimate = false }: { readonly estimate?: boolean } = {},
+): string {
+  return percent === undefined
+    ? "不明"
+    : `${estimate ? "~" : ""}${String(Math.round(percent))}%`;
+}
+
 /** The person's words for a sign-in whose plan has no windows (an API key, Bedrock). */
 export const NO_PLAN_LIMITS = "使用上限なし";
 
@@ -319,4 +329,15 @@ export function supersedes(next: UsageWindow, current: UsageWindow): boolean {
     return next.resetsAt > current.resetsAt;
   }
   return (next.usedPercent ?? 0) >= (current.usedPercent ?? 0);
+}
+
+/** How full the context window is, when the CLI has said: 0–100, or undefined. */
+export function contextPercent(
+  usage: Pick<Usage, "contextTokens" | "contextWindow">,
+): number | undefined {
+  return usage.contextTokens !== undefined &&
+    usage.contextWindow !== undefined &&
+    usage.contextWindow > 0
+    ? Math.round((usage.contextTokens / usage.contextWindow) * 100)
+    : undefined;
 }

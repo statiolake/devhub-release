@@ -17,6 +17,7 @@
 import type { OrchestratorConfig } from "../../model/configTables/orchestrator.js";
 import { parseInterval } from "../../model/interval.js";
 import type { OrchestratorEvent } from "./events.js";
+import type { SetTimer } from "./heldTimers.js";
 
 export interface TimerView {
 	readonly name: string;
@@ -31,7 +32,7 @@ export interface TimerPorts {
 	readonly defaults: () => OrchestratorConfig["timers"];
 	readonly dispatch: (event: OrchestratorEvent) => void;
 	readonly now?: () => number;
-	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	readonly setTimer: SetTimer;
 }
 
 interface Running {

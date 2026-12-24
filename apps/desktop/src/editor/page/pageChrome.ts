@@ -5,6 +5,7 @@
  * (`forget`).
  */
 
+import type { SearchCount } from "../core/search";
 import { ownBuffer } from "../session/ownBuffers";
 import type { GitMarks } from "./gitMarks";
 import type { LayoutRect } from "../../model/geometry";
@@ -27,7 +28,6 @@ import type { EditorWindows, Mounted } from "./editorWindows";
 import {
   isText,
   statusLine,
-  type SearchCount,
   type StatusBar,
   type StatusLine,
   type TextFacts,
@@ -35,6 +35,7 @@ import {
 import type { HostDocuments } from "./hostDocuments";
 import type { PageHosts } from "./hosts";
 import type { LineOwner } from "./lineOwner";
+import { invisibleMode, unscanned } from "../monaco/invisibles";
 import { isLargeModel } from "./loaded";
 import type { FloatShown, PageFloat } from "./pageFloat";
 
@@ -76,12 +77,14 @@ export interface WindowChrome {
   readonly status: StatusLine | StatusBar;
 }
 
-/** The status bar's note on a large file: what is off, as VS Code's notification says it. */
-const LARGE_FILE_NOTE = {
-  label: "大きなファイル",
-  detail:
-    "エディタの応答性を保つため、この大きなファイルでは構文ハイライト、折り返し、折りたたみをオフにしています。",
-};
+/** The status bar's note on a large file, what is `off` for it as VS Code's notification says it; none when nothing is. */
+function largeFileNote(off: readonly string[]): StatusBar["largeFile"] {
+  if (off.length === 0) return undefined;
+  return {
+    label: "大きなファイル",
+    detail: `エディタの応答性を保つため、この大きなファイルでは${off.join("、")}をオフにしています。`,
+  };
+}
 
 /** What the file tree says of itself: its rows are not its window's editor's. */
 export interface TreeStatus {
@@ -230,6 +233,13 @@ export class PageChrome {
       spaces ? "editor.indent_width" : "editor.tab_width",
       m.lines,
     );
+    const marks = invisibleMode((key) => options.get(key, m.lines, m.window));
+    const largeFile = largeFileNote([
+      ...(isLargeModel(m.model)
+        ? ["構文ハイライト", "折り返し", "折りたたみ"]
+        : []),
+      ...(marks !== "off" && unscanned(m.model) ? ["不可視文字の印"] : []),
+    ]);
     const id = m.model.getLanguageId();
     const language = monaco.languages
       .getLanguages()
@@ -244,7 +254,7 @@ export class PageChrome {
         this.editor.texts.models.get(m.buffer)?.file?.encoding ?? "utf-8",
       ),
       eol: m.model.getEOL() === "\r\n" ? "CRLF" : "LF",
-      ...(isLargeModel(m.model) ? { largeFile: LARGE_FILE_NOTE } : {}),
+      ...(largeFile === undefined ? {} : { largeFile }),
       ...statusCounts(diagnostics.of(m.buffer)),
     };
   }

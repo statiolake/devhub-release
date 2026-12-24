@@ -106,7 +106,7 @@ describe("= with a range formatter", () => {
     const { v, features } = setup("  a\n|b", []);
     v.keys("==");
     expect(features.requests).toHaveLength(0);
-    v.is("  a\n  |b");
+    v.is("  a\n|  b");
   });
 
   it("N cursors: one request per run of lines, every answer in one undo step", async () => {

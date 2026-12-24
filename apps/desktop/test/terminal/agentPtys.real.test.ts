@@ -3,6 +3,7 @@
  * it, and how it ends, here and on another machine.
  */
 
+import { anAgentId } from "../../src/model/ids.testKit.js";
 import { needs } from "../../src/model/needs.testKit.js";
 import { machineOfHost } from "../../src/model/machineId.js";
 import { execFileSync } from "node:child_process";
@@ -539,7 +540,7 @@ describe(
       const sessions = new AgentSessions(
         tmuxPtyServers(localAdapter(test.runtime)),
       );
-      const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+      const agentId = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2");
       const workspaceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
       const marker = join(test.home, "agent-env.txt");
 

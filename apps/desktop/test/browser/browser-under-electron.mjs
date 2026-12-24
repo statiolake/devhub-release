@@ -402,6 +402,7 @@ function site() {
       // A frame on another site whose own page prompts: a subframe runs no
       // preload, and its `prompt` is Chromium's.
       "/dialogs-frame": `<title>Frame dialogs</title><iframe src="http://localhost:${String(req.headers.host).split(":")[1]}/dialogs" width=400 height=200></iframe>`,
+      "/frame-fill": `<title>Frame and field</title><label>Key <input></label><iframe src="http://localhost:${String(req.headers.host).split(":")[1]}/dialogs" width=400 height=200></iframe>`,
       "/dialogs": `<title>Dialogs</title><button onclick="window.said=confirm('Delete it?')">Confirm</button><button onclick="window.typed=prompt('Name?','alice')">Prompt</button><button onclick="alert('Saved');window.alerted=true">Alert</button>`,
       // Links to another app, by every road a page has.
       "/apps": `<title>Apps</title><a id=plain href="zoommtg://a/join">plain</a><a id=blank target=_blank href="zoommtg://b/join">new window</a><button id=script onclick="location.href='zoommtg://c/join'">script</button><a id=redirect href="/to-app">redirect</a><button id=open onclick="window.open('zoommtg://d/join')">open</button><button id=late onclick="setTimeout(()=>{location.href='zoommtg://t/join'},50)">late</button>`,
@@ -2626,6 +2627,9 @@ async function main() {
       }
       await waitFor("the page back", () => title() === "Left");
       assert.equal(planted.mux.guard.touched()?.asks, true);
+      // An empty page it opened is of the site too.
+      await planted.contents.executeJavaScript(`open("about:blank"); 0`, true);
+      const opened = await waitFor("the page it opened", () => own.tabs()[3]);
       const cleared = clearing.run();
       void started.contents
         .loadURL(`http://planted.localhost:${port}/`)
@@ -2653,6 +2657,7 @@ async function main() {
       assert.equal(planted.mux.guard.touched(), undefined);
       assert.doesNotMatch((await fill()).message, /マスターに確かめました/u);
       assert.equal(warnings.at(-1), undefined);
+      own.closeTab(opened.id);
       own.closeTab(beside.id);
       own.closeTab(started.id);
 
@@ -3074,7 +3079,10 @@ async function main() {
     const again = async (yes) => {
       const before = dialogAsks.length;
       own.reload(own.tabs()[0]);
-      const asked = dialogAsks[before];
+      const asked = await waitFor(
+        "asked whether to send it again",
+        async () => dialogAsks[before],
+      );
       assert.equal(asked.dialog.type, "resend");
       asked.answer(yes);
       await sleep(500);
@@ -3309,6 +3317,109 @@ async function main() {
     );
     assert.ok(!JSON.stringify(heard).includes(at.secret));
     client.close();
+  });
+
+  await test("a frame of another site and a worker are sessions of their own over the endpoint, each held to the page's rules; Playwright drives the frame", async () => {
+    const own = workspaceBrowser(audit);
+    const secret = String(randomInt(10_000_000, 99_999_999));
+    const mine = agentOf(
+      own,
+      "a1",
+      [...BOTH, "fill_logins"],
+      secretFor(secret),
+    );
+    const door = new CdpEndpoint({
+      browserFor: (agentId) => (agentId === "a1" ? mine.view : undefined),
+      version: {
+        product: `Chrome/${process.versions.chrome}`,
+        jsVersion: process.versions.v8,
+      },
+    });
+    const at = await door.endpointFor("a1");
+    await run(mine.driver, ["tabs", "new", `${base}/frame-fill`]);
+    const { contents } = own.tabs()[0];
+    const raw = await cdp(at);
+    const { chromium } = require("playwright-core");
+    try {
+      await raw.send("Target.setAutoAttach", { autoAttach: true });
+      const attached = () =>
+        raw.events
+          .filter((one) => one.method === "Target.attachedToTarget")
+          .map((one) => one.params);
+      await raw.send(
+        "Target.setAutoAttach",
+        { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+        attached()[0].sessionId,
+      );
+      await contents.executeJavaScript(
+        "void (window.w = new Worker(URL.createObjectURL(new Blob(['self.n = 1']))))",
+      );
+      const of = (type) =>
+        waitFor(
+          `the ${type}'s session`,
+          async () =>
+            attached().find((one) => one.targetInfo.type === type)?.sessionId,
+        );
+      const children = [await of("iframe"), await of("worker")];
+      // Clean before any of them is sent anything; locked for all once filled.
+      await run(mine.driver, [
+        "fill-secret",
+        "--ref",
+        refOf((await run(mine.driver, ["snapshot"])).message, "textbox", "Key"),
+        "devhub://test/key",
+      ]);
+      const ask = (id, method = "Runtime.evaluate", params) =>
+        raw.send(method, params ?? { expression: "40 + 2" }, id);
+      for (const id of children)
+        assert.match((await ask(id)).error.message, /シークレットを入力した/u);
+      await run(mine.driver, ["navigate", `${base}/frame-fill`]);
+      await run(mine.driver, ["wait-for", "--load"]);
+      const frame = await waitFor(
+        "the new page's frame",
+        async () =>
+          attached().findLast(
+            (one) =>
+              one.targetInfo.type === "iframe" &&
+              !children.includes(one.sessionId),
+          )?.sessionId,
+      );
+      assert.equal((await ask(frame)).result.result.value, 42);
+      assert.match(
+        (await ask(frame, "Page.navigate", { url: "file:///etc/hosts" })).error
+          .message,
+        /file/u,
+      );
+      assert.ok((await ask(frame, "Page.crash", {})).error !== undefined);
+      // What it did there is the page's: the next fill is refused.
+      await assert.rejects(
+        run(mine.driver, [
+          "fill-secret",
+          "--ref",
+          refOf(
+            (await run(mine.driver, ["snapshot"])).message,
+            "textbox",
+            "Key",
+          ),
+          "devhub://test/key",
+        ]),
+        /スクリプトを実行した/u,
+      );
+      const playwright = await chromium.connectOverCDP(at);
+      const page = playwright.contexts()[0].pages()[0];
+      // Another client is told the children this attachment has.
+      await waitFor("the frame there already, by Playwright", async () =>
+        page.frames().length === 2 ? page.frames()[1].title() : undefined,
+      );
+      await page.goto(`${base}/frame-fill`);
+      const inner = await waitFor("the frame, by Playwright", async () =>
+        page.frames().find((one) => one.url().endsWith("/dialogs")),
+      );
+      assert.equal(await inner.title(), "Dialogs");
+      await playwright.close();
+    } finally {
+      raw.close();
+      door.close();
+    }
   });
 
   await test("a tab touched the moment it is made, again and again, by every road: none crashes, each answers", async () => {

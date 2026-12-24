@@ -56,14 +56,14 @@ export abstract class AsideForks<Ask> {
 	protected abstract turnCall(ask: Ask, fork: string): AsideCall;
 	/** How a fork is let go of; undefined: the CLI has no way. */
 	protected abstract leaveCall(fork: string): AsideCall | undefined;
-	/** The fork's name in the reply to `forkCall`. */
-	protected abstract forkIn(result: unknown): unknown;
+	/** The fork's name in the reply to `forkCall`. Throws `ProtocolMismatch`. */
+	protected abstract forkIn(result: unknown): string;
 	/** Why there is no answer, where the CLI refused the fork or its turn, with `said`. */
 	protected abstract refused(
 		step: Exclude<AsideStep, "leave">,
 		said: string,
 	): string;
-	/** The CLI replied to `turnCall`: the turn's end, for one that says it there. */
+	/** The CLI replied to `turnCall`: the turn's end, for one that says it there. Throws `ProtocolMismatch`. */
 	protected turnReplied(_question: string, _result: unknown): void {}
 
 	ask(question: string, ask: Ask): void {
@@ -88,7 +88,11 @@ export abstract class AsideForks<Ask> {
 		return true;
 	}
 
-	/** The CLI's reply to a request; whether it was one about a question. */
+	/**
+	 * The CLI's reply to a request; whether it was one about a question. One that
+	 * cannot be read ends the question, and is thrown (`ProtocolMismatch`) to be
+	 * said as any other line is.
+	 */
 	replied(
 		id: unknown,
 		reply: { readonly result: unknown } | { readonly refused: string },
@@ -106,8 +110,17 @@ export abstract class AsideForks<Ask> {
 				kind: "failed",
 				reason: this.refused(step, reply.refused),
 			});
-		else if (step === "turn") this.turnReplied(question, reply.result);
-		else this.#forked(question, this.forkIn(reply.result));
+		else
+			try {
+				if (step === "turn") this.turnReplied(question, reply.result);
+				else this.#forked(question, this.forkIn(reply.result));
+			} catch (failure) {
+				this.over(question, {
+					kind: "failed",
+					reason: `${this.agent} の答えを DevHub が読めませんでした。メインの会話で聞いてください。`,
+				});
+				throw failure;
+			}
 		return true;
 	}
 
@@ -179,14 +192,7 @@ export abstract class AsideForks<Ask> {
 		this.to.write(line);
 	}
 
-	#forked(question: string, fork: unknown): void {
-		if (typeof fork !== "string") {
-			this.over(question, {
-				kind: "failed",
-				reason: `${this.agent} の答えを DevHub が読めませんでした。メインの会話で聞いてください。`,
-			});
-			return;
-		}
+	#forked(question: string, fork: string): void {
 		this.started(question, fork);
 		const ask = this.#asks.get(question);
 		// Read back: whoever asked is gone, and nothing more is asked.

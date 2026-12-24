@@ -1,3 +1,4 @@
+import type { AgentStatus } from "../../model/agentStatus.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -5,64 +6,91 @@ import {
 	BackgroundWaitWatch,
 	NO_BACKGROUND_WAIT,
 	nudgeMessage,
+	type WaitTold,
 } from "./backgroundWait.js";
 import { charterFor } from "./orchestratorCharter.js";
 import { forkMessage } from "./forkDelivery.js";
 
 const S = anAgentId("a1");
-const bg = [{ id: S, status: "background" as const }];
+
+/** The watch, and what is kept of a wait told (`Ledger.waitFound`). */
+function watching() {
+	const watch = new BackgroundWaitWatch();
+	let told: WaitTold | undefined;
+	return {
+		moments: () => watch.moments(),
+		told: () => told,
+		at: (now: number, status: AgentStatus = "background") => {
+			const actions = watch.observe([{ id: S, status }], now, () => told);
+			for (const one of actions)
+				told =
+					one.kind === "over"
+						? undefined
+						: told === undefined
+							? { since: one.since, toldAt: now, reported: false }
+							: { ...told, reported: true };
+			return actions;
+		},
+	};
+}
 
 describe("BackgroundWaitWatch", () => {
-	it("nudges once a session has waited on its background work for 60s", () => {
-		const watch = new BackgroundWaitWatch();
-		expect(watch.observe(bg, 0)).toEqual([]);
-		expect(watch.nextAt()).toBe(BACKGROUND_WAIT_MS);
-		expect(watch.observe(bg, BACKGROUND_WAIT_MS - 1)).toEqual([]);
-		expect(watch.observe(bg, BACKGROUND_WAIT_MS)).toEqual([
-			{ kind: "nudge", id: S, since: 0 },
-		]);
+	const W = BACKGROUND_WAIT_MS;
+	const found = [{ kind: "found", id: S, since: 0 }];
+
+	it("finds a session once it has waited on its background work for 60s", () => {
+		const one = watching();
+		expect(one.at(0)).toEqual([]);
+		expect(one.moments()).toEqual([W]);
+		expect(one.at(W - 1)).toEqual([]);
+		expect(one.at(W)).toEqual(found);
+		expect(one.moments()).toEqual([2 * W]);
 	});
 
-	it("never fires for a session at work in the foreground", () => {
-		const watch = new BackgroundWaitWatch();
-		for (let at = 0; at <= 5 * BACKGROUND_WAIT_MS; at += 10_000)
-			expect(watch.observe([{ id: S, status: "working" }], at)).toEqual([]);
-		expect(watch.nextAt()).toBeUndefined();
+	it("never finds a session at work in the foreground", () => {
+		const one = watching();
+		for (let at = 0; at <= 5 * W; at += 10_000)
+			expect(one.at(at, "working")).toEqual([]);
+		expect(one.moments()).toEqual([]);
 	});
 
-	it("starts the wait over when the session takes a turn before the nudge", () => {
-		const watch = new BackgroundWaitWatch();
-		watch.observe(bg, 0);
-		watch.observe([{ id: S, status: "working" }], 50_000);
-		watch.observe(bg, 55_000);
-		expect(watch.observe(bg, BACKGROUND_WAIT_MS + 10_000)).toEqual([]);
-		expect(watch.observe(bg, 55_000 + BACKGROUND_WAIT_MS)).toHaveLength(1);
+	it("starts the wait over when the session takes a turn before it is told", () => {
+		const one = watching();
+		one.at(0);
+		one.at(50_000, "working");
+		one.at(55_000);
+		expect(one.at(W + 10_000)).toEqual([]);
+		expect(one.at(55_000 + W)).toHaveLength(1);
 	});
 
-	it("nudges once per wait, then ends the pass 60s after the nudge", () => {
-		const watch = new BackgroundWaitWatch();
-		watch.observe(bg, 0);
-		expect(watch.observe(bg, BACKGROUND_WAIT_MS)).toHaveLength(1);
-		// It answers the nudge with a turn, and goes back to waiting.
-		expect(
-			watch.observe([{ id: S, status: "working" }], BACKGROUND_WAIT_MS + 5_000),
-		).toEqual([]);
-		expect(watch.observe(bg, BACKGROUND_WAIT_MS + 10_000)).toEqual([]);
-		expect(watch.observe(bg, 2 * BACKGROUND_WAIT_MS - 1)).toEqual([]);
-		expect(watch.observe(bg, 2 * BACKGROUND_WAIT_MS)).toEqual([
-			{ kind: "end", id: S, since: 0 },
-		]);
-		expect(watch.observe(bg, 10 * BACKGROUND_WAIT_MS)).toEqual([]);
-		expect(watch.nextAt()).toBeUndefined();
+	it("finds it a second time 60s after it was told, and no more in that wait", () => {
+		const one = watching();
+		one.at(0);
+		expect(one.at(W)).toHaveLength(1);
+		// It answers with a turn, and goes back to waiting.
+		expect(one.at(W + 5_000, "working")).toEqual([]);
+		expect(one.at(W + 10_000)).toEqual([]);
+		expect(one.at(2 * W - 1)).toEqual([]);
+		expect(one.at(2 * W)).toEqual(found);
+		expect(one.at(10 * W)).toEqual([]);
+		expect(one.moments()).toEqual([]);
 	});
 
-	it("drops the wait once the background work is over", () => {
-		const watch = new BackgroundWaitWatch();
-		watch.observe(bg, 0);
-		watch.observe(bg, BACKGROUND_WAIT_MS);
-		watch.observe([{ id: S, status: "idle" }], BACKGROUND_WAIT_MS + 1);
-		expect(watch.observe(bg, 2 * BACKGROUND_WAIT_MS)).toEqual([]);
-		expect(watch.observe(bg, 3 * BACKGROUND_WAIT_MS)).toHaveLength(1);
+	it("says the wait is over once the background work is", () => {
+		const one = watching();
+		one.at(0);
+		one.at(W);
+		expect(one.at(W + 1, "idle")).toEqual([{ kind: "over", id: S }]);
+		expect(one.at(2 * W)).toEqual([]);
+		expect(one.at(3 * W)).toHaveLength(1);
+	});
+
+	it("leaves a wait as it was told while the session's status is not read yet", () => {
+		const one = watching();
+		one.at(0);
+		one.at(W);
+		expect(one.at(W + 1, "unknown")).toEqual([]);
+		expect(one.told()).toBeDefined();
 	});
 });
 

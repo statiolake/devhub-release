@@ -3,15 +3,12 @@
  * (`docs/browser.md`, "Comments on a page"), and finds it again.
  *
  * Both are function sources, run by the debugger in an isolated world of
- * DevHub's own (`DEVHUB_WORLD`, `Page.createIsolatedWorld`): the page's DOM is
+ * DevHub's own (`devhubWorlds.ts`): the page's DOM is
  * shared with that world, its JavaScript is not, so the page sees no global,
  * no node and no listener of DevHub's, and nothing it defines (an overridden
  * `querySelectorAll`) reaches these. Plain JavaScript with no outside name,
  * because a source is all that crosses; a test runs the same text in jsdom.
  */
-
-/** DevHub's isolated world in a tab's page: neither the page's nor an Agent's (`worlds.ts`). */
-export const DEVHUB_WORLD = "DevHub Comments";
 
 /** What finds an element again in the document it is in. */
 export interface ElementAddress {

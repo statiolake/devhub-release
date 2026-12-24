@@ -36,8 +36,13 @@
 
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import type { WorkspaceId, AgentId } from "../../model/ids.js";
-import { isFollowedKind } from "../../model/agentProfile.js";
-import { type TaskId, taskId } from "../../model/orchestrationIds.js";
+import {
+	agentOffers,
+	ordinaryWorkspace,
+	workspaceOffers,
+} from "../../model/rowOffers.js";
+import type { TaskId } from "../../model/orchestrationIds.js";
+import { isTaskRef, parseNodeRef, refId } from "../../model/plan.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { TogglePlace } from "../../model/intents.js";
 import type { PrivacyPane } from "../../model/macPrivacy.js";
@@ -70,7 +75,7 @@ import {
 	listedAgents,
 	sidebarOrder,
 	sidebarWorkspaces,
-	type TabOf,
+	type SidebarRow,
 	tabOrder,
 	tabPosition,
 } from "../../model/sidebarOrder.js";
@@ -276,7 +281,7 @@ export type ChordEffect =
 	/** The Workspace's focused terminal enters its scrollback mode. */
 	| { readonly kind: "terminal-scroll-mode"; readonly workspaceId: string }
 	/** Hand the Agent to the orchestrator. */
-	| { readonly kind: "manage-agent"; readonly agentId: string }
+	| { readonly kind: "manage-agent"; readonly agentId: AgentId }
 	/** A pane of macOS's privacy settings (`model/macPrivacy.ts`). */
 	| { readonly kind: "open-privacy-settings"; readonly pane: PrivacyPane }
 	/** The Agent's own CLI on its conversation, typed into a terminal. */
@@ -350,12 +355,10 @@ function orderedWorkspaces(
  * neither have the Workspaces under it (`sidebarWorkspaces`' `managed`): the
  * digits are the person's own places, and the orchestrator's come and go.
  */
-function sidebarEntries(
-	snapshot: AppSnapshotWire,
-): readonly TabOf<WorkspaceId, AgentId>[] {
+function sidebarEntries(snapshot: AppSnapshotWire): readonly SidebarRow[] {
 	const { scratch, rows } = sidebarWorkspaces(snapshot);
 	return [scratch, ...rows].map(
-		(workspace): TabOf<WorkspaceId, AgentId> => ({
+		(workspace): SidebarRow => ({
 			kind: "workspace",
 			workspaceId: workspace.id,
 		}),
@@ -381,9 +384,7 @@ function everyAgent(snapshot: AppSnapshotWire): readonly AgentWire[] {
  * Orchestrator row is not one of them (it has `Cmd+Q Shift+O`); the agents
  * under it are.
  */
-function everyTab(
-	snapshot: AppSnapshotWire,
-): readonly TabOf<WorkspaceId, AgentId>[] {
+function everyTab(snapshot: AppSnapshotWire): readonly SidebarRow[] {
 	return tabOrder(orderedWorkspaces(snapshot)).filter((tab) =>
 		tab.kind === "workspace"
 			? tab.workspaceId !== snapshot.orchestratorWorkspaceId
@@ -430,8 +431,8 @@ export function taskInView(snapshot: AppSnapshotWire): TaskId | undefined {
 	const view = snapshot.orchestratorView?.view;
 	if (view?.kind === "task") return view.id;
 	const ref = view?.kind === "graph" ? view.popover : undefined;
-	const id = ref === undefined ? undefined : /^t([1-9]\d*)$/u.exec(ref)?.[1];
-	return id === undefined ? undefined : taskId(Number(id));
+	const node = ref === undefined ? undefined : parseNodeRef(ref);
+	return node !== undefined && isTaskRef(node) ? refId(node) : undefined;
 }
 
 /** The Agent the selection is on, or nothing when it is on a row. */
@@ -452,14 +453,9 @@ function closeWorkspace(
 	snapshot: AppSnapshotWire,
 	workspace: WorkspaceWire | undefined,
 ): ChordEffect | undefined {
-	if (
-		!workspace ||
-		workspace.id === snapshot.scratchWorkspaceId ||
-		workspace.id === snapshot.orchestratorWorkspaceId
-	) {
-		return undefined;
-	}
-	return { kind: "close-workspace", workspaceId: workspace.id };
+	return workspace && workspaceOffers("close_workspace", workspace, snapshot)
+		? { kind: "close-workspace", workspaceId: workspace.id }
+		: undefined;
 }
 
 function wrap(index: number, length: number): number {
@@ -486,7 +482,7 @@ function wrap(index: number, length: number): number {
  * so a ring with nothing wanted in it is a no-op rather than a loop.
  */
 function step(
-	ring: readonly TabOf<WorkspaceId, AgentId>[],
+	ring: readonly SidebarRow[],
 	from: ContextWire,
 	direction: 1 | -1,
 	wanted: (index: number) => boolean = () => true,
@@ -611,8 +607,8 @@ export function resolveChord(
 			return agent ? { kind: "restart-agent", agentId: agent.id } : undefined;
 
 		case "open_cli_in_terminal":
-			// The row menu's rule: a CLI whose sessions DevHub can name.
-			return agent !== undefined && isFollowedKind(agent.profile.kind)
+			return agent !== undefined &&
+				agentOffers(commandId, agent, snapshot.orchestratorAgentId)
 				? { kind: "open-cli-in-terminal", agentId: agent.id }
 				: undefined;
 
@@ -652,22 +648,12 @@ export function resolveChord(
 
 		case "toggle_workspace_managed":
 			// The small thing if you are standing on one, as Close is: the
-			// selected Agent (`agentMenuItems`' rule: never the orchestrator),
-			// else its Workspace. One managed already has nothing to do: the
-			// person never takes one out.
-			if (agent) {
-				if (agent.id === snapshot.orchestratorAgentId || agent.managed === true)
-					return undefined;
-				return { kind: "manage-agent", agentId: agent.id };
-			}
-			// The rule the row menu reads (`workspaceMenuItems`): Scratch and
-			// the Orchestrator row's own are rows of their own.
-			if (
-				!workspace ||
-				workspace.id === snapshot.scratchWorkspaceId ||
-				workspace.id === snapshot.orchestratorWorkspaceId ||
-				workspace.managed === true
-			)
+			// selected Agent, else its Workspace, where its row's menu offers it.
+			if (agent)
+				return agentOffers(commandId, agent, snapshot.orchestratorAgentId)
+					? { kind: "manage-agent", agentId: agent.id }
+					: undefined;
+			if (!workspace || !workspaceOffers(commandId, workspace, snapshot))
 				return undefined;
 			return {
 				kind: "intent",
@@ -697,13 +683,7 @@ export function resolveChord(
 		case "detach_container":
 		case "reopen_in_container":
 		case "open_container_terminal":
-			// The rule the row menu reads (`workspaceMenuItems`): Scratch and
-			// the Orchestrator row's own have no toolchain of their own.
-			if (
-				!workspace ||
-				workspace.id === snapshot.scratchWorkspaceId ||
-				workspace.id === snapshot.orchestratorWorkspaceId
-			)
+			if (!workspace || !workspaceOffers(commandId, workspace, snapshot))
 				return undefined;
 			if (commandId === "attach_container") {
 				return { kind: "attach-container", workspaceId: workspace.id };
@@ -711,7 +691,6 @@ export function resolveChord(
 			if (commandId === "reopen_in_container") {
 				return { kind: "reopen-in-container", workspaceId: workspace.id };
 			}
-			if (workspace.container === undefined) return undefined;
 			return commandId === "detach_container"
 				? {
 						kind: "intent",
@@ -978,8 +957,7 @@ export function resolveChord(
 			if (
 				context.kind === "orchestrator" ||
 				(context.kind === "workspace" &&
-					(context.workspaceId === snapshot.scratchWorkspaceId ||
-						context.workspaceId === snapshot.orchestratorWorkspaceId))
+					!ordinaryWorkspace(context.workspaceId, snapshot))
 			) {
 				return undefined;
 			}

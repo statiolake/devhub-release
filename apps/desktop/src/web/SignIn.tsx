@@ -1,6 +1,7 @@
 /** What the page shows while it has nothing of DevHub's: how to sign a phone in, that it is connecting, or why it cannot start. */
 
 import { Waiting } from "../shell/components/shell/SurfaceState";
+import { RETRY_LABEL } from "../model/noticeWords";
 import { settingsPath } from "../model/menuPath";
 
 /** What the page shows while no phone is signed in: how to sign one in. */
@@ -48,7 +49,7 @@ export function CannotStart({
       <h1>DevHub</h1>
       <p role="alert">{message}</p>
       <button type="button" className="mac-button" onClick={retry}>
-        再試行
+        {RETRY_LABEL}
       </button>
     </main>
   );

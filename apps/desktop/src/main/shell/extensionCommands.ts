@@ -6,7 +6,6 @@
  * has is refused here, never run.
  */
 
-import { selectedWorkspace } from "../../model/sidebarOrder.js";
 import type {
 	FileTreeCommandContext,
 	TaskCommandContext,
@@ -16,7 +15,7 @@ import type { Notices } from "./notices.js";
 import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
 import {
 	taskCommandContext,
-	taskEntryHolds,
+	taskEntryLacks,
 } from "../../model/taskCommands.js";
 import { Refusal } from "../../model/refusal.js";
 import { runCommand, type ChordHost } from "./keyboard.js";
@@ -31,12 +30,12 @@ import {
 	pageCommandRepository,
 } from "../../model/commands.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import type { ExtensionHosts } from "../extensionHosts/hosts.js";
 import type { EnabledExtensions } from "./enabledExtensions.js";
 import type { PagesShown } from "./pagesShown.js";
 import type { PersonsAct } from "../questions/personsAct.js";
-import type { BoardWire } from "../orchestrator/boardWire.js";
+import type { Members } from "../orchestrator/members.js";
+import { parseGitHubItemUrl } from "../../model/github.js";
 import type { TaskStore } from "../orchestrator/taskStore.js";
 
 export interface ExtensionCommandsPorts {
@@ -46,13 +45,11 @@ export interface ExtensionCommandsPorts {
 	readonly notices: Pick<Notices, "answerFailure">;
 	/** The model as it is when asked. */
 	readonly model: () => Pick<AppModel, "selectedWorkspaceId">;
-	/** What the window is drawn from. */
-	readonly snapshot: () => AppSnapshotWire;
-	/** What DevHub's own commands act through, and what they are resolved against. */
+	/** What DevHub's own commands act through. */
 	readonly keys: () => ChordHost;
 	readonly tasks: () => Pick<TaskStore, "task">;
 	readonly orchestrator: () => {
-		readonly board: Pick<BoardWire, "taskWire">;
+		readonly members: Pick<Members, "agentsOf">;
 	};
 	/** The person's act now (`Modals.act`). */
 	readonly act: () => PersonsAct;
@@ -150,7 +147,7 @@ export class ExtensionCommands {
 		const fail = (failure: unknown): void => {
 			this.#ports.notices.answerFailure(failure, "キー操作");
 		};
-		const inView = selectedWorkspace(this.#ports.keys().snapshot());
+		const inView = this.#ports.model().selectedWorkspaceId();
 		if (inView === undefined) {
 			fail(
 				new Refusal(
@@ -159,26 +156,31 @@ export class ExtensionCommands {
 			);
 			return;
 		}
-		this.#run(
-			parseWorkspaceId(inView.id),
-			command.repository,
-			command.id,
-			undefined,
-			args,
-		).catch(fail);
+		this.#run(inView, command.repository, command.id, undefined, args).catch(
+			fail,
+		);
 	}
 
 	/** The context a task entry runs with on `taskId` (`taskCommandContext`). */
 	taskContext(taskId: TaskId): TaskCommandContext {
-		const orchestrator = this.#ports.orchestrator();
 		const task = this.#ports.tasks().task(taskId);
 		if (task === undefined)
 			throw new Refusal(
 				`タスク #${String(taskId)} はありません`,
 				"このタスクはもうありません。",
 			);
-		const { workspaces } = this.#ports.snapshot();
-		return taskCommandContext(orchestrator.board.taskWire(task), workspaces);
+		return taskCommandContext(
+			{
+				id: task.id,
+				issue:
+					task.issue === undefined ? undefined : parseGitHubItemUrl(task.issue),
+				pulls: task.pulls.flatMap((url) => parseGitHubItemUrl(url) ?? []),
+			},
+			this.#ports
+				.orchestrator()
+				.members.agentsOf(task)
+				.find((one) => one.workspaceId !== undefined)?.workspaceId,
+		);
 	}
 
 	/**
@@ -193,18 +195,15 @@ export class ExtensionCommands {
 		id: string,
 	): Promise<void> {
 		const context = this.taskContext(taskId);
-		const entry = this.#ports.extensions.enabled
-			.find((one) => one.repository === repository)
-			?.manifest.command?.task.find((one) => one.id === id);
-		if (entry === undefined)
+		const entry = this.#commandOf(repository)?.task.find(
+			(one) => one.id === id,
+		);
+		if (entry === undefined) throw noSuchEntry(repository, "タスク", id);
+		const lacks = taskEntryLacks(entry, context);
+		if (lacks !== undefined)
 			throw new Refusal(
-				`${repository} にタスクの項目 ${id} はありません (入っていないか、オフか、そういう項目がありません)`,
-				`${repository} にこのタスクの項目はありません。拡張機能が入っていてオンになっているか確かめてください。`,
-			);
-		if (!taskEntryHolds(entry, context))
-			throw new Refusal(
-				`${entry.title} はタスク #${String(taskId)} では使えません: ${entry.when?.taskHas === "pr" ? "pull request" : "開いているワークスペース"}がありません`,
-				`${entry.title} はこのタスクでは使えません: ${entry.when?.taskHas === "pr" ? "pull request" : "開いているワークスペース"}がありません。`,
+				`${entry.title} はタスク #${String(taskId)} では使えません: ${lacks}がありません`,
+				`${entry.title} はこのタスクでは使えません: ${lacks}がありません。`,
 			);
 		const workspace =
 			context.task.workspace ?? this.#ports.model().selectedWorkspaceId();
@@ -227,14 +226,26 @@ export class ExtensionCommands {
 		id: string,
 		context: FileTreeCommandContext,
 	): Promise<void> {
-		const entry = this.#ports.extensions.enabled
-			.find((one) => one.repository === repository)
-			?.manifest.command?.fileTree.find((one) => one.id === id);
+		const entry = this.#commandOf(repository)?.fileTree.find(
+			(one) => one.id === id,
+		);
 		if (entry === undefined)
-			throw new Refusal(
-				`${repository} にファイルツリーの項目 ${id} はありません (入っていないか、オフか、そういう項目がありません)`,
-				`${repository} にこのファイルツリーの項目はありません。拡張機能が入っていてオンになっているか確かめてください。`,
-			);
+			throw noSuchEntry(repository, "ファイルツリー", id);
 		await this.#run(workspaceId, repository, id, context);
 	}
+
+	/** What an enabled extension adds to the menus. */
+	#commandOf(repository: string) {
+		return this.#ports.extensions.enabled.find(
+			(one) => one.repository === repository,
+		)?.manifest.command;
+	}
+}
+
+/** An entry of `of`'s menu that no enabled extension has. */
+function noSuchEntry(repository: string, of: string, id: string): Refusal {
+	return new Refusal(
+		`${repository} に${of}の項目 ${id} はありません (入っていないか、オフか、そういう項目がありません)`,
+		`${repository} にこの${of}の項目はありません。拡張機能が入っていてオンになっているか確かめてください。`,
+	);
 }

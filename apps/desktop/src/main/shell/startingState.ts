@@ -24,6 +24,13 @@ import {
 } from "../diagnostics/mainErrors.js";
 import { ptyName } from "../pty/tmux/names.js";
 import { platformSecretStore } from "../secrets/secretStore.js";
+import { isLeftAsItIs } from "../../model/atomicFile.js";
+import {
+	SessionMetaFile,
+	type SessionMetaLoad,
+} from "../agent/conversation/sessionMetaFile.js";
+import { keepAside } from "../storage/jsonFile.js";
+import { STATE_FILES } from "../storage/recordFiles.js";
 import { JsonStateStore, type StateLoad } from "../storage/stateStore.js";
 import { noticeOf, type Notices } from "./notices.js";
 import { scratchDay } from "./scratchDay.js";
@@ -34,6 +41,8 @@ import { stateMended, stateUnread } from "./stateUnread.js";
 
 export interface StartingState extends StateLoad {
 	readonly store: JsonStateStore;
+	/** What is kept of the CLIs' sessions (`session-meta.json`). */
+	readonly sessionMeta: SessionMetaLoad;
 	readonly model: AppModel;
 	/**
 	 * How the *previous* run ended, captured before this one marks itself
@@ -63,6 +72,7 @@ export async function startingState(
 	// and today's becomes Scratch.
 	const today = await scratchDay(config.scratch.daily, new Date(), homedir());
 	let load: StateLoad;
+	let sessionMeta: SessionMetaLoad;
 	let previousExit: PreviousExit;
 	let started: {
 		readonly report: SnapshotKeyReport;
@@ -70,6 +80,22 @@ export async function startingState(
 	};
 	try {
 		load = await stateStore.loadState();
+		// Before the first write of the state, which is without the names.
+		const metaPath = join(dirname(stateStore.path), STATE_FILES.sessionMeta);
+		sessionMeta = SessionMetaFile.load(metaPath, Date.now, load.sessionNames);
+		if (load.sessionNames.length > 0 && isLeftAsItIs(metaPath)) {
+			const kept = keepAside(stateStore.path, "session-names");
+			load = {
+				...load,
+				metadata: {
+					...load.metadata,
+					migrationNotes: [
+						...load.metadata.migrationNotes,
+						`会話に付けた名前は、${metaPath} に書き込めないため引き継げませんでした。名前の入った前回の状態は ${kept} に残しています。`,
+					],
+				},
+			};
+		}
 		const state = load.state;
 		previousExit =
 			state.shutdown.launch_generation === 0
@@ -90,7 +116,7 @@ export async function startingState(
 				const mends: Mend[] = [];
 				const model = hydrateModel(moved, today.workspace, mends);
 				load = {
-					state,
+					...load,
 					metadata: await stateStore.mended(load.metadata, mends),
 				};
 				return model;
@@ -120,6 +146,7 @@ export async function startingState(
 	return {
 		...load,
 		store: stateStore,
+		sessionMeta,
 		model,
 		previousExit,
 		snapshotKeys: started.report,

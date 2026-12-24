@@ -12,19 +12,24 @@
  */
 
 import { modelOf, isModelName } from "./agentModel.js";
-import { readMeta } from "./sessionMeta.js";
+import { cliSession, readMeta } from "./sessionMeta.js";
 import { isValidSocketName } from "./configTables/runtimes.js";
 import { AGENT_PROFILE_KINDS } from "./agentProfile.js";
 import { AGENT_STATUSES } from "./agentStatus.js";
 import { containerAttachment, type ContainerAttachment } from "./container.js";
 import { devhubLabel } from "./agentName.js";
 import { DIAGNOSTIC_CODES } from "./close.js";
-import { isCanonicalUuid, isSlug } from "./ids.js";
-import { sshHost, workspaceRoot } from "./location.js";
+import {
+  agentId,
+  isCanonicalUuid,
+  isSlug,
+  type AgentId,
+  type WorkspaceId,
+} from "./ids.js";
+import { locationKey, sshHost, workspaceRoot } from "./location.js";
 import { readLayout } from "./layoutRead.js";
 import { agentAliases, recentlyClosed } from "./recentlyClosed.js";
 import { removedWorktrees } from "./removedWorktrees.js";
-import { cliSession, sessionNames } from "./sessionNames.js";
 import { isSidebarWidth, SIDEBAR_DEFAULT_WIDTH } from "./sidebarWidth.js";
 import { smartButtonsSpot } from "./smartButtons.js";
 import {
@@ -89,6 +94,9 @@ import { isTerminalZoomPercent, TERMINAL_ZOOM_NONE } from "./terminalZoom.js";
  *   again once DevHub runs is not in it: an Agent's close (`control_state`),
  *   its `runtime_health`, its `status`, its `provider_mapping`; a Workspace's
  *   `selected_path`; `split` (2); `tmux.transition`.
+ *
+ * `session_names`, which a file may have still, is `session-meta.json`'s now
+ * and is taken there before the first write without it (`namesToTake`).
  */
 export const STATE_SCHEMA_VERSION = 23;
 
@@ -252,23 +260,22 @@ const lifecycle = tagged("kind", {
 });
 export type WorkspaceLifecycleRecord = ReadBy<typeof lifecycle>;
 
-/** What the person is told an entry left out was. */
-/** An Agent's record as the window calls the Agent (`Agent.name`), as far as it reads. */
-export function agentCalled(entry: unknown): string {
+/** An Agent's name as its record has it (`Agent.name`), as far as the record reads. */
+export function recordedName(entry: unknown): string | undefined {
   const from = (entry ?? {}) as Readonly<Record<string, unknown>>;
   const { profile_display_name: displayName, ordinal } = from;
-  return called(
-    "エージェント",
-    "temporary_name",
-    "label",
-    "profile_id",
-  )({
-    ...from,
-    label:
-      typeof displayName === "string" && typeof ordinal === "number"
-        ? devhubLabel({ displayName }, ordinal)
-        : displayName,
-  });
+  return [
+    from["temporary_name"],
+    typeof displayName === "string" && typeof ordinal === "number"
+      ? devhubLabel({ displayName }, ordinal)
+      : displayName,
+    from["profile_id"],
+  ].find((one) => typeof one === "string");
+}
+
+/** What the person is told an entry left out was. */
+export function agentCalled(entry: unknown): string {
+  return called("エージェント", "name")({ name: recordedName(entry) });
 }
 const workspaceCalled = called("ワークスペース", "canonical_path");
 
@@ -409,8 +416,6 @@ const document = record({
   // History, not work: absent is none. Main's: the model holds none.
   /** What was closed lately, newest first (`model/recentlyClosed.ts`). */
   recently_closed: recentlyClosed,
-  /** The names people gave the Agents that ran each CLI session (`model/sessionNames.ts`). */
-  session_names: sessionNames,
   /**
    * Reopened Agents' old ids and the ids they came back as, newest first, so a
    * `devhub:agent` link written before a close still leads somewhere.
@@ -434,28 +439,20 @@ const document = record({
 });
 export type PersistedAppState = ReadBy<typeof document>;
 
+/** What DevHub keeps that its model does not hold: each is changed where it comes about. */
+export type BesidesModel = Pick<
+  PersistedAppState,
+  | "agent_aliases"
+  | "recently_closed"
+  | "removed_worktrees"
+  | "session_machines"
+  | "shutdown"
+  | "tmux"
+>;
+
 /** The state of a DevHub with no file: every key at what its absence means. */
 export function freshState(): PersistedAppState {
   return document("", {});
-}
-
-export function normalizePathString(value: string): string {
-  const parts: string[] = [];
-  for (const component of value.split("/")) {
-    if (component === "" || component === ".") continue;
-    if (component === "..") {
-      parts.pop();
-      continue;
-    }
-    parts.push(component);
-  }
-  return `/${parts.join("/")}`;
-}
-
-/** The same identity `locationKey` gives a Workspace, computed on the record. */
-function workspaceRecordKey(one: WorkspaceStateRecord): string {
-  const host = one.location.kind === "ssh" ? one.location.host : "";
-  return `${host}\u0000${normalizePathString(one.canonical_path)}`;
 }
 
 /**
@@ -484,7 +481,7 @@ function onlyOnce(
       drop(what, `two Workspaces have one identity (${id})`);
       return [];
     }
-    const place = workspaceRecordKey(one);
+    const place = locationKey({ ...one.location, path: one.canonical_path });
     if (places.has(place)) {
       drop(what, `two Workspaces are one folder (${one.canonical_path})`);
       return [];
@@ -509,7 +506,9 @@ function onlyOnce(
 
 /**
  * What was selected, with an Agent that was left out as the file was read
- * landed where closing it would have (`landedIn`), by the rows of the file.
+ * landed where closing it would have (`landedIn`), by the rows of the file:
+ * with the ids as they are written, one that is none only standing for a row
+ * that did not come back.
  */
 function landed(
   state: PersistedAppState,
@@ -518,11 +517,11 @@ function landed(
   const { context, ...navigation } = state.navigation;
   if (context?.kind !== "agent") return state.navigation;
   const row = landedIn(
-    { kind: "agent", agentId: context.agent_id },
+    { kind: "agent", agentId: agentId(context.agent_id) },
     recordsOf(from["workspaces"]).map((workspace) => ({
-      id: String(workspace["workspace_id"]),
+      id: String(workspace["workspace_id"]) as WorkspaceId,
       agents: recordsOf(workspace["agents"]).map((one) => ({
-        id: String(one["agent_id"]),
+        id: String(one["agent_id"]) as AgentId,
       })),
     })),
     (tab) =>

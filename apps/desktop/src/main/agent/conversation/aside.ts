@@ -17,6 +17,9 @@ import type {
 import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
 import { timeLength } from "../../../model/amounts.js";
 import type { Reason } from "../../../model/refusal.js";
+import type { Runtime } from "../../runtime/runtime.js";
+import type { AgentSessionCommand } from "../../terminal/ports.js";
+import type { BesideAgent } from "../claudeBilling.js";
 
 export const ASIDE_TIMED_OUT = `${timeLength(ASIDE_TIMEOUT_MS)}待っても答えが返らなかったため、待つのをやめました。もう一度聞くか、メインの会話で聞いてください。`;
 
@@ -65,6 +68,25 @@ export interface AsidePorts {
 	 * own CLI and session are not touched. Rejects when it could not be asked.
 	 */
 	fork(request: AsideFork): Promise<AsideOutcome>;
+}
+
+/** What a CLI's adapter forks an Agent's session with, for `AsidePorts.fork`. */
+export interface ForkPorts {
+	/** The Agent's machine, and the folder it works in there. */
+	readonly runtime: Runtime;
+	readonly cwd: string;
+	/**
+	 * The CLI as the Agent's own would be started again now, but off `session`
+	 * and with `args` of its arguments. `ended` is to be told what the process
+	 * came to, however it ended.
+	 */
+	composed(
+		session: SessionId,
+		args: (args: readonly string[]) => readonly string[],
+	): Promise<{
+		readonly cli: AgentSessionCommand;
+		readonly ended: BesideAgent["ended"];
+	}>;
 }
 
 /** The answered questions before `id`, as the next answer is given them. */

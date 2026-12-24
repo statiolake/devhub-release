@@ -5,7 +5,6 @@ import {
   isAskCommand,
   withCommandAsks,
 } from "./commandAsk.js";
-import { sdkOptionsFromArgv } from "../main/agent/conversation/claude/sdkOptions.js";
 
 /** The settings a command line leaves Claude with: the last it is given. */
 function settingsOf(args: readonly string[]): unknown {
@@ -57,13 +56,6 @@ describe("withCommandAsks", () => {
       '{"language":"ja","permissions":{"ask":["Bash(ssh *)"]}}',
     ]);
     expect(withCommandAsks(once, ["ssh"])).toEqual(once);
-  });
-
-  it("reaches a GUI Agent as the SDK's settings", () => {
-    const args = withCommandAsks(["--settings={}"], ["ssh"]);
-    expect(sdkOptionsFromArgv(args).settings).toBe(
-      '{"permissions":{"ask":["Bash(ssh *)"]}}',
-    );
   });
 
   it("leaves a profile's settings file as it is", () => {

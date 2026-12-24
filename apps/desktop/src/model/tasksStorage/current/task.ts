@@ -20,6 +20,7 @@ import {
   checkPullUrl,
   checkScopes,
   type CleanupHold,
+  type Leftover,
   type AnswerDelivery,
   refuse,
   type Task,
@@ -435,6 +436,14 @@ export function answerFrom(value: unknown): AnswerDelivery | undefined {
   };
 }
 
+function isLeftover(value: unknown): value is Leftover {
+  return (
+    isRecord(value) &&
+    typeof value["root"] === "string" &&
+    typeof value["reason"] === "string"
+  );
+}
+
 /** A cleanup's hold read back; undefined when it does not read. */
 function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
   if (!isRecord(value)) return {};
@@ -446,7 +455,7 @@ function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
     !(keepWorktrees === undefined || keepWorktrees === true) ||
     !(note === undefined || typeof note === "string") ||
     !Array.isArray(leftovers) ||
-    !leftovers.every((one) => typeof one === "string") ||
+    !leftovers.every(isLeftover) ||
     !(
       worktrees === undefined ||
       (Array.isArray(worktrees) && worktrees.every(isTaskWorktree))
@@ -458,7 +467,7 @@ function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
       what,
       why,
       ...(note === undefined ? {} : { note }),
-      leftovers: leftovers as string[],
+      leftovers: leftovers.map(({ root, reason }) => ({ root, reason })),
       at,
       ...(keepWorktrees === true ? { keepWorktrees: true as const } : {}),
       ...(worktrees === undefined

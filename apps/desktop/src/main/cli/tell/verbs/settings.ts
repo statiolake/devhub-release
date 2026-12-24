@@ -22,6 +22,7 @@ import {
 	RULES_UNREAD,
 	settingsFileKind,
 } from "../../../extensionHosts/workspaceSettings.js";
+import type { TellCommand } from "../command.js";
 import type { TellCall, VerbTable } from "../call.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -37,8 +38,7 @@ type Ports = Pick<
 
 export function settingsVerbs(ports: Ports): VerbTable<"settings-check"> {
 	return {
-		"settings-check": (command, call) =>
-			settingsCheck(ports, call, command.file, command.as, command.workspace),
+		"settings-check": (command, call) => settingsCheck(ports, call, command),
 	};
 }
 
@@ -46,16 +46,21 @@ export function settingsVerbs(ports: Ports): VerbTable<"settings-check"> {
  * `settings check`: `settings.toml` through DevHub's parser, and the
  * settings tree's files as its readers take them — `editor-settings.toml`
  * beside it, and a Workspace's own with `workspace`; or `file` alone, by
- * its name or as `as` says. Anything refused or not taken is an error, so the command
+ * its name or as `as` says, in the text the asking `devhub` read of it
+ * (`source`): an answer says what stands in the file, and DevHub's own
+ * machine is not the asker's to read. Anything refused or not taken is an error, so the command
  * exits non-zero; a language override in VS Code's file is listed, not
  * an error.
  */
 async function settingsCheck(
 	ports: Ports,
 	call: TellCall,
-	only: string | undefined,
-	as: string | undefined,
-	workspaceName: string | undefined,
+	{
+		file: only,
+		source,
+		as,
+		workspace: workspaceName,
+	}: Extract<TellCommand, { verb: "settings-check" }>,
 ): Promise<TellAnswer> {
 	const read = async (file: string): Promise<string | undefined> => {
 		try {
@@ -65,6 +70,10 @@ async function settingsCheck(
 			throw new Refusal(`${file} を読めません: ${failureText(error)}`);
 		}
 	};
+	if (only !== undefined && source === undefined)
+		throw new Refusal(
+			`${only} の中身が届いていないので確かめられません。devhub --tell settings check --file ${only} をターミナルから実行してください。`,
+		);
 	const lines: string[] = [];
 	let failed = false;
 	/** `problems` said, each as the file `where` names for it. */
@@ -90,12 +99,10 @@ async function settingsCheck(
 			? undefined
 			: settingsFileKind(only, as, baseName(ports.settingsFile()));
 	if (only !== undefined && kind?.kind === "layer") {
-		const text = await read(only);
-		if (text === undefined) throw new Refusal(`${only} がないので読めません`);
 		const problems = tree(
 			() => only,
 			only,
-			layerFileProblems(kind.layer, text, ports.settingsRules()),
+			layerFileProblems(kind.layer, source!, ports.settingsRules()),
 		);
 		// Whose folder the file is in is not known here.
 		if (kind.layer.owner === "repository")
@@ -107,7 +114,7 @@ async function settingsCheck(
 		return { message, data: { file: only, ok: true, problems } };
 	}
 	const file = only ?? ports.settingsFile();
-	const text = await read(file);
+	const text = source ?? (await read(file));
 	if (text === undefined) throw new Refusal(`${file} がないので読めません`);
 	const check = checkSettingsText(text);
 	lines.push(settingsCheckMessage(file, check));

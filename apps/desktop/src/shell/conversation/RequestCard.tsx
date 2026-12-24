@@ -294,17 +294,12 @@ function Choices({
   /** Opened by the person, whose keys it then has; brought back, it has none. */
   const [opened, setOpened] = useState(false);
   usePartDraft(
-    { kind: "request", request: requestId, part: "choice" },
-    text === "" ? "" : JSON.stringify({ choice: writing?.id ?? null, text }),
+    { kind: "reason", request: requestId },
+    text,
     (kept, instead) => {
-      const was = JSON.parse(kept || '{"choice":null,"text":""}') as {
-        readonly choice: string | null;
-        readonly text: string;
-      };
-      setText((now) => draftOf([was.text, instead ? "" : now]));
-      setWriting(
-        (now) => now ?? choices.find((choice) => choice.id === was.choice),
-      );
+      setText((now) => draftOf([kept, instead ? "" : now]));
+      if (kept !== "")
+        setWriting((now) => now ?? choices.find((choice) => choice.takesText));
     },
   );
   const answer = () => {

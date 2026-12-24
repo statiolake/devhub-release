@@ -17,6 +17,7 @@ import type { Mermaid, MermaidConfig } from "mermaid";
 import { MAX_MERMAID_SOURCE, MAX_SVG_OUTPUT, errorLine } from "./diagramSvg";
 import { paintedOn } from "../../model/themes/color";
 import type { DiagramTheme } from "./diagramTheme";
+import { Library } from "./library";
 
 /** Mermaid's SVG as it made it, or why there is none. */
 export type MermaidSvg =
@@ -28,18 +29,9 @@ export type MermaidSvg =
       readonly unloaded?: true;
     };
 
-let library: Promise<Mermaid> | undefined;
-
-function loadMermaid(): Promise<Mermaid> {
-  if (library === undefined) {
-    library = import("mermaid").then((module) => module.default);
-    // A chunk that would not load is not kept: the next block tries again.
-    library.catch(() => {
-      library = undefined;
-    });
-  }
-  return library;
-}
+const library = new Library(() =>
+  import("mermaid").then((module) => module.default),
+);
 
 /** Mermaid's `base` theme, in DevHub's colours. */
 export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
@@ -125,7 +117,7 @@ export function drawMermaidSvg(
 async function draw(source: string, theme: DiagramTheme): Promise<MermaidSvg> {
   let mermaid: Mermaid;
   try {
-    mermaid = await loadMermaid();
+    mermaid = await library.get();
   } catch (error) {
     return { ok: false, error: errorLine(error), unloaded: true };
   }

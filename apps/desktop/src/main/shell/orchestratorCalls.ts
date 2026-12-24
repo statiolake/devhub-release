@@ -147,7 +147,7 @@ export function answerOrchestratorCalls(
 		endDirectTalk: (agentId) => {
 			parts.services.orchestrator.directTalk.setDirectTalk(agentId, false);
 			if (parts.drafts.isEmpty({ kind: "agent", agentId })) return;
-			const name = parts.model().agentLabelIfOpen(agentId) ?? agentId;
+			const name = parts.model().agentCalled(agentId);
 			parts.notices.report({
 				level: "info",
 				summary: `${name} との${DIRECT_TALK}を終了しました。入力欄に送っていない下書きが残っています。`,

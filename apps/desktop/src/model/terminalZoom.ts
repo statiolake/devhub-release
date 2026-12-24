@@ -102,7 +102,7 @@ export function nearestTerminalZoomPercent(scale: number): number {
   return best;
 }
 
-/** A version-9 offset in whole pixels, as the step it comes to. */
+/** A version-9 offset in whole pixels, as the step it comes to: from the size version 9 began at, whatever the default is now. */
 export function terminalZoomFromOffset(offset: number): number {
   const base = 13;
   return nearestTerminalZoomPercent((base + offset) / base);

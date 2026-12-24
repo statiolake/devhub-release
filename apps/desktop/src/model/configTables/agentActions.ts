@@ -1,3 +1,4 @@
+import { firstTwice } from "../twice.js";
 import {
   ACTION_TRIGGERS,
   BUILT_IN_ACTIONS,
@@ -83,8 +84,11 @@ export const AGENT_ACTIONS = {
         confirm_before_send: setting(
           { type: "boolean" },
           {
-            means:
-              "先に文言を見せて確かめる（既定は Smart Button で false、issue と自分のもので true）。",
+            means: `先に文言を見せて確かめる（既定: DevHub のアクションでは ${BUILT_IN_ACTIONS.filter(
+              (one) => one.confirmBeforeSend,
+            )
+              .map((one) => one.id)
+              .join("、")} だけ true、自分のものは true）。`,
             example: true,
             row: { label: "送信前に確認" },
           },
@@ -105,11 +109,10 @@ export const AGENT_ACTIONS = {
           { type: "boolean" },
           {
             default: true,
-            means: "false は組み込みのものを消さずに隠す。",
             example: false,
             row: {
               label: "このアクションを提供",
-              help: "オフにしても文面は残る。",
+              help: "オフにすると、消さずに隠す。文面は残る。",
             },
           },
         ),
@@ -257,10 +260,11 @@ export function actionTwice(
     trigger,
     id,
   ];
-  for (const [index, action] of actions.entries()) {
-    const other = actions.slice(0, index).find(({ id }) => id === action.id);
-    if (other !== undefined)
-      return { path: pathOf(action), other: pathOf(other) };
-  }
-  return undefined;
+  const twice = firstTwice(actions, ({ id }) => id);
+  return twice === undefined
+    ? undefined
+    : {
+        path: pathOf(actions[twice.at]!),
+        other: pathOf(actions[twice.before]!),
+      };
 }

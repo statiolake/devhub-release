@@ -1,3 +1,9 @@
+import {
+  type Fence,
+  fenceCloses,
+  fenceOpening,
+} from "../../model/markdownCode";
+
 /**
  * Which dollar signs and backslash brackets in an answer are math.
  *
@@ -10,8 +16,6 @@
  * code and existing `$$…$$` spans are copied as they are. A delimiter still
  * waiting for its partner (a streaming answer) is left as text.
  */
-
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 function isSpace(ch: string | undefined): boolean {
   return ch === undefined || /\s/.test(ch);
@@ -105,26 +109,19 @@ export function normalizeMath(source: string): string {
   if (!source.includes("$") && !source.includes("\\")) return source;
   const out: string[] = [];
   let prose: string[] = [];
-  let fence: { marker: string; length: number } | undefined;
+  let fence: Fence | undefined;
   const flush = () => {
     if (prose.length > 0) out.push(display(paragraph(prose.join("\n"))));
     prose = [];
   };
   for (const line of source.split("\n")) {
-    const m = FENCE.exec(line);
+    const opening = fence === undefined ? fenceOpening(line) : undefined;
     if (fence) {
       out.push(line);
-      if (
-        m &&
-        m[1]![0] === fence.marker &&
-        m[1]!.length >= fence.length &&
-        line.trim() === m[1]
-      ) {
-        fence = undefined;
-      }
-    } else if (m) {
+      if (fenceCloses(line, fence)) fence = undefined;
+    } else if (opening) {
       flush();
-      fence = { marker: m[1]![0]!, length: m[1]!.length };
+      fence = opening;
       out.push(line);
     } else if (line.trim() === "") {
       flush();

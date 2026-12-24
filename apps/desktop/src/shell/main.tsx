@@ -41,7 +41,7 @@ import { tabOfHintSource } from "./pageHost/browserPlaces";
 import { installPointerWatch } from "./window/arrangement";
 import { startupMark } from "./startupMarks";
 import { ShellDocument } from "./window/ShellDocument";
-import { WindowQuestionKey } from "./components/shell/QuestionWay";
+import { WindowKeys } from "./model/keysByLine";
 import { connectPageNotices } from "./pageNotices/registry";
 import { ignoreMonacoCancellations } from "../editor/monaco/load";
 import "./styles/shell.css";
@@ -135,8 +135,8 @@ document.title = WINDOW_TITLES.shell;
 // one region that throws while rendering takes only itself.
 createRoot(container).render(
   <StrictMode>
-    <WindowQuestionKey>
+    <WindowKeys>
       <ShellDocument />
-    </WindowQuestionKey>
+    </WindowKeys>
   </StrictMode>,
 );

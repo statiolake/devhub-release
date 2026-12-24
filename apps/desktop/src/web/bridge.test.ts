@@ -13,7 +13,8 @@ import {
   wireStringify,
 } from "../ipc/webWire";
 import { PHONE_INTENT_CALLS, PROJECTION_CALLS } from "../ipc/appShell";
-import { MODAL_CALLS } from "../ipc/modals";
+import type { OpenModal } from "../ipc/modals";
+import { PhoneModals } from "./phoneModals";
 import { REPOSITORY_STATUS_CALLS } from "../ipc/repositoryStatus";
 import { ORCHESTRATOR_CALLS } from "../ipc/orchestrator";
 import { ROW_CALLS } from "../ipc/rows";
@@ -59,6 +60,8 @@ const attached = {
 function fixture(
   options: {
     readonly openOnDesktop?: boolean;
+    /** The Agent DevHub selects as it carries out an intent. */
+    readonly started?: string;
     /** What the server does with a message to an Agent; answered with nothing unless given. */
     readonly send?: () => Promise<unknown>;
     /** What it does with a draft; answered at once unless given. */
@@ -92,7 +95,18 @@ function fixture(
       name === PHONE_INTENT_CALLS.dispatch.channel ||
       name === AGENT_ACTION_CALLS.runAgentAction.channel
     )
-      return Promise.resolve({ kind: "updated", snapshot: desktopSnapshot });
+      return Promise.resolve({
+        kind: "updated",
+        snapshot:
+          options.started === undefined
+            ? desktopSnapshot
+            : {
+                ...desktopSnapshot,
+                selection: {
+                  context: { kind: "agent", agentId: options.started },
+                },
+              },
+      });
     if (name === PHONE_STREAM_CALLS.attach.channel)
       return options.attach?.() ?? Promise.resolve(attached);
     if (
@@ -159,6 +173,7 @@ function fixture(
     router,
     raiseFailure: () => undefined,
     ui,
+    modals: new PhoneModals(),
   });
   return {
     router,
@@ -263,21 +278,41 @@ describe("the phone's bridge", () => {
     expect(heard).toHaveBeenCalledWith([]);
   });
 
+  it("opens its sheets on its own page, and asks DevHub for none", async () => {
+    const { bridge, calls, desktop } = fixture();
+    let open: readonly OpenModal[] = [];
+    bridge.onModals((now) => (open = now));
+    const id = await bridge.openModal({ kind: "agent-rename", agentId: "A1" });
+    await bridge.runCommandLine("open_issue_picker");
+    expect(open.map((one) => one.request.kind)).toEqual([
+      "agent-rename",
+      "issue-assignment",
+    ]);
+    await bridge.closeModal(id);
+    expect(open.map((one) => one.request.kind)).toEqual(["issue-assignment"]);
+    expect(calls).toEqual([]);
+    expect(desktop).toEqual([]);
+  });
+
+  it("goes to the Agent it started", async () => {
+    const { bridge, router } = fixture({ started: "A9" });
+    await bridge.dispatch({
+      type: "create_agent",
+      workspaceId: "W",
+      profileId: "claude",
+    });
+    expect(router.current()).toEqual({ kind: "agent", agentId: "A9" });
+  });
+
   it("runs on the desktop what the desktop shows, and says so on the phone", async () => {
     const { bridge, calls, desktop } = fixture();
-    await bridge.openModal({ kind: "agent-rename", agentId: "A1" });
-    await bridge.closeWorkspace("W");
     await bridge.openCliInTerminal("A1");
     await bridge.attachContainer("W");
     expect(calls.map((each) => [each.name, ...each.args])).toEqual([
-      [MODAL_CALLS.openModal.channel, { kind: "agent-rename", agentId: "A1" }],
-      [ROW_CALLS.closeWorkspace.channel, "W"],
       [ROW_CALLS.openCliInTerminal.channel, "A1"],
       [ROW_CALLS.attachContainer.channel, "W"],
     ]);
     expect(desktop).toEqual([
-      "デスクトップの DevHub で開きました。",
-      "デスクトップの DevHub でワークスペースを閉じます: 失われる作業があれば、そちらで確認します。",
       "エージェントの CLI のターミナルはデスクトップの DevHub に開きます。",
     ]);
   });

@@ -11,6 +11,7 @@
  * from home. Either way a field leaves main because it is named.
  */
 
+import { ANSI_COLOURS } from "./themes/color.js";
 import { drawnAgent } from "./drawnAgent.js";
 import type { AgentId, WorkspaceId } from "./ids.js";
 import { claudeModel } from "./agentModel.js";
@@ -119,7 +120,7 @@ export function terminalThemeWire(worn: Theme | undefined): TerminalThemeWire {
  */
 export function terminalPaletteIsValid(palette: TerminalPaletteWire): boolean {
   return (
-    palette.palette.length === 16 &&
+    palette.palette.length === ANSI_COLOURS &&
     [
       palette.background,
       palette.foreground,

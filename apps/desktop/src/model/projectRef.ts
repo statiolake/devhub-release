@@ -1,4 +1,5 @@
 /** A Projects (v2) board, as the settings and the tasks name it: `OWNER/NUMBER`. */
+import { OWNER_PATTERN } from "./github.js";
 
 /** The same Project, as `OWNER/NUMBER` ignoring case. */
 export function sameProject(a: string, b: string): boolean {
@@ -10,12 +11,12 @@ export function projectRefProblem(ref: string): boolean {
   return parseProjectRef(ref) === undefined;
 }
 
+const PROJECT_REF = new RegExp(`^(${OWNER_PATTERN})/(\\d{1,9})$`, "u");
+
 export function parseProjectRef(
   ref: string,
 ): { readonly owner: string; readonly number: number } | undefined {
-  const match = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/(\d{1,9})$/u.exec(
-    ref.trim(),
-  );
+  const match = PROJECT_REF.exec(ref.trim());
   if (match === null) return undefined;
   const number = Number(match[2]);
   return number > 0 ? { owner: match[1]!, number } : undefined;

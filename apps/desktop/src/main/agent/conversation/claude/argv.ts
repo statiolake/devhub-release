@@ -16,7 +16,7 @@
  */
 
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
-import { CLAUDE_BARE_FLAGS } from "../bare.js";
+import { CLAUDE_BARE_FLAGS } from "./bare.js";
 import { guiAgentInstructions } from "../linkInstructions.js";
 
 export const CLAUDE_STRUCTURED_FLAGS: readonly string[] = [

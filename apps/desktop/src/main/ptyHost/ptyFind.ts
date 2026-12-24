@@ -10,12 +10,8 @@
  */
 
 import type { ControlToPage } from "../../ipc/terminalControl.js";
-import {
-	foundOnLine,
-	lineTop,
-	type FoundAt,
-} from "../../model/terminalFind.js";
-import type { Rows } from "../../model/terminalSelection.js";
+import { foundOnLine, type FoundAt } from "../../model/terminalFind.js";
+import { lineTop, type Rows } from "../../model/terminalSelection.js";
 import type { FindOptions } from "../../model/find.js";
 import type { VtPane } from "./vt/libghosttyVt.js";
 

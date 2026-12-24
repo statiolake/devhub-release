@@ -1,3 +1,4 @@
+import { itemAt } from "../tomlPath.js";
 import {
   isRootMarkerGlob,
   LSP_CLIENT_FEATURES,
@@ -18,7 +19,6 @@ import type { TomlValue } from "../tomlValue.js";
 import { settingsFilesWhere, USER_SETTINGS } from "../workspaceSettings.js";
 import {
   setting,
-  valueAt,
   type ConfigPart,
   type ConfigSetting,
   type NamedKeys,
@@ -34,6 +34,8 @@ const NOT_TAKEN = {
 
 /** A language server's name: what `:lsp info <name>` is typed with; a package's of mason-registry too. */
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const SERVER_NAME_RULE =
+  "言語サーバーの名前には英字、数字、`.`、`_`、`-` を使い、英字か数字で始めてください。";
 
 /**
  * `[editor.language_servers.<name>]`: the person's language servers
@@ -41,7 +43,10 @@ const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
  * There are no built-in definitions.
  */
 const LANGUAGE_SERVERS = {
-  named: (name: string) => (SERVER_NAME.test(name) ? undefined : NOT_TAKEN),
+  named: (name: string) =>
+    SERVER_NAME.test(name)
+      ? undefined
+      : { ...NOT_TAKEN, hint: SERVER_NAME_RULE },
   each: {
     rule: (server: {
       readonly command: readonly string[];
@@ -50,13 +55,28 @@ const LANGUAGE_SERVERS = {
       readonly root_markers: readonly string[];
       readonly root_required: boolean;
     }) => {
-      const wrong = (key: string) => ({ ...NOT_TAKEN, at: [key] });
+      const wrong = (key: string, hint: string) => ({
+        ...NOT_TAKEN,
+        at: [key],
+        hint,
+      });
       if (server.package === undefined) {
-        if (server.version !== undefined) return wrong("version");
-        if (server.command.length === 0) return wrong("command");
+        if (server.version !== undefined)
+          return wrong(
+            "version",
+            "`version` は `package` のバージョンです。`package` と一緒に書いてください。",
+          );
+        if (server.command.length === 0)
+          return wrong(
+            "command",
+            "`command` に実行するプログラムを書くか、`package` を書いてください。",
+          );
       }
       return server.root_required && server.root_markers.length === 0
-        ? wrong("root_required")
+        ? wrong(
+            "root_required",
+            "`root_required` には `root_markers` が必要です。",
+          )
         : undefined;
     },
     keys: {
@@ -70,6 +90,8 @@ const LANGUAGE_SERVERS = {
         { type: "list", of: { type: "string" } },
         {
           default: [],
+          refused: NOT_TAKEN.code,
+          takes: "プログラムとその引数",
           rule: (command) =>
             command[0] === ""
               ? NOT_TAKEN
@@ -86,8 +108,9 @@ const LANGUAGE_SERVERS = {
       package: setting(
         { type: "string" },
         {
+          refused: NOT_TAKEN.code,
+          takes: "mason-registry のパッケージ名",
           rule: (name) => (SERVER_NAME.test(name) ? undefined : NOT_TAKEN),
-          typeNote: "（mason-registry のパッケージ名）",
           means: `サーバーを提供する mason-registry（Neovim の Mason のレジストリ）のパッケージ。DevHub がこのマシンでダウンロードし、各ファイルを sha256 で固定して、サーバーの場所（SSH ホスト、コンテナ）に届ける。そこにインターネットは要らない。パッケージの bin が 1 つなら \`command\` は省ける。書くなら最初の語がパッケージの bin のどれかを指す。github、generic、npm、pypi のパッケージは入れられ、golang はその場所の \`go\` でビルドし、cargo などは理由を添えて断る。`,
           example: "lua-language-server",
         },
@@ -96,6 +119,8 @@ const LANGUAGE_SERVERS = {
       version: setting(
         { type: "string" },
         {
+          refused: NOT_TAKEN.code,
+          takes: "空白を含まないパッケージのバージョン",
           rule: (version) =>
             version === "" || /\s/u.test(version) ? NOT_TAKEN : undefined,
           means:
@@ -108,11 +133,12 @@ const LANGUAGE_SERVERS = {
         { type: "list", of: { type: "string" } },
         {
           required: true,
+          refused: NOT_TAKEN.code,
+          takes: "1 つ以上の言語 ID",
           rule: (languages) =>
             languages.length === 0 || languages.includes("")
               ? NOT_TAKEN
               : undefined,
-          typeNote: "（言語 id）",
           means:
             "サーバーが受け持つ言語。エディタの言語 id（バッファの `editor.language`）で: Monaco にあるすべての言語（`c`、`cpp`、`csharp`、`java`、`kotlin`、`lua`、`python`、`ruby`、`shell` …）と DevHub 自身の `json`、`jsonc`、`toml`、`nim`、`terraform`（`.tf`）、`terraform-vars`（`.tfvars`）、`hcl`。この id はサーバーに伝える `languageId` にもなる。",
           example: ["rust"],
@@ -127,6 +153,8 @@ const LANGUAGE_SERVERS = {
         { type: "list", of: { type: "string" } },
         {
           default: [],
+          refused: NOT_TAKEN.code,
+          takes: "ファイル名か、1 つの名前のグロブ（`/` は不可）",
           rule: (markers) =>
             markers.some(
               (marker) =>
@@ -135,7 +163,6 @@ const LANGUAGE_SERVERS = {
             )
               ? NOT_TAKEN
               : undefined,
-          typeNote: "（ファイル名かグロブ）",
           means:
             "これを持つ最も近い祖先がサーバーのルート。書かないか見つからなければワークスペースのフォルダ。`*`、`?`、`[`、`{` を含むものは 1 つの名前のグロブ（`/` なし）で、各フォルダの中身と照らし合わせる。",
           example: ["*.csproj", "*.sln", ".git"],
@@ -160,6 +187,8 @@ const LANGUAGE_SERVERS = {
         {
           default: [],
           refused: NOT_TAKEN.code,
+          typeNote: "（それぞれ 1 回ずつ）",
+          takes: `LSP の機能をそれぞれ 1 回ずつ（${LSP_CLIENT_FEATURES.join("、")}）`,
           rule: (features) =>
             new Set(features).size === features.length ? undefined : NOT_TAKEN,
           means:
@@ -313,7 +342,7 @@ function valuesByKey(
 ): EditorValues {
   return Object.fromEntries(
     settings.flatMap(({ key }) => {
-      const value = valueAt(table, filePath(key));
+      const value = itemAt(table, filePath(key));
       return value === undefined ? [] : [[key, value as SettingValue]];
     }),
   );

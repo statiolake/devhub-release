@@ -40,6 +40,7 @@
  * something to push.
  */
 
+import type { AgentId } from "./ids.js";
 import type { Agent } from "./agent.js";
 import {
   smartButtonTriggers,
@@ -73,7 +74,7 @@ export interface AutomaticActionChoice {
 
 /** One action to send to one Agent, now. */
 export interface AutomaticFiring {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   readonly actionId: string;
   readonly trigger: AgentActionTrigger;
 }

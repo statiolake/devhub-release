@@ -63,7 +63,7 @@ export class AskedAgents {
 	 * (`ask`), until it has started: its launch, and one tried again,
 	 * read it from here.
 	 */
-	readonly #contexts = new Map<string, SessionContext>();
+	readonly #contexts = new Map<AgentId, SessionContext>();
 
 	constructor(ports: AskedAgentsPorts) {
 		this.#ports = ports;
@@ -160,7 +160,7 @@ export class AskedAgents {
 	}
 
 	/** What an Agent's launch is for, as whoever asked for it said. */
-	contextOf(agentId: string): SessionContext | undefined {
+	contextOf(agentId: AgentId): SessionContext | undefined {
 		return this.#contexts.get(agentId);
 	}
 

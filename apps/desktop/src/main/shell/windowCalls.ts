@@ -4,7 +4,7 @@
  * a page, a deck saved, and what a page could not do.
  */
 
-import { writeFile } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
 import { PROJECTION_CALLS } from "../../ipc/appShell.js";
 import type { RegionKind } from "../../ipc/calls.js";
 import { CLIPBOARD_CALLS } from "../../ipc/clipboard.js";
@@ -181,6 +181,12 @@ export function answerWindowCalls(
 			electron.dialog.showSaveDialog(shellWindow().window, options),
 		createWindow: (options) => new electron.BrowserWindow(options),
 		writeFile: (path, bytes) => writeFile(path, bytes),
+		exists: (path) =>
+			access(path).then(
+				() => true,
+				() => false,
+			),
+		ask: (request) => askForPage(questions, request),
 	};
 	answerCalls(ipc, SLIDE_CALLS, {
 		saveSlidesPdf: (request) => saveSlidesPdf(slideExport, request),

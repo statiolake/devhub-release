@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contrast, distance, oklchOf } from "./color.js";
-import { editorRoles, type EditorRoles } from "./editorRoles.js";
-import { tokenColorFor } from "./monacoTheme.js";
+import { editorRoles, tokenColorFor, type EditorRoles } from "./editorRoles.js";
 import { builtinThemes, completeTheme, ThemeCatalog } from "./theme.js";
 
 /** The scopes whose colour is text: each reads on the ground. */

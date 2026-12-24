@@ -282,7 +282,7 @@ describe("a page that did not open", () => {
 		expect(noted).toEqual([
 			expect.objectContaining({
 				level: "info",
-				summary: `${url.slice(0, 200)}… を開く処理はできません。`,
+				summary: `${url.slice(0, 199)}… を開く処理はできません。`,
 				detail: "data: の URL は開きません。",
 				actions: [],
 			}),

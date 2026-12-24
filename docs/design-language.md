@@ -175,8 +175,8 @@ panes in several tabs).
   items.
 - **The handle** is what the pointer drags to re-lay the panes, and
   carries zoom and close. It is a handle, not a title bar: icons only, no
-  title. It is **one element in two sizes**, at the inset from the card's top
-  and right edges, `--control-height-small` high, `--radius-small`,
+  title. It is **one element in two sizes**, centred on the gap over the
+  card's top right corner and at the inset from its right edge, `--control-height-small` high, `--radius-small`,
   ground `--raised`, taking no height; its right edge never moves and it
   widens leftward.
   - **At rest it is a mark**, and only when the pane has state; a pane
@@ -220,9 +220,11 @@ panes in several tabs).
     heading) covers them.
   - **Motion**: width, the ground's opacity and the elevation over
     `--motion-fast` with `--ease-standard`, both ways; a pane with no mark
-    gets the handle from zero width in the same place. Reduced motion: no
+    gets the handle from zero width in the same place, level with the grip in
+    the gap. Reduced motion: no
     animation.
-  - **What it covers**: at rest the mark lies over the last 3 columns (5, 7) of a terminal's first line, which show through it at 1.9:1 (light)
+  - **What it covers**: the handle reaches 6px over the card and 6px over what is above the
+    gap. At rest the mark lies over the top of the last 3 columns (5, 7) of a terminal's first line, which show through it at 1.9:1 (light)
     and 2.1:1 (dark): visible, not comfortable to read, so this corner never
     holds essential content, and a row of controls along a page's top ends
     before it. The open handle covers the last 8 columns (18 with a stack,
@@ -1506,6 +1508,8 @@ picker's results are the picker itself, not something its input completes).
   the close's (「今はしない」, where the notice asks for something, is the close
   in words), and an action that closes something names it
   (「エージェントを閉じる」).
+- **On screen its words are cut**: the summary at three lines, the detail at
+  six, with an ellipsis. The notice history has them whole.
 - **Severity is the mark only.** No tinted border, no tinted ground, no
   tinted sentence: what failed is said in the ink of its place, after the
   severity's mark. In a line of text that is one part
@@ -2551,10 +2555,12 @@ middle of the area its content will fill or, beside other words, as a line.
   (`atOnce`): a window's first reading. A pane, a page, a
   sheet's column or a row is not that. Its card, its header and its
   neighbours stand, so it holds back like the rest.
-- **DevHub's start is the ground, then its words.** The window appears in
-  the theme's ground with nothing in it, and says 「DevHub を起動中…」 once
-  that has lasted three times `--wait-after` (about 1 s), so an ordinary start flashes no
-  words. They are in `index.html` and its first sheet
+- **DevHub's start is its mark, then its words.** The window appears in
+  the theme's ground with DevHub's mark fading in at its centre, the mark's
+  core breathing, and says 「DevHub を起動中…」 under it once that has lasted
+  three times `--wait-after` (about 1 s), so an ordinary start flashes no
+  words. No outline of the workbench is drawn: it would look like a result.
+  Mark and words are in `index.html` and its first sheet
   (`shell/styles/start.css`), not a `Waiting`: they are there before the
   page is.
 - **It ends**, with the content or with the reason it did not come, said in

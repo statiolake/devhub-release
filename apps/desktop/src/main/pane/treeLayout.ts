@@ -41,7 +41,6 @@ import {
 	divide,
 	equalize,
 	fixSize,
-	type FixWord,
 	focus,
 	go,
 	joinTab,
@@ -73,6 +72,8 @@ import {
 	paneIdsOf,
 	type PaneNode,
 	type WorkspaceLayout,
+	type SwitchWord,
+	type TabStep,
 } from "../../model/layoutShape.js";
 import {
 	type LayoutDirection,
@@ -84,6 +85,7 @@ import {
 import {
 	type PageKind,
 	type PageLook,
+	holdsPage,
 	pageHeld,
 	VIEWS,
 } from "../../model/pageKinds.js";
@@ -485,10 +487,7 @@ export class TreeLayout implements PaneLayout {
 		});
 	}
 
-	async selectTab(
-		workspaceId: string,
-		tab: number | "next" | "prev",
-	): Promise<void> {
+	async selectTab(workspaceId: string, tab: number | TabStep): Promise<void> {
 		await this.serial(workspaceId, async () => {
 			this.change(workspaceId, (layout) =>
 				selectTab(layout, typeof tab === "number" ? tab - 1 : tab),
@@ -496,10 +495,7 @@ export class TreeLayout implements PaneLayout {
 		});
 	}
 
-	async moveTab(
-		workspaceId: string,
-		to: number | "next" | "prev",
-	): Promise<void> {
+	async moveTab(workspaceId: string, to: number | TabStep): Promise<void> {
 		await this.serial(workspaceId, async () => {
 			this.change(workspaceId, (layout) => {
 				const count = layout.tabs.length;
@@ -515,7 +511,7 @@ export class TreeLayout implements PaneLayout {
 	async broadcast(
 		workspaceId: string,
 		tab: number | undefined,
-		to: "on" | "off" | "toggle",
+		to: SwitchWord,
 	): Promise<boolean> {
 		return this.serial(workspaceId, async () => {
 			let on = false;
@@ -566,7 +562,7 @@ export class TreeLayout implements PaneLayout {
 			const { label } = await this.kinds.mustHave(workspaceId, of, page);
 			const layout = this.host.layout(workspaceId);
 			const showing = (layout === undefined ? [] : allPanes(layout)).filter(
-				(one) => one.of === of && pageHeld(one) === page,
+				(one) => holdsPage(one, of, page),
 			);
 			const drawn = renderings(layout ?? { tabs: [], active: 0 });
 			const there =
@@ -778,7 +774,11 @@ export class TreeLayout implements PaneLayout {
 	}
 
 	/** Fix a pane's size, or free it (`pane fix`): whether it is fixed now. */
-	async fix(workspaceId: string, pane: PageId, to: FixWord): Promise<boolean> {
+	async fix(
+		workspaceId: string,
+		pane: PageId,
+		to: SwitchWord,
+	): Promise<boolean> {
 		return this.serial(workspaceId, async () => {
 			let fixed = false;
 			this.change(workspaceId, (layout) => {

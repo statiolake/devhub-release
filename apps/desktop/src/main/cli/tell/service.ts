@@ -8,6 +8,7 @@
  * for a person and as data for `--json`.
  */
 
+import { shortId } from "../../../model/idNames.js";
 import type { AgentId } from "../../../model/ids.js";
 import { noTaskAgent } from "../../orchestrator/taskPlan.js";
 import { SYSTEM_CLOCK } from "../../../model/clock.js";
@@ -34,6 +35,7 @@ import { secretsVerbs } from "./verbs/secrets.js";
 import { settingsVerbs } from "./verbs/settings.js";
 import { usageVerbs } from "./verbs/usage.js";
 import { windowVerbs } from "./verbs/window.js";
+import { parseMarkedTaskId } from "../../../model/orchestrationIds.js";
 import { Refusal } from "../../../model/refusal.js";
 import { sessionVerbs } from "./verbs/session.js";
 import { issueVerbs } from "./verbs/issue.js";
@@ -96,6 +98,15 @@ function nounVerbs(
 	};
 }
 
+/** Whether `command` is about what the board keeps, or names a task of it. */
+function ofBoard(command: TellCommand): boolean {
+	return (
+		/^(board$|(task|escalation|trouble)-)/u.test(command.verb) ||
+		commandSubjects(command).tasks.length > 0 ||
+		(command.verb === "status" && parseMarkedTaskId(command.ref) !== undefined)
+	);
+}
+
 export class TellService {
 	constructor(
 		private readonly ports: TellPorts,
@@ -147,7 +158,7 @@ export class TellService {
 		const resumed = await this.#goOn(agentId, { guiOnly: true });
 		if (resumed.kind === "running")
 			throw new Refusal(
-				`${agentId} の会話は開いているエージェント ${resumed.agent.name} (${resumed.agent.id}) が続けているので、再開も伝達もしていません。伝えるには devhub --tell agent send ${resumed.agent.id.slice(0, 8)} --text "…" を使ってください。`,
+				`${agentId} の会話は開いているエージェント ${resumed.agent.name} (${resumed.agent.id}) が続けているので、再開も伝達もしていません。伝えるには devhub --tell agent send ${shortId(resumed.agent.id)} --text "…" を使ってください。`,
 			);
 		this.ports.queueText(resumed.agentId, text, pictures);
 		return resumed.agentId;
@@ -207,6 +218,8 @@ export class TellService {
 		call: TellCall,
 	): Promise<TellAnswer> {
 		const { caller } = call;
+		const { off } = this.ports.taskStore;
+		if (off !== undefined && ofBoard(command)) throw off;
 		command = await this.withWorkspaceAsRead(call, command);
 		const judgement = judged(this.ports, call, command);
 		if (judgement.kind === "refused") throw new Refusal(judgement.reason);

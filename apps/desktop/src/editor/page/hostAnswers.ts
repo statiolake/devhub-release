@@ -8,9 +8,7 @@ import type {
   FeatureAnswer,
   RequestFeature,
 } from "../../model/languageRequests";
-
-/** Between two hovers' texts. */
-export const HOVER_SEPARATOR = "\n\n---\n\n";
+import { hoverSections } from "../../model/languageRequests";
 
 type Merge<F extends RequestFeature> = (
   answers: readonly FeatureAnswer<F>[],
@@ -39,7 +37,7 @@ export const MERGE: { readonly [F in RequestFeature]: "first" | Merge<F> } = {
     const hovers = answers.filter((one) => one !== null);
     if (hovers.length === 0) return null;
     return {
-      markdown: hovers.map((one) => one.markdown).join(HOVER_SEPARATOR),
+      markdown: hoverSections(hovers.map((one) => one.markdown)),
       ...(hovers[0].range === undefined ? {} : { range: hovers[0].range }),
     };
   },

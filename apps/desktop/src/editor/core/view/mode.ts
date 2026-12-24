@@ -38,6 +38,7 @@ import {
   type ActionEntry,
   type Entry,
 } from "../registry";
+import { endOf, lastCovered, primarySelection, startOf } from "../targets";
 import { isVisual, type Key, type Pos } from "../types";
 
 const KEEP_ACTIONS = new Set([
@@ -577,27 +578,16 @@ export function viewRegistry(
 }
 
 /** The primary cursor, and the visual range as the mode selects it. */
-export function selectionOf(ctx: {
-  readonly mode: ChangeContext["mode"];
-  readonly cursors: ChangeContext["cursors"];
-  readonly buffer: ChangeContext["buffer"];
-}): BufferSelection {
+export function selectionOf(ctx: ChangeContext): BufferSelection {
   const c = ctx.cursors.cursors[ctx.cursors.primary];
-  if (!isVisual(ctx.mode)) return { cursor: c.head };
-  const before =
-    c.anchor.lineNumber < c.head.lineNumber ||
-    (c.anchor.lineNumber === c.head.lineNumber &&
-      c.anchor.column <= c.head.column);
-  const [start, end] = before ? [c.anchor, c.head] : [c.head, c.anchor];
-  if (ctx.mode === "visualLine") {
-    const last = Math.max(1, ctx.buffer.getLineMaxColumn(end.lineNumber) - 1);
-    return {
-      cursor: c.head,
-      range: {
-        start: { lineNumber: start.lineNumber, column: 1 },
-        end: { lineNumber: end.lineNumber, column: last },
-      },
-    };
-  }
-  return { cursor: c.head, range: { start, end } };
+  const selection = primarySelection(ctx);
+  if (selection === undefined) return { cursor: c.head };
+  const start = startOf(selection);
+  return {
+    cursor: c.head,
+    range: {
+      start,
+      end: lastCovered(ctx.buffer, start, endOf(ctx.buffer, selection)),
+    },
+  };
 }

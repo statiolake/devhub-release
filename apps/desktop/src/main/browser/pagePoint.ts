@@ -184,15 +184,32 @@ interface FrameTree {
 	readonly childFrames?: readonly FrameTree[];
 }
 
+async function frameTreeOf(
+	send: PageSender<"Page.getFrameTree">,
+	sessionId?: string,
+): Promise<FrameTree> {
+	const { frameTree } = (await send("Page.getFrameTree", {}, sessionId)) as {
+		frameTree: FrameTree;
+	};
+	return frameTree;
+}
+
+/** The frames of a page, its own first. */
+export async function framesOf(
+	send: PageSender<"Page.getFrameTree">,
+): Promise<readonly [string, ...string[]]> {
+	const inside = ({ childFrames = [] }: FrameTree): readonly string[] =>
+		childFrames.flatMap((child) => [child.frame.id, ...inside(child)]);
+	const tree = await frameTreeOf(send);
+	return [tree.frame.id, ...inside(tree)];
+}
+
 /** The frames a frame is in, itself first, the session's own document's last. */
 async function framePath(
 	send: PageSender<LookMethod>,
 	frameId: string,
 	sessionId?: string,
 ): Promise<readonly string[]> {
-	const { frameTree } = (await send("Page.getFrameTree", {}, sessionId)) as {
-		frameTree: FrameTree;
-	};
 	const path = (tree: FrameTree): readonly string[] | undefined => {
 		if (tree.frame.id === frameId) return [frameId];
 		for (const child of tree.childFrames ?? []) {
@@ -201,7 +218,7 @@ async function framePath(
 		}
 		return undefined;
 	};
-	const around = path(frameTree);
+	const around = path(await frameTreeOf(send, sessionId));
 	if (around === undefined)
 		throw new Refusal(`the frame at that point has gone (${frameId})`);
 	return around;
@@ -247,7 +264,7 @@ export interface ElementFrame {
 	}[];
 }
 
-/** The page's object for an element, to be let go of by whoever asked; refused when there is none. */
+/** An element as an object of the page, to call a function on or with; refused when there is none. */
 export async function objectOf(
 	send: PageSender<"DOM.resolveNode">,
 	node: {
@@ -452,18 +469,7 @@ export const COVERED_BY = `function (hit) {
 /** Scroll the element to the middle of what is seen, at once whatever the page's CSS says. */
 const TO_THE_MIDDLE = `function () { this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); }`;
 
-/** A node as an object of the page, to call a function on or with. */
-export async function objectIdOf(
-	send: PageSender,
-	backendNodeId: number,
-): Promise<string> {
-	const { object } = (await send("DOM.resolveNode", { backendNodeId })) as {
-		object: { objectId: string };
-	};
-	return object.objectId;
-}
-
-/** What `functionDeclaration` answers, called on a node with these, each a value or an object (`objectIdOf`). */
+/** What `functionDeclaration` answers, called on a node with these, each a value or an object (`objectOf`). */
 export async function callOn(
 	send: PageSender,
 	node: number,
@@ -474,7 +480,7 @@ export async function callOn(
 	)[] = [],
 ): Promise<unknown> {
 	const { result } = (await send("Runtime.callFunctionOn", {
-		objectId: await objectIdOf(send, node),
+		objectId: await objectOf(send, { backendNodeId: node }),
 		functionDeclaration,
 		arguments: args,
 		returnByValue: true,
@@ -501,7 +507,7 @@ export async function coveredBy(
 			: await frameOwner(send, outermost);
 	if (there === node) return undefined;
 	const words = await callOn(send, node, COVERED_BY, [
-		{ objectId: await objectIdOf(send, there) },
+		{ objectId: await objectOf(send, { backendNodeId: there }) },
 	]);
 	return typeof words === "string" ? words : undefined;
 }

@@ -72,6 +72,7 @@ import { fileInside } from "./localFiles.js";
 import { PageFiles } from "./pageFiles.js";
 import { PageQuestions } from "./pageQuestions.js";
 import { PagesLaid } from "./pagesLaid.js";
+import { TabSleep } from "./tabSleep.js";
 import { SiteZoom } from "./siteZoom.js";
 import { TabViews } from "./tabViews.js";
 import { commentPictures } from "./comments.js";
@@ -152,6 +153,8 @@ export interface BrowserHostPorts {
 	 * (`defaultGrants`), read at each ask.
 	 */
 	defaultGrants(): readonly AgentGrant[];
+	/** `[browser] sleep_minutes`, read at each look. */
+	sleepMinutes(): number;
 	/** An Agent's grants changed: said where they are drawn (the snapshot). */
 	grantsChanged(agentId: string): void;
 	/**
@@ -237,6 +240,8 @@ export class BrowserHost {
 	private readonly profiles: BrowserProfiles;
 	/** Where the pages are, and what is over them. */
 	private readonly laid: PagesLaid;
+	/** Puts the tabs no one uses to sleep. */
+	private readonly sleep: TabSleep;
 	private readonly files: PageFiles;
 	/** What the pages have the person asked. */
 	readonly questions: PageQuestions;
@@ -280,6 +285,12 @@ export class BrowserHost {
 			shell: () => ports.shell(),
 			agentName,
 		});
+		this.sleep = new TabSleep({
+			browsers,
+			onScreen: (tab) => this.laid.shows(tab.contents),
+			after: () => ports.sleepMinutes() * 60_000,
+		});
+		this.sleep.start();
 		this.questions = new PageQuestions({
 			questions: ports.questions,
 			agentName,
@@ -375,6 +386,7 @@ export class BrowserHost {
 				},
 			},
 			this.file.comments(),
+			this.file.read,
 		);
 	}
 
@@ -393,6 +405,7 @@ export class BrowserHost {
 
 	/** DevHub quits: nothing of a page that is not kept stays. */
 	quit(): void {
+		this.sleep.stop();
 		this.runPictures.end();
 	}
 

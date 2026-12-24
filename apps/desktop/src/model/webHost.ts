@@ -66,5 +66,3 @@ export function webHostRefusal(value: unknown): string {
  * the file asked for, which may have been one address of this machine.
  */
 export const WEB_HOST_CLOSED = "127.0.0.1";
-export const WEB_HOST_CLOSED_SAID =
-  "それまでは、このマシンの中（ループバック）だけで待ち受けます。";

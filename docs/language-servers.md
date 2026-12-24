@@ -1954,9 +1954,11 @@ NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
   that needs no resolve, is inserted with them in one Monaco edit inside
   the engine call. One whose resolve has not answered yet is inserted
   alone, and its edits are applied when the answer comes
-  (`page/completion.ts` `applyLateEdits`, through the edit applier) unless the
-  buffer changed before any of them since the insert, which is said rather than
-  applied at the wrong place. Monaco's own late path (outside
+  (`page/completion.ts` `applyLateEdits`, through the edit applier). Neither
+  is applied where the buffer changed since the servers were asked so that one
+  would go to another place (`page/changesSince.ts`: a change over it, before
+  it in its line, or one that adds or removes lines above it): the item goes
+  in alone, and that is said. Monaco's own late path (outside
   the engine) is never taken: `suggestInternals.insert` empties the
   item's edits first. `.` repeats the text, not the edits.
 - **Documentation beside the menu: `editor.completion.documentation`**
@@ -2072,7 +2074,12 @@ acceptedLength? }` (Monaco's accepted length, from the start of the
   path. Marks and cursors map through it.
 - **A file not loaded** is opened as a hidden buffer and edited the same
   way. It is left modified and is not written, as VS Code leaves it.
-- **A version that moved** refuses the whole edit, with a message.
+- **Text it was not made for** refuses the whole edit, with a message. An
+  edit names the version it was made for. Where the server names none (a
+  `changes` map, a `null`), the host names the one that server had when it
+  was asked, or, for its own `workspace/applyEdit`, the one last sent to it.
+  A file that server was never given has none: the edit was made from the
+  file on the disk, and a buffer with unsaved changes refuses it.
 - **File operations** (create, rename, delete) go through
   `EditorFiles` `create`, `rename` and `remove`.
 
@@ -2089,10 +2096,11 @@ ignoreIfExists? }`, `rename` `{ from, to, overwrite?, ignoreIfExists? }`,
   (a hidden buffer: listed, loaded, no window, left modified and not
   written), then, with nothing awaited, every step is checked (its version
   against `PageHosts.version`; a version for a buffer the hosts were never
-  sent refuses too; ranges; overlapping edits; a buffer read-only, a list,
+  sent refuses too, and with none a buffer with unsaved changes; ranges; overlapping edits; a buffer read-only, a list,
   refused) and only then applied: all or nothing. With file operations the
   steps run in order, each checked at its turn, stopping at the first
-  failure (LSP's `abort`), the message saying how many steps were carried
+  failure (LSP's `abort`); a later step on a buffer is for the text the
+  steps before it left there. The message says how many steps were carried
   out. A container file anywhere refuses the whole edit. Edits are applied
   sorted by start, stably (LSP's inserts at one place keep their order).
 - **One undo step per buffer**: `EditTarget.edit` (the controller's

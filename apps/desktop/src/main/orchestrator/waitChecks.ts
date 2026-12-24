@@ -1,6 +1,9 @@
+import { taskMark } from "../../model/orchestrationIds.js";
+import { cutTo } from "../../model/cutText.js";
+import { shortId } from "../../model/idNames.js";
+import type { AgentId } from "../../model/ids.js";
 import type { WaitJudged, WaitVerdict } from "../../model/waitVerdict.js";
 import { WAIT_CHECK_MS } from "../../model/waitVerdict.js";
-import { troubleRef } from "../../model/raised.js";
 import { memberCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
 import {
@@ -12,19 +15,17 @@ import type { DirectTalk } from "./directTalk.js";
 import type { TaskStates } from "./taskStates.js";
 import type { StalledTasks } from "./stalledTasks.js";
 import type { Ledger } from "./ledger.js";
-import type { Troubles } from "./troubles.js";
+import { raisedByDevhubWords, type Troubles } from "./troubles.js";
 import type { TaskActs } from "./taskActs.js";
 import { reasonOf } from "../../model/failure.js";
 import { TITLE_LIMIT } from "../../model/escalationChecks.js";
 import type { Task } from "../../model/tasks.js";
 import { leftAlone } from "../../model/taskMoment.js";
-import { type Row } from "../../model/row.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { failedAct } from "../../model/failedAct.js";
-import { parseSubject, subjectKey } from "../../model/subject.js";
+import { parseSubject } from "../../model/subject.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
-import { shortId } from "./eventWords.js";
 import { injected } from "../../model/injectedTexts.js";
 import {
 	waitAgainReport,
@@ -43,7 +44,7 @@ export interface WaitChecksPorts {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
-		"summarize" | "activity" | "log" | "interruptTurn" | "agents"
+		"summarize" | "activity" | "log" | "interruptTurn" | "agent"
 	>;
 	readonly store: Pick<TaskStore, "openTaskOf" | "task">;
 	readonly now: () => number;
@@ -76,7 +77,7 @@ export class WaitChecks {
 	 * look read nothing new since the one before.
 	 */
 	readonly #waitChecks = new Map<
-		string,
+		AgentId,
 		{
 			at: number;
 			excerpt: string | undefined;
@@ -101,6 +102,11 @@ export class WaitChecks {
 
 	readonly #waitChecking = new Set<string>();
 
+	/** When each member watched is looked at next (`DuePart`); one whose look failed, at its act's time (`TaskActs`). */
+	moments(): readonly number[] {
+		return [...this.#waitChecks.values()].map((one) => one.at + WAIT_CHECK_MS);
+	}
+
 	/** A member that waits again as it was told not to (`Conditions`): raised by the look that found it (`#waitAgain`). */
 	readonly kinds: KindReadings<"wait_again"> = {
 		wait_again: {
@@ -117,7 +123,7 @@ export class WaitChecks {
 	};
 
 	/** The agents whose background work was looked at again and had done nothing since: the watch has done with it. */
-	get still(): ReadonlySet<string> {
+	get still(): ReadonlySet<AgentId> {
 		return new Set(
 			[...this.#waitChecks].flatMap(([id, one]) =>
 				one.still === true ? [id] : [],
@@ -202,7 +208,7 @@ export class WaitChecks {
 					: !this.ports.acts.actDue(task, "wait_check")
 			)
 				continue;
-			const who = `agent=${shortId(agent.id)} %${String(task.id)}`;
+			const who = `agent=${shortId(agent.id)} ${taskMark(task.id)}`;
 			const before = last;
 			this.#waitChecking.add(agent.id);
 			let failed = false;
@@ -210,9 +216,7 @@ export class WaitChecks {
 				try {
 					const excerpt = await read(agent.id);
 					if (excerpt === undefined || excerpt === before.excerpt) {
-						const is = this.ports.host
-							.agents()
-							.find((one) => one.id === agent.id);
+						const is = this.ports.host.agent(agent.id);
 						this.#waitChecks.set(agent.id, {
 							...before,
 							at: now,
@@ -227,9 +231,7 @@ export class WaitChecks {
 					}
 					// Told already: not again until it took a turn on it. Told
 					// and waiting the same way again: DevHub's 困りごと, below.
-					const subject = subjectKey({ kind: "agent", id: agent.id });
-					const mine = (one: Row) => one.subject === subject;
-					const told = this.ports.ledger.rows("illegal_wait").find(mine);
+					const told = this.ports.ledger.waitTold(agent.id);
 					if (
 						told !== undefined &&
 						(told.marks === digestOf(excerpt) ||
@@ -248,9 +250,7 @@ export class WaitChecks {
 					if (verdict === undefined) return;
 					// Read again when the verdict comes back: a turn that ended,
 					// or now waits on the person, is not interrupted.
-					const live = this.ports.host
-						.agents()
-						.find((one) => one.id === agent.id);
+					const live = this.ports.host.agent(agent.id);
 					if (live === undefined || !agentWatched(live)) {
 						this.ports.host.log(
 							`[devhub] wait check ${who}: ${verdict.toUpperCase()}, but it is idle or waits on the person now: not interrupted, nothing told`,
@@ -267,8 +267,7 @@ export class WaitChecks {
 					};
 					if (verdict !== "background" && verdict !== "foreground") {
 						// Working again: the row of the earlier telling is over.
-						if (told !== undefined)
-							this.ports.ledger.setIllegalWait(agent.id, undefined);
+						if (told !== undefined) this.ports.ledger.waitOver(agent.id);
 						judged(verdict);
 						// Its background work goes on: the step waits on something
 						// that moves, and is counted from here (`StalledTasks.step`).
@@ -276,45 +275,39 @@ export class WaitChecks {
 						this.ports.publish();
 						return;
 					}
-					const row = (text: string): Row => ({
-						subject,
-						kind: "illegal_wait",
-						marks: digestOf(excerpt),
-						text,
-						at: this.ports.now(),
-						rungs: [{ to: "member", at: this.ports.now(), text }],
-					});
-					if (told !== undefined) {
-						// Told once and waiting the same way again: DevHub does
-						// not interrupt twice. It files a 困りごと with what it
-						// saw, so the leader and the master check whether the
-						// wait is wrong or DevHub's judgment is.
-						this.ports.ledger.setIllegalWait(
-							agent.id,
-							row(`${verdict.toUpperCase()} again`),
-						);
-						judged(verdict);
-						this.#waitAgain(task, agent, verdict, excerpt);
-						this.ports.observe();
-						return;
-					}
-					const running = agentWorks(live);
+					// Interrupted once, as it is told: found waiting the same way
+					// again, it is not (`Ledger.waitFound`).
+					const running = told === undefined && agentWorks(live);
 					if (running) await this.ports.host.interruptTurn(agent.id);
-					this.ports.ledger.setIllegalWait(
-						agent.id,
-						row(verdict.toUpperCase()),
-					);
 					judged(verdict, running);
-					this.ports.memberWords.words(
-						task.id,
-						"devhub",
-						injected("illegal_wait", {
-							TASK: String(task.id),
-							WHY: waitWhy(verdict, running),
-						}),
-					);
-					this.ports.host.log(
-						`[devhub] wait check ${who}: ${verdict.toUpperCase()}: ${running ? "turn interrupted" : "no turn to interrupt"}, background work left running; told not to wait (illegal_wait)`,
+					this.ports.ledger.waitFound(
+						agent.id,
+						{
+							to: "member",
+							marks: digestOf(excerpt),
+							text: verdict.toUpperCase(),
+							since: this.ports.now(),
+						},
+						{
+							tell: () => {
+								this.ports.memberWords.words(
+									task.id,
+									"devhub",
+									injected("illegal_wait", {
+										TASK: String(task.id),
+										WHY: waitWhy(verdict, running),
+									}),
+								);
+								this.ports.host.log(
+									`[devhub] wait check ${who}: ${verdict.toUpperCase()}: ${running ? "turn interrupted" : "no turn to interrupt"}, background work left running; told not to wait (illegal_wait)`,
+								);
+							},
+							// With what DevHub saw, so the leader and the master check
+							// whether the wait is wrong or DevHub's judgment is.
+							report: () => {
+								this.#waitAgain(task, agent, verdict, excerpt);
+							},
+						},
 					);
 					this.ports.observe();
 				} catch (error) {
@@ -354,18 +347,19 @@ export class WaitChecks {
 		verdict: "background" | "foreground",
 		excerpt: string,
 	): void {
-		const report = this.ports.troubles().raiseByDevhub({
+		const raised = this.ports.troubles().raiseByDevhub({
 			taskId: task.id,
 			blocking: false,
 			origin: "devhub",
 			condition: memberCondition("wait_again", task.id, agent.id),
-			title: `メンバー ${agent.name} の待ち方`.slice(0, TITLE_LIMIT),
+			title: cutTo(`メンバー ${agent.name} の待ち方`, TITLE_LIMIT),
 			markdown: waitAgainReport(agent.name, task.id, verdict, excerpt),
 		});
 		this.ports.host.log(
-			`[devhub] wait check agent=${shortId(agent.id)} %${String(task.id)}: ${verdict.toUpperCase()} again after illegal_wait: ${report === undefined ? "a report is open already" : `filed ${troubleRef(report.id)}`}, not interrupted`,
+			`[devhub] wait check agent=${shortId(agent.id)} ${taskMark(task.id)}: ${verdict.toUpperCase()} again after illegal_wait: ${raisedByDevhubWords(raised)}, not interrupted`,
 		);
-		if (report === undefined) return;
+		if (raised.kind !== "raised") return;
+		const { trouble: report } = raised;
 		this.ports.events.turn({
 			type: "task.notice",
 			task: { id: task.id, title: task.title },

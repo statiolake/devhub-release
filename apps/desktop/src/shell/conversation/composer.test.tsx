@@ -1642,6 +1642,29 @@ describe("messages waiting to be sent", () => {
     expect(actions.removePending).toHaveBeenCalledWith(pendingId("held:2"));
   });
 
+  it("says on what waits why it may not be sent, and what to do", () => {
+    const why = "上限に達しました。すぐに送るには、タスクを止めてください";
+    draw(
+      withSession([
+        { type: "withheld", withheld: why },
+        {
+          type: "pending",
+          pending: [
+            {
+              id: pendingId("held:1"),
+              text: "first",
+              images: [],
+              state: { kind: "waiting" },
+            },
+          ],
+        },
+      ]),
+    );
+    expect(
+      item("first").querySelector(".conversation-pending-label"),
+    ).toHaveTextContent(`待機中 · ${why}`);
+  });
+
   it("lists DevHub's own beside the person's: whose, what it waits for, sent now or removed and never changed", () => {
     const devhubs = (
       id: string,
@@ -2024,13 +2047,15 @@ describe("an answer typed into a request", () => {
   });
 
   it("is there again when the card is drawn anew, told to main as it goes away", async () => {
-    const part = { kind: "request", request: "q1", part: "answers" } as const;
+    const part = {
+      kind: "answer",
+      request: "q1",
+      question: "targets",
+    } as const;
     const actions = fakeActions({
       keptDraft: vi.fn((asked: DraftPart) =>
         Promise.resolve(
-          asked.kind === "request" && asked.part === "answers"
-            ? JSON.stringify({ targets: "Free" })
-            : "",
+          asked.kind === "answer" && asked.question === "targets" ? "Free" : "",
         ),
       ),
     });
@@ -2040,40 +2065,28 @@ describe("an answer typed into a request", () => {
     expect(actions.keptDraft).toHaveBeenCalledWith(part);
     fireEvent.change(field, { target: { value: "FreeBSD" } });
     unmount();
-    expect(actions.saveDraft).toHaveBeenLastCalledWith(
-      JSON.stringify({ targets: "FreeBSD" }),
-      part,
-    );
+    expect(actions.saveDraft).toHaveBeenLastCalledWith("FreeBSD", part);
+  });
+
+  it("is drawn as what main has, also when that is two pieces joined", async () => {
+    const actions = fakeActions({
+      keptDraft: vi.fn(() => Promise.resolve("Free\n\nBSD")),
+    });
+    draw(ASKING, actions);
+    const field = screen.getByRole("textbox", { name: "Targets: その他" });
+    await waitFor(() => expect(field).toHaveValue("Free\n\nBSD"));
   });
 
   it("comes back in the choice it was typed into, without the keys", async () => {
     const actions = fakeActions({
-      keptDraft: vi.fn(() =>
-        Promise.resolve(JSON.stringify({ choice: "deny", text: "use the" })),
+      keptDraft: vi.fn((asked: DraftPart) =>
+        Promise.resolve(asked.kind === "reason" ? "use the" : ""),
       ),
     });
     draw(DENYING, actions);
     const field = await screen.findByRole("textbox", { name: "Deny" });
     expect(field).toHaveValue("use the");
     expect(field).not.toHaveFocus();
-  });
-
-  it("is kept while the conversation is read again, its request not there yet", () => {
-    const { actions, redraw } = draw(ASKING);
-    redraw({ ...withSession([]), restoring: true });
-    redraw(ASKING);
-    expect(actions.saveDraft).not.toHaveBeenCalled();
-  });
-
-  it("is over once its request is withdrawn", () => {
-    const { actions, redraw } = draw(ASKING);
-    redraw(withSession([]));
-    for (const part of ["answers", "choice"] as const)
-      expect(actions.saveDraft).toHaveBeenCalledWith("", {
-        kind: "request",
-        request: "q1",
-        part,
-      });
   });
 });
 

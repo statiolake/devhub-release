@@ -2,7 +2,7 @@
  * A CLI asked for its account's plan limits over a process of its own
  * (`main/process/lineProcess.ts`): what every vendor's asking shares
  * (`claude/usageSource.ts`, `codex/usageSource.ts`,
- * `main/shell/antigravityUsage.ts`). When one is asked, and what is done with
+ * `acp/antigravityUsage.ts`). When one is asked, and what is done with
  * the answer, is `main/shell/usageReaders.ts`'s.
  */
 

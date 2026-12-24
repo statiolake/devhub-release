@@ -100,23 +100,33 @@ describe(":j", () => {
   });
 });
 
+describe("editor.start_of_line", () => {
+  const on = { options: { "editor.start_of_line": true } };
+  it("is where :{n}, :m and :t leave the cursor", () => {
+    vim("a|bc\n  def", on).keys(":2<CR>").is("abc\n  |def");
+    vim("  a|bc\nd", on).keys(":m2<CR>").is("d\n  |abc");
+    vim("  a|bc\nd", on).keys(":t2<CR>").is("  abc\nd\n  |abc");
+    vim("  a|bc\nd").keys(":m2<CR>").is("d\n  a|bc");
+  });
+});
+
 describe(":> and :<", () => {
   it("shift the lines by 'shiftwidth'", () => {
-    vim("|a\nb").keys(":><CR>").is("|    a\nb");
-    vim("|a\nb").keys(":%><CR>").is("    a\n|    b");
+    vim("|a\nb").keys(":><CR>").is("    |a\nb");
+    vim("|a\nb").keys(":%><CR>").is("    a\n    |b");
     vim("|a\nb", { options: { "editor.indent_width": 2 } })
       .keys(":>><CR>")
-      .is("|    a\nb");
+      .is("    |a\nb");
     vim("    |a\nb").keys(":<<CR>").is("|a\nb");
-    vim("|a\n\nb").keys(":%><CR>").is("    a\n\n|    b");
+    vim("|a\n\nb").keys(":%><CR>").is("    a\n\n    |b");
   });
 
   it("a count of lines", () => {
-    vim("|a\nb\nc").keys(":> 2<CR>").is("    a\n|    b\nc");
+    vim("|a\nb\nc").keys(":> 2<CR>").is("    a\n    |b\nc");
   });
 
   it("cursors", () => {
-    vim("|a\nb\n|c").keys(":><CR>").is("‖    a\nb\n|    c");
+    vim("|a\nb\n|c").keys(":><CR>").is("    ‖a\nb\n    |c");
   });
 });
 

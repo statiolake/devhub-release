@@ -213,6 +213,34 @@ export function spotOffset(
     : spot;
 }
 
+/**
+ * The spot a box rests at: where it was put, but never over the anchor. A
+ * free spot the anchor has grown under (a goal's panel came, a prompt got
+ * longer) stands on the anchor's top for as long as it is there.
+ */
+export function restingSpot(
+  spot: SmartButtonsSpot,
+  pane: Edges & Size,
+  anchor: Edges,
+  box: Size,
+): SmartButtonsSpot {
+  if (isAnchoredSpot(spot)) return spot;
+  const at = clampOffset(spot, pane, box);
+  const right = pane.right - at.right;
+  const bottom = pane.bottom - at.bottom;
+  const over =
+    right - box.width < anchor.right &&
+    right > anchor.left &&
+    bottom - box.height < anchor.bottom &&
+    bottom > anchor.top;
+  return over
+    ? {
+        anchored: "top",
+        along: Math.max(Math.round(anchor.right - right), 0),
+      }
+    : spot;
+}
+
 /** The default spot: standing on the anchor, `inset` in from its right. */
 export function defaultSpot(
   spacing: SmartButtonsSpacing,

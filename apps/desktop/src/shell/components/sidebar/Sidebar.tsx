@@ -13,7 +13,11 @@ import type {
   ContextWire,
   WorkspaceWire,
 } from "../../../ipc/appShell";
-import { clampSidebarWidth } from "../../../model/sidebarWidth";
+import {
+  clampSidebarWidth,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+} from "../../../model/sidebarWidth";
 import {
   orchestratorsAgent,
   sidebarWorkspaces,
@@ -139,8 +143,8 @@ function SidebarResizeHandle({
       role="separator"
       aria-label="サイドバーのサイズを変更"
       aria-orientation="vertical"
-      aria-valuemin={200}
-      aria-valuemax={400}
+      aria-valuemin={SIDEBAR_MIN_WIDTH}
+      aria-valuemax={SIDEBAR_MAX_WIDTH}
       aria-valuenow={width}
       tabIndex={0}
       onKeyDown={(event) => {
@@ -152,10 +156,10 @@ function SidebarResizeHandle({
           moveByKeyboard(4);
         } else if (event.key === "Home") {
           event.preventDefault();
-          onCommit(200);
+          onCommit(SIDEBAR_MIN_WIDTH);
         } else if (event.key === "End") {
           event.preventDefault();
-          onCommit(400);
+          onCommit(SIDEBAR_MAX_WIDTH);
         }
       }}
     />
@@ -289,6 +293,8 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
   );
   const renderedWidth = draggedWidth ?? snapshot.sidebar.width;
   const collapsed = snapshot.sidebar.collapsed;
+  const { orchestratorAgentId, orchestratorWorkspaceId, scratchWorkspaceId } =
+    snapshot;
 
   const copyRowLink = useCallback(
     (link: string, markdown: boolean) => {
@@ -338,7 +344,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
     (
       workspace: WorkspaceWire,
       at: Point,
-      menu: { readonly deletesWorktree: boolean; readonly fixed: boolean },
+      menu: { readonly deletesWorktree: boolean },
     ) => {
       openRowMenu(
         workspaceMenuItems(workspace, {
@@ -366,6 +372,7 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
                 },
               }),
           ...menu,
+          places: { scratchWorkspaceId, orchestratorWorkspaceId },
         }),
         at,
       );
@@ -377,6 +384,8 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
       dispatch,
       dispatchIntent,
       mayRun,
+      orchestratorWorkspaceId,
+      scratchWorkspaceId,
     ],
   );
 
@@ -419,7 +428,6 @@ export function Sidebar({ snapshot: published, mayRun }: SidebarProps) {
   // grows into the card and back (`useKeptScroll.ts`).
   const scrollRegionRef = useRef<HTMLDivElement>(null);
   useKeptScroll(scrollRegionRef, drawnCollapsed ? "rail" : "column");
-  const { orchestratorAgentId, scratchWorkspaceId } = snapshot;
   const rowContext = useMemo<RowContextValue>(
     () => ({
       selectRow,

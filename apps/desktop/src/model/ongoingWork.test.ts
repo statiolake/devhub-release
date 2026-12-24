@@ -53,14 +53,14 @@ describe("what goes on by itself", () => {
     );
   });
 
-  it("names a draft that ends with its Agent, and does not say that one comes back", () => {
+  it("names a draft that may end with its Agent, and does not promise that one comes back", () => {
     const draft = { draftEnds: true, profile: { kind: "claude" } } as const;
     expect(ongoingLoss(draft)).toEqual({
       said: "a draft to it is not sent",
       shown: "送っていない下書き",
     });
     expect(agentsComeBack([draft])).toBe(
-      "送っていない下書きは、相手のセッションがまだないので残りません。要るものは先にコピーしてください。",
+      "送っていない下書きは、相手のセッションが分からないものは残らないことがあります。",
     );
   });
 

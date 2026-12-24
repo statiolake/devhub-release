@@ -2,6 +2,7 @@
  * A conversation as `agent read` shows it, and what of it a reader is owed.
  */
 
+import { cutTo } from "../../../../model/cutText.js";
 import { shownAgentFailure } from "./agent.js";
 import type { Agent } from "../../../../model/agent.js";
 import type {
@@ -38,10 +39,7 @@ export function failureKey(
 }
 
 export function clip(text: string): string {
-	const flat = text.trim();
-	return flat.length > READ_ITEM_CHARS
-		? `${flat.slice(0, READ_ITEM_CHARS)}…`
-		: flat;
+	return cutTo(text.trim(), READ_ITEM_CHARS);
 }
 
 /**

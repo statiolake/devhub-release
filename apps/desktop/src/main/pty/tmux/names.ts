@@ -9,6 +9,8 @@
 
 /** The one session every PTY behind the PTY server is a window of. */
 export const PTY_SESSION = "devhub-pty";
+/** That session as a command's target (`-t`): exactly its name, and its current window. */
+export const PTY_SESSION_TARGET = `=${PTY_SESSION}:`;
 /** A PTY as it is named to a person: its window of the PTY session. */
 export function ptyName(id: string): string {
 	return `${PTY_SESSION}:${id}`;

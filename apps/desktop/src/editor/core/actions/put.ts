@@ -34,6 +34,7 @@ import { shownAsOne } from "../closedFold";
 import { expandtab, tabstop } from "../options/indent";
 import { defineAction } from "../registry";
 import {
+  cellsAt,
   cellsOf,
   colOfVcol,
   nextGrapheme,
@@ -236,7 +237,7 @@ export function putBlock(
         const start = vcolOf(text, found.col, size);
         if (start < column) {
           lead = " ".repeat(column - start);
-          tail = " ".repeat(start + size - (start % size) - column);
+          tail = " ".repeat(start + cellsAt("\t", start, size) - column);
           to = found.col + 1;
         }
       }

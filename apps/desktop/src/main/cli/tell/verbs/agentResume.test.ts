@@ -770,7 +770,7 @@ describe("agent resume %T", () => {
 				["agent", "resume", `%${String(built.task.id)}`, "--profile", "nope"],
 				coordinator,
 			),
-		).rejects.toThrow(/プロファイル 'nope' はありません/);
+		).rejects.toThrow(/「nope」というエージェントプロファイルはありません/);
 	});
 
 	it("agent resume %T --profile refuses a profile of another CLI", async () => {
@@ -1012,7 +1012,10 @@ describe("agent resume %T", () => {
 	it("agent resume %T tears down a broken row on the session first, then starts it afresh on the id", async () => {
 		const built = leftIn("/src/app_128", "128-fix");
 		built.ports.past.set("claude", [
-			{ ...left("/src/app_128", "128-fix"), liveAgentId: "eeee5555-0000" },
+			{
+				...left("/src/app_128", "128-fix"),
+				liveAgentId: anAgentId("eeee5555-0000"),
+			},
 		]);
 		built.ports.spaces = built.ports.spaces.map((space, at) =>
 			at === 0
@@ -1042,7 +1045,7 @@ describe("agent resume %T", () => {
 			{
 				...left("/src/app_128", "128-fix"),
 				id: sessionId("d4dd-0004"),
-				liveAgentId: "eeee5555-0000",
+				liveAgentId: anAgentId("eeee5555-0000"),
 			},
 		]);
 		built.ports.spaces = built.ports.spaces.map((space, at) =>
@@ -1070,7 +1073,10 @@ describe("agent resume %T", () => {
 	it("agent resume %T leaves a well row on the session alone, and says it is open", async () => {
 		const built = leftIn("/src/app_128", "128-fix");
 		built.ports.past.set("claude", [
-			{ ...left("/src/app_128", "128-fix"), liveAgentId: "eeee5555-0000" },
+			{
+				...left("/src/app_128", "128-fix"),
+				liveAgentId: anAgentId("eeee5555-0000"),
+			},
 		]);
 		built.ports.spaces = built.ports.spaces.map((space, at) =>
 			at === 0

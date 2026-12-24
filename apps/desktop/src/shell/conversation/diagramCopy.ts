@@ -13,7 +13,8 @@
  */
 
 import { namedFailure } from "../../model/failure";
-import { svgDataUrl, type SvgSize } from "./diagramSvg";
+import { svgDataUrl } from "./diagramSvg";
+import type { SvgSize } from "./svgSays";
 import { Refusal } from "../../model/refusal";
 
 export const MAX_CANVAS_SIDE = 8192;

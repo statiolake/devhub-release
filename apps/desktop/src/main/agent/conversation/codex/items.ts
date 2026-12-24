@@ -42,6 +42,8 @@ const COLLAB_TOOLS = [
 	"listAgents",
 ] as const;
 
+export type CollabTool = (typeof COLLAB_TOOLS)[number];
+
 const COLLAB_AGENT_STATUSES = [
 	"pendingInit",
 	"running",

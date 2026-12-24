@@ -52,7 +52,8 @@ export function cardHome(card: HTMLElement): HTMLElement {
 }
 
 /** An option of a question (`QuestionForm.tsx`), whose digits are its question's. */
-const OPTION = ".conversation-request-questions .conversation-question-control";
+export const OPTION =
+  ".conversation-request-questions .conversation-question-control";
 
 /**
  * Whether `key` is the start of words: a character that is no answer (1–9)

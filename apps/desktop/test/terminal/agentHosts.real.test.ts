@@ -4,6 +4,7 @@
  * DevHub finds it, taken up again.
  */
 
+import { anAgentId } from "../../src/model/ids.testKit.js";
 import { needs } from "../../src/model/needs.testKit.js";
 import {
   realpathSync,
@@ -77,7 +78,11 @@ describe(
     async function launched(label: string, agentId: string) {
       const test = fixture(label);
       const root = realpathSync(test.home);
-      const directory = agentStateDirectory(root, "0123456789ab", agentId);
+      const directory = agentStateDirectory(
+        root,
+        "0123456789ab",
+        anAgentId(agentId),
+      );
       mkdirSync(directory, { recursive: true });
       const sessions = new AgentSessions(
         tmuxPtyServers(localAdapter(test.runtime)),
@@ -111,7 +116,7 @@ describe(
     }
 
     it("talks to the agent in the session, and a Stop leaves no ending written", async () => {
-      const agentId = "00000000-0000-4000-8000-0000000000f1";
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000f1");
       const { test, sessions, link, directory } = await launched(
         "host-stop",
         agentId,
@@ -132,7 +137,7 @@ describe(
     });
 
     it("gives the agent its secret through the session, read by the host where it is", async () => {
-      const agentId = "00000000-0000-4000-8000-0000000000f3";
+      const agentId = anAgentId("00000000-0000-4000-8000-0000000000f3");
       const test = fixture("host-secret", undefined, { counting: true });
       const root = realpathSync(test.home);
       const directory = agentStateDirectory(root, "0123456789ab", agentId);

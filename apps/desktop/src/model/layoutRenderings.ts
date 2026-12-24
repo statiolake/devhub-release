@@ -10,7 +10,7 @@ import {
   type PaneNode,
   type WorkspaceLayout,
 } from "./layoutShape.js";
-import { pageHeld } from "./pageKinds.js";
+import { pageOfRef } from "./pageKinds.js";
 
 export function highestGiven(layout: WorkspaceLayout): number {
   return allPanes(layout).reduce(
@@ -42,20 +42,19 @@ export function renderings(
   const all = allPanes(layout);
   const shown = layout.tabs[layout.active];
   const onScreen = new Set(shown === undefined ? [] : paneIdsOf(shown.root));
-  const key = (one: PaneNode) => `${one.of}\u0000${pageHeld(one)}`;
   const live = new Map<string, PaneNode>();
   for (const one of all) {
-    const held = live.get(key(one));
+    const held = live.get(pageOfRef(one));
     const better =
       held === undefined ||
       (onScreen.has(one.id) && !onScreen.has(held.id)) ||
       (onScreen.has(one.id) === onScreen.has(held.id) &&
         (one.given ?? 0) > (held.given ?? 0));
-    if (better) live.set(key(one), one);
+    if (better) live.set(pageOfRef(one), one);
   }
   return new Map(
     all.map((one) => {
-      const at = live.get(key(one))!.id;
+      const at = live.get(pageOfRef(one))!.id;
       return [
         one.id,
         at === one.id

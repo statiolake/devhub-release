@@ -5,6 +5,7 @@
  * nothing.
  */
 
+import { gitHubRefused } from "../shell/githubHttp.js";
 import { asRecord } from "../../model/record.js";
 import { PROJECT_SCOPE_FIX } from "../../model/projectStatus.js";
 import { holdOn } from "../../model/githubBudget.js";
@@ -19,11 +20,7 @@ import {
 	type PullState,
 	type PullSummary,
 } from "../../model/github.js";
-import {
-	gitHubRefused,
-	type GraphQlError,
-	saysRateLimit,
-} from "../shell/githubGraphQl.js";
+import { type GraphQlError, saysRateLimit } from "../shell/githubGraphQl.js";
 import {
 	GitHubUnavailable,
 	limitReached,
@@ -36,6 +33,15 @@ import {
 	pullSummaryOf,
 } from "../shell/githubItemParts.js";
 import { Refusal } from "../../model/refusal.js";
+import { boardAlias, linkedAlias } from "./githubQuery.js";
+
+/** The marker DevHub's comments open with: `[tag]`. */
+const MARKER = String.raw`\[[\w-]+\]`;
+/** A comment that opens with one. */
+const MARKED = new RegExp(String.raw`^\s*${MARKER}`, "u");
+/** Each line that opens with some, and those. */
+const MARKED_LINES = new RegExp(String.raw`^\s*((?:${MARKER}\s*)+)`, "gmu");
+const MARKERS = new RegExp(MARKER, "gu");
 
 /** A lane of a registered Project: its Status field's option. */
 export interface LaneOption {
@@ -232,7 +238,7 @@ function commentsOf(
 						last: {
 							...(url === undefined ? {} : { url }),
 							...(author === undefined ? {} : { author }),
-							devhub: /^\s*\[[\w-]+\]/u.test(body),
+							devhub: MARKED.test(body),
 							mine: sameLogin(author, viewer),
 						},
 					}),
@@ -364,8 +370,8 @@ function markersOf(bodies: readonly string[]): readonly string[] {
 	return [
 		...new Set(
 			bodies.flatMap((body) =>
-				[...body.matchAll(/^\s*((?:\[[\w-]+\]\s*)+)/gmu)].flatMap(
-					(line) => line[1]?.match(/\[[\w-]+\]/gu) ?? [],
+				[...body.matchAll(MARKED_LINES)].flatMap(
+					(line) => line[1]?.match(MARKERS) ?? [],
 				),
 			),
 		),
@@ -427,9 +433,8 @@ export interface AskedNames {
  */
 export function problemOf(error: GraphQlError, asked: AskedNames): string {
 	const head = error.path?.[0];
-	const at = typeof head === "string" ? /^([pl])(\d+)$/u.exec(head) : null;
-	const board = at?.[1] === "p" ? asked.boards[Number(at[2])] : undefined;
-	const link = at?.[1] === "l" ? asked.linked[Number(at[2])] : undefined;
+	const board = asked.boards.find((_, index) => head === boardAlias(index));
+	const link = asked.linked.find((_, index) => head === linkedAlias(index));
 	const where =
 		board !== undefined
 			? `Project ${board}`
@@ -484,7 +489,7 @@ export function parseReading(
 	const titles = new Map<string, string>();
 	const lanes = new Map<string, readonly LaneOption[]>();
 	for (const [index, board] of asked.boards.entries()) {
-		const at = `p${String(index)}`;
+		const at = boardAlias(index);
 		const project = asRecord(asRecord(data[at])?.["projectV2"]);
 		if (project !== undefined) {
 			titles.set(board, str(project["title"]) ?? board);
@@ -510,7 +515,7 @@ export function parseReading(
 	}
 	const linked = new Map<string, KnownItem>();
 	for (const [index, url] of asked.linked.entries()) {
-		const item = parseItem(asRecord(data[`l${String(index)}`]), viewer);
+		const item = parseItem(asRecord(data[linkedAlias(index)]), viewer);
 		if (item !== undefined) linked.set(url, item);
 	}
 	let search: GitHubReading["search"];

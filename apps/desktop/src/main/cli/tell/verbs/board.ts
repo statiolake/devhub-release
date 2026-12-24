@@ -2,6 +2,8 @@
  * `board` and `status`: everything as it is now, or one thing of it.
  */
 
+import { parseIssueName } from "../../../../model/github.js";
+import { parseMarkedTaskId } from "../../../../model/orchestrationIds.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import { tellReview } from "../words/workspace.js";
 import type { VerbTable, TellCall } from "../call.js";
@@ -15,7 +17,6 @@ import {
 	githubPollingLine,
 } from "../words/orchestrator.js";
 import { Refusal } from "../../../../model/refusal.js";
-import { parseMarkedTaskId } from "../../../../model/plan.js";
 
 type Ports = Pick<TellPorts, "orchestrator" | "orchestratorRow" | "workspaces">;
 
@@ -42,7 +43,7 @@ function board(ports: Ports, clock: TellClock): TellAnswer {
 	];
 	const filed = byState(board.tasks);
 	const lines = [
-		`orchestrator: ${board.orchestratorAgentId ?? "none"}  (mode ${board.mode ?? "off"})`,
+		`orchestrator: ${board.orchestratorAgentId ?? "none"}  (mode ${board.mode})`,
 		...(filed.length === 0 ? ["開いているタスクはありません。"] : []),
 		...filed.flatMap(({ state, tasks }) =>
 			section(
@@ -56,8 +57,8 @@ function board(ports: Ports, clock: TellClock): TellAnswer {
 		message: lines.join("\n"),
 		data: {
 			orchestratorAgentId: board.orchestratorAgentId ?? null,
-			paused: board.paused,
-			mode: board.mode ?? "off",
+			paused: board.mode === "off",
+			mode: board.mode,
 			tasks: board.tasks,
 			needsAction: board.needsAction,
 			planReview: {
@@ -95,7 +96,7 @@ function subjectStatus(
 		};
 	}
 	const isItem =
-		/^https?:\/\//iu.test(typed) || /^[\w.-]+\/[\w.-]+#\d+$/u.test(typed);
+		/^https?:\/\//iu.test(typed) || parseIssueName(typed) !== undefined;
 	if (isItem) {
 		const found = ports.orchestrator.board.status({ item: ref });
 		if (found === undefined) {

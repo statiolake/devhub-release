@@ -147,7 +147,12 @@ describe("a collection of workspace sources", () => {
     fireEvent.change(id(), { target: { value: "" } });
     fireEvent.blur(id());
     expect(id()).toHaveValue("");
+    // Asked about before it goes; kept, it stays where it was typed.
     keyInList("ArrowDown");
+    fireEvent.click(screen.getByRole("button", { name: "移動しない" }));
+    expect(id()).toHaveValue("");
+    keyInList("ArrowDown");
+    fireEvent.click(screen.getByRole("button", { name: "捨てて移動" }));
     expect(id()).toHaveValue("ghq");
     fireEvent.blur(id());
     expect(saves).toEqual([]);

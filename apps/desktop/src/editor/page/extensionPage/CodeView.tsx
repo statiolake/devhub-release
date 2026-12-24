@@ -14,6 +14,7 @@ import type { ExtensionPage } from "./surface";
 import { ViewKeys } from "./viewKeys";
 import {
   hoverMarks,
+  lineIn,
   markDecorations,
   selected,
   setText,
@@ -66,10 +67,8 @@ export default function CodeView({
       ),
       model,
     });
-    const at = (mark: { readonly line: number }) => {
-      const line = mark.line - first.current + 1;
-      return line >= 1 && line <= model.getLineCount() ? line : undefined;
-    };
+    const at = (mark: { readonly line: number }) =>
+      lineIn(model, mark.line - first.current + 1);
     const hover = hoverMarks(made, () => marks.current, at);
     const viewKeys = new ViewKeys({
       page,
@@ -111,10 +110,7 @@ export default function CodeView({
       markDecorations(
         editor.getDomNode()?.ownerDocument ?? document,
         node.marks ?? [],
-        (mark) => {
-          const line = mark.line - firstLine + 1;
-          return line >= 1 && line <= model.getLineCount() ? line : undefined;
-        },
+        (mark) => lineIn(model, mark.line - firstLine + 1),
       ),
     );
     keys?.update(node);

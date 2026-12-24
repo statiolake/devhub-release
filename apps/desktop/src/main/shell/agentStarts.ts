@@ -32,6 +32,7 @@ import type { AgentLaunchSays } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
 import type { AgentHosts, AgentPlace } from "./agentHosts.js";
 import type { AgentWiringOptions } from "./agentWiring.js";
+import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { Refusal } from "../../model/refusal.js";
 
 export type AgentStartsOptions = Pick<
@@ -111,10 +112,7 @@ export class AgentStarts {
 		try {
 			const machine = this.#options.machineOf(workspaceId);
 			if (machine === undefined) {
-				throw new Refusal(
-					"the Workspace this Agent belongs to is no longer open",
-					"このエージェントのワークスペースはもう開いていません。",
-				);
+				throw new WorkspaceNotOpen(workspaceId, { of: "このエージェント" });
 			}
 			const start = async () => {
 				const at = await place;

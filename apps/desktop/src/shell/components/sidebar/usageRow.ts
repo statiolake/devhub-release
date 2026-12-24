@@ -27,6 +27,7 @@
  */
 
 import {
+  usageShareWords,
   usageWindowWords,
   windowAt,
   type UsageWindow,
@@ -102,5 +103,5 @@ function asOf(one: UsageWindow, now: number): Reading {
 
 /** The other window, by its name and its own figure: the row's figure is not of it. */
 function caption({ window, level, usedPercent }: Reading): string {
-  return `${usageWindowWords(window)} ${String(Math.round(usedPercent ?? 0))}%（${level === "at" ? "上限にほぼ到達" : "上限に接近"}）`;
+  return `${usageWindowWords(window)} ${usageShareWords(usedPercent)}（${level === "at" ? "上限にほぼ到達" : "上限に接近"}）`;
 }

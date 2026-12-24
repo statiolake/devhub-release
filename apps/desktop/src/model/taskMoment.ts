@@ -13,6 +13,7 @@
  * Pure.
  */
 
+import { type TaskId } from "./orchestrationIds.js";
 import type { AgentId } from "./ids.js";
 import { readUsageLimitMarks, type RowKind } from "./condition.js";
 import { type ResumeObstacle } from "./resumeObstacle.js";
@@ -79,7 +80,7 @@ export interface Moment {
   readonly agents: readonly Agent[];
   readonly live: ReadonlyMap<AgentId, Agent>;
   /** The open agents each open task takes (`agentsByTask`). */
-  readonly taken: ReadonlyMap<number, readonly Agent[]>;
+  readonly taken: ReadonlyMap<TaskId, readonly Agent[]>;
   /** The open agents' sessions were read. */
   readonly sessionsRead: boolean;
   readonly plan: Plan;
@@ -96,9 +97,9 @@ export interface Moment {
   /** GitHub's rate limit that holds the reads on demand, in words (`CardReads.held`). */
   readonly readsHeld?: string | undefined;
   /** The agents whose background work the watch looked at twice and found still (`WaitChecks`). */
-  readonly still: ReadonlySet<string>;
+  readonly still: ReadonlySet<AgentId>;
   /** What is in the way of resuming each stopped agent (`Members.resumeObstacles`). */
-  readonly obstacles: ReadonlyMap<string, ResumeObstacle>;
+  readonly obstacles: ReadonlyMap<AgentId, ResumeObstacle>;
   /** The agents that stopped for want of the network (`MemberStops.networkStops`). */
   readonly networkStops: ReadonlySet<AgentId>;
 }

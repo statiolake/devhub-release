@@ -21,10 +21,11 @@
 
 import { type RefObject, useLayoutEffect, useMemo, useRef } from "react";
 import { raisesKeyboard } from "../window/keyboard";
+import { CONVERSATION } from "./chunkElements";
+import { OPTION } from "./requestKeys";
 
 /** What of a card gives its focus to the composer: itself, and a question's options. */
-const HOLDS =
-  ".conversation-request, .conversation-request-questions .conversation-question-control";
+const HOLDS = `.conversation-request, ${OPTION}`;
 
 let ids = 0;
 
@@ -102,7 +103,7 @@ export function useCardHold(
       if (
         !(active instanceof HTMLElement) ||
         !active.matches(HOLDS) ||
-        active.closest(".conversation-surface") !== surface.current
+        active.closest(CONVERSATION) !== surface.current
       )
         return;
       // Words selected on it are copied from where they are.
@@ -145,7 +146,7 @@ export function useCardHold(
       if (
         still.current ||
         !(target instanceof HTMLElement) ||
-        target.closest(".conversation-surface") !== root
+        target.closest(CONVERSATION) !== root
       )
         return;
       const to = belongs(target, at());

@@ -24,6 +24,7 @@ import type { TaskEnd } from "./tasks.js";
 import { MINUTE_MS } from "./clock.js";
 import type { Condition, RowKind } from "./condition.js";
 import type { CardsState } from "./cardTree.js";
+import type { WorkflowReading } from "./projectWorkflow.js";
 import { timeOfDay } from "./clockTime.js";
 import {
   ACT_WORDS,
@@ -482,24 +483,22 @@ export function holdWords(hold: Hold): string {
   return hold.kind === "unread" ? UNREAD_CARDS : waitWords(hold);
 }
 
-/** Why it is not decided which step of its workflow a task is in: it fits none, it fits several, or its cards are not read. */
-export type UndecidedStep =
-  | { readonly kind: "unmatched" }
-  | { readonly kind: "ambiguous"; readonly candidates: readonly string[] }
-  | { readonly kind: "unread"; readonly on: UnreadWait };
-
-/** Why a task's step is not decided, and what decides it, in words to `reader`. */
+/**
+ * Why `reading` decides no step for a task, and what will, in words to
+ * `reader`; `unread`: what the reading of its cards waits on.
+ */
 export function workflowStepWords(
-  step: UndecidedStep,
+  reading: Exclude<WorkflowReading, { readonly kind: "matched" }>,
+  unread: UnreadWait,
   reader: ReasonReader,
 ): string {
-  switch (step.kind) {
+  switch (reading.kind) {
     case "unmatched":
       return "どの工程にも当てはまらない。GitHub で Issue のレーンか担当者を、入れたい工程に合わせる";
     case "ambiguous":
-      return `複数の工程に当てはまる (${step.candidates.join(" / ")})。DevHub が 1 つを選ばなければ、GitHub で Issue のレーンか担当者を 1 つの工程だけに合わせる`;
-    case "unread":
-      return `${unreadWords(step.on, reader)}。読めれば決まるので待つ`;
+      return `複数の工程に当てはまる (${reading.candidates.map((one) => one.name).join(" / ")})。DevHub が 1 つを選ばなければ、GitHub で Issue のレーンか担当者を 1 つの工程だけに合わせる`;
+    case "notRead":
+      return `${unreadWords(unread, reader)}。読めれば決まるので待つ`;
   }
 }
 

@@ -36,10 +36,10 @@
 
 import { beginsRowKey, countOf, countTyped, rowStep } from "../rowKeys";
 import type { Key } from "../../core/types";
-import { findMatch, regexError } from "../../core/search";
+import { matchingLines, regexError, type TypedCount } from "../../core/search";
 
 import type { OpenWay } from "../../session/open";
-import { isWithin } from "../../../model/pathWithin";
+import { isWithin, pathMoved } from "../../../model/pathWithin";
 import { joinPath, parentPath } from "../../../model/pathNames";
 
 export interface FileTreeEntry {
@@ -249,25 +249,27 @@ export function shownDirectories(state: TreeState): string[] {
   ];
 }
 
-/** The rows' names as the Editor's search reads a buffer: one line each. */
-function namesOf(rows: readonly FileTreeRow[]) {
-  return {
-    getLineCount: () => rows.length,
-    getLineContent: (line: number) => rows[line - 1]?.name ?? "",
-  };
+/** The rows (their indexes) whose names `search` finds, by the Editor's search (`matchingLines`); its pattern must compile. */
+function rowsFound(
+  rows: readonly FileTreeRow[],
+  search: TreeSearch,
+): readonly number[] {
+  return matchingLines(
+    {
+      getLineCount: () => rows.length,
+      getLineContent: (line) => rows[line - 1]?.name ?? "",
+    },
+    search.pattern,
+    search.matchCase,
+  ).map((line) => line - 1);
 }
 
-/** Whether a row's name has what `search` looks for. */
-const nameMatcher = (search: TreeSearch) =>
-  new RegExp(search.pattern, search.matchCase ? "u" : "iu");
-
 /**
- * The row `search` finds from row `from` (`core/search.ts` `findMatch`, the
- * Editor's search, over the names): the next one down, or up when
+ * The row `search` finds from row `from`: the next one down, or up when
  * `backwards`. `here`: row `from` itself is found first when it matches (a
  * line typed searches from the row it was opened on, that row included);
- * otherwise the search starts past it (`n`, `N`). `undefined` when no row
- * matches, or the pattern does not compile.
+ * otherwise the search starts past it (`n`, `N`), and with `wrap` comes to
+ * it last. `undefined` when no row matches, or the pattern does not compile.
  */
 export function findRow(
   rows: readonly FileTreeRow[],
@@ -278,21 +280,12 @@ export function findRow(
 ): number | undefined {
   if (search.pattern === "" || regexError(search.pattern) !== undefined)
     return undefined;
-  if (rows.length === 0) return undefined;
-  const start = Math.max(0, Math.min(rows.length - 1, from));
-  const name = rows[start]!.name;
-  if (here && nameMatcher(search).test(name)) return start;
-  const found = findMatch(
-    namesOf(rows),
-    search.pattern,
-    search.matchCase,
-    backwards
-      ? { lineNumber: start + 1, column: 1 }
-      : { lineNumber: start + 1, column: name.length + 1 },
-    backwards,
-    search.wrap,
-  );
-  return found === undefined ? undefined : found.match.start.lineNumber - 1;
+  const found = rowsFound(rows, search);
+  const next = backwards
+    ? found.filter((at) => at < from || (here && at === from)).at(-1)
+    : found.find((at) => at > from || (here && at === from));
+  if (next !== undefined || !search.wrap) return next;
+  return backwards ? found.at(-1) : found[0];
 }
 
 /**
@@ -304,21 +297,16 @@ export function rowSearchCount(
   rows: readonly FileTreeRow[],
   search: TreeSearch,
   at: number,
-):
-  | { readonly kind: "count"; readonly index: number; readonly total: number }
-  | { readonly kind: "invalid" }
-  | undefined {
+): TypedCount | undefined {
   if (search.pattern === "") return undefined;
-  if (regexError(search.pattern) !== undefined) return { kind: "invalid" };
-  const regex = nameMatcher(search);
-  let total = 0;
-  let index = 0;
-  rows.forEach((row, i) => {
-    if (!regex.test(row.name)) return;
-    total += 1;
-    if (i <= at) index = total;
-  });
-  return { kind: "count", index, total };
+  const reason = regexError(search.pattern);
+  if (reason !== undefined) return { kind: "invalid", reason };
+  const found = rowsFound(rows, search);
+  return {
+    kind: "count",
+    index: found.filter((one) => one <= at).length,
+    total: found.length,
+  };
 }
 
 /**
@@ -512,8 +500,7 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
 
 /** Every path at or under `from` now at or under `to` (a rename): the expanded set and the cursor. */
 export function renamed(state: TreeState, from: string, to: string): TreeState {
-  const move = (path: string) =>
-    isWithin(path, from) ? to + path.slice(from.length) : path;
+  const move = (path: string) => pathMoved(path, from, to) ?? path;
   return {
     ...state,
     root: move(state.root),

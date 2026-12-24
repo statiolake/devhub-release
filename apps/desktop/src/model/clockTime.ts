@@ -61,8 +61,8 @@ export function recordedTime(at: string | number): string {
 }
 
 /**
- * How long ago, in words: 「たった今」「5 分前」「昨日」; in an English line for
- * an Agent, `just now`, `5m ago`, `yesterday`.
+ * How long ago, in words: 「たった今」「5 分前」「昨日」「3 週間前」; in an English
+ * line for an Agent, `just now`, `5m ago`, `yesterday`, `3w ago`.
  */
 export function agoWords(ms: number, language: FigureLanguage = "ja"): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
@@ -73,5 +73,13 @@ export function agoWords(ms: number, language: FigureLanguage = "ja"): string {
   if (hours < 24) return ja ? `${hours} 時間前` : `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days === 1) return ja ? "昨日" : "yesterday";
-  return ja ? `${days} 日前` : `${days}d ago`;
+  if (days < 7) return ja ? `${days} 日前` : `${days}d ago`;
+  const [length, unit, short] =
+    days < 30
+      ? ([7, "週間", "w"] as const)
+      : days < 365
+        ? ([30, "か月", "mo"] as const)
+        : ([365, "年", "y"] as const);
+  const many = Math.floor(days / length);
+  return ja ? `${many} ${unit}前` : `${many}${short} ago`;
 }

@@ -6,6 +6,7 @@
  * Which of them an Agent runs on is `agentBilling.ts`'s.
  */
 
+import { settingsProfile } from "../../model/configuredProfiles.js";
 import { type Notices } from "./notices.js";
 import {
 	USAGE_LIMIT_CALLS,
@@ -170,7 +171,7 @@ export class UsageReadout {
 		const accounts = this.#ports.services.billing.claudeAccounts;
 		if (accounts.enabled) {
 			const readers = config.claude.accounts.flatMap((id) => {
-				const profile = config.agent_profiles.find((one) => one.id === id);
+				const profile = settingsProfile(config, id);
 				if (profile === undefined) return [];
 				return [
 					startUsageReaders({
@@ -187,14 +188,7 @@ export class UsageReadout {
 						note: () => undefined,
 						problem: () => undefined,
 						report: () => undefined,
-						log: (line) => {
-							console.log(
-								line.replace(
-									"usage reader claude",
-									`usage reader claude (${id})`,
-								),
-							);
-						},
+						account: id,
 					}),
 				];
 			});

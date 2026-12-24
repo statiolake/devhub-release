@@ -1,4 +1,8 @@
-import { type GitHubLogin, repositoryUrl } from "./github.js";
+import {
+  type GitHubLogin,
+  repositoryUrl,
+  isRepositorySpelled,
+} from "./github.js";
 import { joinPath, stripSlashes } from "./pathNames.js";
 /**
  * What a person means when they name a repository, and what it is called on
@@ -69,8 +73,6 @@ export type CloneTarget =
   | { readonly kind: "clone"; readonly url: string; readonly name: string }
   | { readonly kind: "unreadable"; readonly reason: string };
 
-/** GitHub's own alphabet for an owner or a repository name. */
-const GITHUB_NAME = /^[A-Za-z0-9._-]+$/u;
 /** `https://`, `ssh://`, `git://` — anything that names its own transport. */
 const HAS_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
 /** `git@github.com:owner/repo.git`: scp's shape, which git takes as a remote. */
@@ -79,11 +81,6 @@ const SCP_REMOTE = /^[^/\s@]+@[^/\s:]+:/u;
 /** The repository half of `owner/repo.git`, without git's suffix. */
 function withoutGitSuffix(segment: string): string {
   return segment.replace(/\.git$/iu, "");
-}
-
-/** A segment that is a name, and not a way back up out of a folder. */
-function isName(segment: string): boolean {
-  return GITHUB_NAME.test(segment) && segment !== "." && segment !== "..";
 }
 
 /**
@@ -99,11 +96,11 @@ export function githubCloneTarget(
   repository: string,
 ): CloneTarget {
   const name = withoutGitSuffix(repository);
-  if (!isName(owner) || !isName(name)) {
+  if (!isRepositorySpelled({ owner, repository: name })) {
     return {
       kind: "unreadable",
       reason:
-        "GitHub のオーナーとリポジトリに使えるのは英字、数字、ドット、ダッシュ、アンダースコアだけです。",
+        "GitHub のオーナーに使えるのは英字、数字、ダッシュ、アンダースコア (先頭は英字か数字)、リポジトリに使えるのはそれとドットだけです。",
     };
   }
   return {

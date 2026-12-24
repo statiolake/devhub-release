@@ -18,6 +18,8 @@ import {
   isDark,
   oklchOf,
   withContrast,
+  HUE_SLOTS,
+  TEXT_CONTRAST,
 } from "./color.js";
 import { DEVHUB_THEMES } from "./devhubThemes.js";
 import type { MeaningColours } from "../palette.js";
@@ -54,20 +56,19 @@ export const GROUP_COLOURS: readonly Pair[] = [
 ];
 
 /** A status is read as a mark and as a word; a mark alone needs less. */
-const TEXT = 4.5;
 const MARK = 3;
 const RATIO: Readonly<Record<MeaningName, number>> = {
-  working: TEXT,
-  waiting: TEXT,
-  idle: TEXT,
-  done: TEXT,
+  working: TEXT_CONTRAST,
+  waiting: TEXT_CONTRAST,
+  idle: TEXT_CONTRAST,
+  done: TEXT_CONTRAST,
   pinned: MARK,
   bond: MARK,
 };
 
 /** How strong a theme's six hues are, on average: its chroma in OKLCH. */
 function strength(theme: Theme): number {
-  const hues = [1, 2, 3, 4, 5, 6].map(
+  const hues = HUE_SLOTS.map(
     (index) => oklchOf(theme.palette[index] ?? theme.foreground).c,
   );
   return hues.reduce((sum, c) => sum + c, 0) / hues.length;
@@ -122,7 +123,7 @@ function groupColours(ground: string, side: 0 | 1): string[] {
   const own = GROUP_COLOURS.map((pair) => oklchOf(pair[side]));
   let moved = GROUP_COLOURS.map((pair) => pair[side]);
   for (let step = 1; step <= 50; step += 1) {
-    if (moved.every((one) => contrast(one, ground) >= TEXT)) break;
+    if (moved.every((one) => contrast(one, ground) >= TEXT_CONTRAST)) break;
     const lightness = own.map((lch) => lch.l + (away * step) / 100);
     // As far as all six are still colours: past that they are one white.
     if (lightness.some((l) => l > 0.95 || l < 0.15)) break;

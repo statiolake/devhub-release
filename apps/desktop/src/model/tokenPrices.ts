@@ -189,9 +189,10 @@ export function ratesFor(
   const row = priceOf(model);
   if (row === undefined) return undefined;
   if (fast) return row.fast;
-  const prompt =
-    counts.input + counts.cacheRead + counts.cacheWrite5m + counts.cacheWrite1h;
-  if (row.longPrompt !== undefined && prompt > row.longPrompt.overTokens)
+  if (
+    row.longPrompt !== undefined &&
+    inputTokens(counts) > row.longPrompt.overTokens
+  )
     return row.longPrompt;
   return row;
 }
@@ -221,28 +222,60 @@ export function limitRatesFor(
   return ratesFor(model, counts, fast) ?? DEAREST;
 }
 
-/**
- * The request's input as tokens at base input price: uncached input at 1,
- * cache reads at the model's read price over its input price, cache writes at
- * 1.25 and 2. What "cache-aware" input means in the view.
- */
-export function weightedInput(counts: TokenCounts, at: TokenRates): number {
+/** A number for each kind of input a request can have. */
+export type InputParts = Omit<TokenCounts, "output">;
+
+/** All of a request's input, cached or not. */
+export function inputTokens(parts: InputParts): number {
   return (
-    counts.input +
-    (counts.cacheRead * at.cacheRead) / at.input +
-    counts.cacheWrite5m * CACHE_WRITE_5M +
-    counts.cacheWrite1h * CACHE_WRITE_1H
+    parts.input + parts.cacheRead + parts.cacheWrite5m + parts.cacheWrite1h
   );
+}
+
+/** All a request read, wrote and generated. */
+export function allTokens(counts: TokenCounts): number {
+  return inputTokens(counts) + counts.output;
+}
+
+/** What each kind of input costs, per million tokens. */
+export function inputPrices(at: TokenRates): InputParts {
+  return {
+    input: at.input,
+    cacheRead: at.cacheRead,
+    cacheWrite5m: at.input * CACHE_WRITE_5M,
+    cacheWrite1h: at.input * CACHE_WRITE_1H,
+  };
+}
+
+/**
+ * The request's input as tokens at base input price, by kind: each at its own
+ * price over the input price. What "cache-aware" input means in the view.
+ */
+export function weightedParts(counts: InputParts, at: TokenRates): InputParts {
+  const price = inputPrices(at);
+  return {
+    input: counts.input,
+    cacheRead: (counts.cacheRead * price.cacheRead) / at.input,
+    cacheWrite5m: (counts.cacheWrite5m * price.cacheWrite5m) / at.input,
+    cacheWrite1h: (counts.cacheWrite1h * price.cacheWrite1h) / at.input,
+  };
 }
 
 /** Estimated list-price cost of one request, in US dollars. */
 export function costOf(counts: TokenCounts, at: TokenRates): number {
+  const price = inputPrices(at);
   return (
-    (counts.input * at.input +
-      counts.cacheRead * at.cacheRead +
-      counts.cacheWrite5m * at.input * CACHE_WRITE_5M +
-      counts.cacheWrite1h * at.input * CACHE_WRITE_1H +
+    (counts.input * price.input +
+      counts.cacheRead * price.cacheRead +
+      counts.cacheWrite5m * price.cacheWrite5m +
+      counts.cacheWrite1h * price.cacheWrite1h +
       counts.output * at.output) /
     1_000_000
   );
 }
+
+/**
+ * How long "no credit left" holds before one trial is allowed: the next
+ * choice of the API tries again, and a refusal sets it again.
+ */
+export const CREDIT_RECHECK_MS = 6 * 60 * 60 * 1000;

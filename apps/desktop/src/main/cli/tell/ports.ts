@@ -23,6 +23,7 @@ import type { TellSessions } from "../../shell/tell/sessions.js";
 import type { WorkspaceSettings } from "../../extensionHosts/workspaceSettings.js";
 import type { captureCpuProfile } from "../../diagnostics/cpuProfile.js";
 import type {
+	DevhubSkillName,
 	devhubSkillAnswer,
 	configSkillAnswer,
 } from "../../agent/devhubSkill.js";
@@ -111,12 +112,22 @@ export interface TellPorts
 	 */
 	readonly forks: Pick<OrchestratorForks, "isFork">;
 	/**
-	 * What the tasks' records are written with where the plan has no rule about
-	 * it; what it has one about goes through `orchestrator.tasks`.
+	 * The tasks and what is recorded with them, and what they are written with
+	 * where the plan has no rule about it; what it has one about goes through
+	 * `orchestrator.tasks`.
 	 */
 	readonly taskStore: Pick<
 		TaskStore,
-		"edit" | "setDeadline" | "editEdges" | "linkPull" | "unbind"
+		| "edit"
+		| "setDeadline"
+		| "editEdges"
+		| "linkPull"
+		| "off"
+		| "unbind"
+		| "planOrder"
+		| "task"
+		| "tasks"
+		| "troubles"
 	>;
 	/** What a stopped agent's resume found of it, on its record and its pill. */
 	readonly endedTaskAgents: Pick<EndedTaskAgents, "sessionGone" | "folderGone">;
@@ -133,7 +144,7 @@ export interface TellPorts
 		workspaceId: string | undefined,
 	): Promise<string | undefined>;
 	/** The /devhub skill's SKILL.md, or the on-demand one's `name` beside it. */
-	skill(name?: string): ReturnType<typeof devhubSkillAnswer>;
+	skill(name?: DevhubSkillName): ReturnType<typeof devhubSkillAnswer>;
 	orchestratorSkill(): ReturnType<typeof orchestratorSkillAnswer>;
 	configSkill(): ReturnType<typeof configSkillAnswer>;
 	/** The settings file DevHub reads (`settings check` without `--file`). */
@@ -201,7 +212,7 @@ export interface TellPorts
 	 * never known (`unfollowedRefusal`).
 	 */
 	queueText(
-		agentId: string,
+		agentId: AgentId,
 		text: string,
 		/** The person's pictures (`personPictures.ts`): its image blocks. */
 		pictures?: readonly string[],
@@ -209,7 +220,7 @@ export interface TellPorts
 	readonly prepareIssue: IssueAssignments["prepareFromCli"];
 	readonly assignIssue: IssueAssignments["assignFromCli"];
 	/** A GUI Agent's conversation; undefined for a terminal Agent. */
-	conversation(agentId: string): Promise<TellConversation | undefined>;
+	conversation(agentId: AgentId): Promise<TellConversation | undefined>;
 	commands(): readonly {
 		readonly id: string;
 		readonly label: string;
@@ -265,7 +276,7 @@ export interface TellPorts
 	 * agent is the way there), a session the profile's CLI does not keep.
 	 */
 	switchProfile(
-		agentId: string,
+		agentId: AgentId,
 		profileId: string,
 	): Promise<{ readonly busy: boolean } & TellSwitchedProfile>;
 	readonly switchedModel: AgentProfiles["switchedModel"];
@@ -305,19 +316,21 @@ export type TellOrchestrator = Pick<
 		board:
 			| "wire"
 			| "taskWire"
+			| "taskRef"
 			| "taskWires"
+			| "troubleWire"
 			| "gateWire"
-			| "gateWires"
 			| "planRun"
 			| "agentInTasks"
 			| "status";
 		tasks:
-			| "newTask"
+			| "askedTask"
 			| "unlinkPull"
 			| "bindTask"
 			| "succeedTaskAgent"
 			| "choosePrimary"
 			| "placementProblem"
+			| "plan"
 			| "setPriorityOrder"
 			| "pickAgent"
 			| "resumeTarget";
@@ -333,6 +346,7 @@ export type TellOrchestrator = Pick<
 			| "all"
 			| "nextEscalationId"
 			| "raise"
+			| "askedOfDone"
 			| "editEscalation"
 			| "withdraw"
 			| "screen"
@@ -355,8 +369,8 @@ export type TellOrchestrator = Pick<
 			| "dropFork"
 			| "dropWaitingForks";
 		lines: "tellLeader" | "emit" | "eventLog";
-		members: "beginStart" | "taskHeldBy" | "taskOf";
-		memberWords: "runBackground" | "instructMember";
+		members: "agentsOf" | "beginStart" | "taskHeldBy" | "taskOf";
+		memberWords: "runBackground" | "instructAgent";
 		cardReads: "readCards";
 		cards: "cardState";
 		moves: "enterWorkflow";

@@ -73,4 +73,18 @@ describe("a picture of a page nothing is kept of", () => {
 		expect(existsSync(elsewhere)).toBe(true);
 		expect(existsSync(join(kept, "a"))).toBe(true);
 	});
+
+	it("is written in no folder that is not the run's own", () => {
+		const place = makeTempDir("devhub-run-");
+		const pictures = new RunPictures("/profile", place);
+		const folder = dirname(pictures.write("a.jpg", bytes, one));
+		pictures.end();
+		const elsewhere = join(place, "elsewhere");
+		mkdirSync(elsewhere);
+		symlinkSync(elsewhere, folder);
+		expect(() =>
+			new RunPictures("/profile", place).write("a.jpg", bytes, one),
+		).toThrow(/EEXIST/u);
+		expect(readdirSync(elsewhere)).toEqual([]);
+	});
 });

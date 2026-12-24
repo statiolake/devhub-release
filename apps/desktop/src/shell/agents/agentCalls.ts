@@ -3,6 +3,7 @@
  * call the bridge can make for it, those that show at once going by its outbox.
  */
 
+import type { AgentId } from "../../model/ids";
 import type { RefObject } from "react";
 import type { FileRange } from "../../ipc/conversation";
 import { goalLine, type GoalRequest } from "../../model/goal";
@@ -35,7 +36,7 @@ export function agentCalls({
   openResume,
   openMcp,
 }: {
-  readonly agentId: string;
+  readonly agentId: AgentId;
   readonly outbox: Outbox;
   /** Its files are this Mac's, and open in a browser too. */
   readonly filesHere: boolean;

@@ -71,7 +71,8 @@ export function NodeState({
  * none when it is on no flow or matches no step of it.
  */
 export function workflowStep(task: TaskWire | undefined): string | undefined {
-  return task?.workflow?.status === "matched" ? task.workflow.name : undefined;
+  const reading = task?.workflow?.reading;
+  return reading?.kind === "matched" ? reading.state.name : undefined;
 }
 
 /**

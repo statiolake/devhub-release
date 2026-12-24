@@ -19,6 +19,7 @@
  * Pure: no DOM, no Node.
  */
 import { type TaskId, isNumbered, taskId } from "./orchestrationIds.js";
+import { isNodeRef } from "./plan.js";
 
 export type OrchestratorView =
   /**
@@ -96,8 +97,7 @@ export function orchestratorPlace(
   const view = value as Record<string, unknown>;
   switch (view["kind"]) {
     case "graph":
-      return typeof view["popover"] === "string" &&
-        /^[tg][1-9]\d{0,8}$/u.test(view["popover"])
+      return typeof view["popover"] === "string" && isNodeRef(view["popover"])
         ? { kind: "graph", popover: view["popover"] }
         : GRAPH_VIEW;
     case "task":

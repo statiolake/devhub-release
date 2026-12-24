@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { settingValueRefusal, settingsOf } from "./declare.js";
 import { wrongIn } from "./fileValues.js";
 import { ORCHESTRATOR } from "./orchestrator.js";
+import { WORKFLOWS } from "./workflows.js";
 
 describe("[orchestrator]", () => {
   it("takes its own defaults and examples", () => {
@@ -45,7 +46,7 @@ describe("[orchestrator]", () => {
 
   it("refuses what two keys or two entries say together, at the one to change", () => {
     const { auto_off, github, timers } = ORCHESTRATOR.keys;
-    const states: never[] = [];
+    const states = WORKFLOWS.example["my-org/7"];
     for (const [part, value, at] of [
       [auto_off, { enabled: true, from: "20:00", until: "20:00" }, ["until"]],
       [

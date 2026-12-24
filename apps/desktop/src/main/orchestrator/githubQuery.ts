@@ -6,10 +6,13 @@
  * is read in `githubReading.ts`.
  */
 
+import { STATUS_FIELD } from "../../model/projectStatus.js";
 import { BOARDS, HEAD_COMMIT } from "../shell/githubItemParts.js";
 
+/** The viewer's open cards, as the search and a Project's list both say it. */
+export const MINE_OPEN = "is:open assignee:@me";
 /** The population, as GitHub's search says it. */
-export const SEARCH_QUERY = "is:open assignee:@me archived:false";
+export const SEARCH_QUERY = `${MINE_OPEN} archived:false`;
 /** One page of the search. */
 export const ITEMS_PER_PAGE = 100;
 
@@ -91,6 +94,16 @@ export interface GitHubAsk {
 	readonly noBlockedBy?: true;
 }
 
+/** The answer's field for the `index`th registered Project asked of. */
+export function boardAlias(index: number): string {
+	return `p${String(index)}`;
+}
+
+/** The answer's field for the `index`th linked item asked for. */
+export function linkedAlias(index: number): string {
+	return `l${String(index)}`;
+}
+
 /** The one request of a tick. */
 export function githubQuery(ask: GitHubAsk): {
 	readonly query: string;
@@ -118,14 +131,14 @@ export function githubQuery(ask: GitHubAsk): {
 		variables[`o${at}`] = board.owner;
 		variables[`n${at}`] = board.number;
 		selections.push(
-			`p${at}: repositoryOwner(login:$o${at}){ ... on ProjectV2Owner{ projectV2(number:$n${at}){ title field(name:"Status"){ ... on ProjectV2SingleSelectField{ options{ id name } } } } } }`,
+			`${boardAlias(index)}: repositoryOwner(login:$o${at}){ ... on ProjectV2Owner{ projectV2(number:$n${at}){ title field(name:"${STATUS_FIELD}"){ ... on ProjectV2SingleSelectField{ options{ id name } } } } } }`,
 		);
 	}
 	for (const [index, url] of (ask.linked ?? []).entries()) {
 		const at = String(index);
 		declarations.push(`$u${at}:URI!`);
 		variables[`u${at}`] = url;
-		selections.push(`l${at}: resource(url:$u${at}){ ${ITEM} }`);
+		selections.push(`${linkedAlias(index)}: resource(url:$u${at}){ ${ITEM} }`);
 	}
 	if ((ask.pulls ?? []).length > 0) {
 		declarations.push("$pulls:[ID!]!");

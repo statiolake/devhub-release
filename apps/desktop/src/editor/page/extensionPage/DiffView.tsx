@@ -30,6 +30,7 @@ import {
   revealZone,
   Zones,
   hoverMarks,
+  lineIn,
   markDecorations,
   selected,
   setText,
@@ -119,6 +120,7 @@ function useComposerFocus(node: DiffViewNode) {
 /** The zones of one side: its threads and the composer, each under its view line. */
 function zonesOf(
   page: ExtensionPage,
+  region: string,
   node: DiffViewNode,
   field: ComposerField,
   at: (line: number, side: Side) => number | undefined,
@@ -143,7 +145,7 @@ function zonesOf(
         content: (
           <ComposerView
             page={page}
-            node={node.id}
+            region={region}
             composer={composer}
             focusRef={field}
           />
@@ -276,7 +278,7 @@ function InlineDiff({ page, region, node, focused, oldText, newText }: Props) {
       <Zones
         editor={editor}
         text={lines}
-        zones={zonesOf(page, node, field, (line, side) =>
+        zones={zonesOf(page, region, node, field, (line, side) =>
           viewLineOf(lines, line, side),
         )}
       />
@@ -394,13 +396,11 @@ function SideBySideDiff({
       const collection =
         decorations.current.get(side) ?? one.createDecorationsCollection();
       decorations.current.set(side, collection);
-      const count = one.getModel()?.getLineCount() ?? 0;
       collection.set(
         markDecorations(
           doc,
           (node.marks ?? []).filter((mark) => (mark.side ?? "new") === side),
-          (mark) =>
-            mark.line >= 1 && mark.line <= count ? mark.line : undefined,
+          (mark) => lineIn(one.getModel(), mark.line),
         ),
       );
     }
@@ -434,12 +434,12 @@ function SideBySideDiff({
       <Zones
         editor={diff?.getOriginalEditor()}
         text={oldText}
-        zones={zonesOf(page, node, field, lineOn("old"))}
+        zones={zonesOf(page, region, node, field, lineOn("old"))}
       />
       <Zones
         editor={diff?.getModifiedEditor()}
         text={newText}
-        zones={zonesOf(page, node, field, lineOn("new"))}
+        zones={zonesOf(page, region, node, field, lineOn("new"))}
       />
       <ViewLine keys={keys} />
     </>

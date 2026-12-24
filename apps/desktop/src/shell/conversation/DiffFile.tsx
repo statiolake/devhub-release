@@ -6,47 +6,17 @@
  * file's language where DevHub colours it (`highlight.ts`).
  */
 
-import { useMemo, type CSSProperties, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { FileDiff } from "../../model/conversation";
 import { shownPath } from "../../model/toolCallWords";
 import { PathLabel } from "../components/shell/PathLabel";
 import { useAgentCwd } from "./ConversationContext";
-import { grammarFor, type Token } from "./highlight";
+import { grammarFor } from "./highlight";
 import { diffRows, patchSides, splitRows, type PatchRow } from "./patch";
 import { PathLink } from "./pathLinks";
 import { extensionOf } from "./previewKinds";
 import { useColouring } from "./render/useRendered";
-
-function Tokens({
-  text,
-  tokens,
-}: {
-  readonly text: string;
-  readonly tokens: readonly Token[] | undefined;
-}) {
-  if (tokens === undefined) return <>{text}</>;
-  return (
-    <>
-      {tokens.map((token, at) =>
-        token.light === undefined && token.dark === undefined ? (
-          token.text
-        ) : (
-          <span
-            key={at}
-            style={
-              {
-                "--code-light": token.light ?? "currentColor",
-                "--code-dark": token.dark ?? "currentColor",
-              } as CSSProperties
-            }
-          >
-            {token.text}
-          </span>
-        ),
-      )}
-    </>
-  );
-}
+import { Tokens } from "./Tokens";
 
 /** A line's number in the file before or after, where the diff has any to give. */
 function LineNumber({ at }: { readonly at: number | undefined }) {
@@ -101,13 +71,11 @@ export function DiffFile({
   const text = (row: PatchRow, side: "old" | "new"): ReactNode => {
     const at = side === "old" ? row.oldAt : row.newAt;
     const colours = side === "old" ? oldColours : newColours;
+    const tokens = at === undefined ? undefined : colours?.[at];
     return (
       <>
         {row.text.slice(0, 1)}
-        <Tokens
-          text={row.text.slice(1)}
-          tokens={at === undefined ? undefined : colours?.[at]}
-        />
+        {tokens === undefined ? row.text.slice(1) : <Tokens tokens={tokens} />}
       </>
     );
   };

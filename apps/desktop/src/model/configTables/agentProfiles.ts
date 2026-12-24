@@ -1,8 +1,15 @@
 import {
   AGENT_PROFILE_KINDS,
   AGENT_KIND_NAMES,
+  KIND_PROGRAMS,
+  programOf,
   reservedProfileIdRule,
   type AgentProfileKind,
+  TAKEN_BY,
+  isArgument,
+  isProgram,
+  kindTakes,
+  type KindsKey,
 } from "../agentProfile.js";
 import { PLAINTEXT_KEPT, secretRuleSentence } from "../profileSecrets.js";
 import {
@@ -29,40 +36,12 @@ const NOT_TAKEN = { code: "invalid_profile" } as const satisfies ValueRefusal;
 /** The most of a `description`, which is one line of a list. */
 const DESCRIPTION_LENGTH = 300;
 
-/**
- * The program a kind runs when the file does not name one; undefined: the
- * whole of what such a profile says is "run this", so it has to say it.
- *
- * Cursor's is not the kind's own name: `cursor` is itself a real command on
- * any machine with the editor installed, which opens the editor, so it would
- * not have failed with "command not found" but started the wrong program.
- */
-function programOf(kind: AgentProfileKind): string | undefined {
-  if (kind === "custom" || kind === "acp") return undefined;
-  return kind === "cursor" ? "cursor-agent" : kind;
-}
-
 /** What is said of a profile that says no program, and whose kind has none of its own. */
 const NO_COMMAND = "エージェントプロファイルには実行するコマンドが必要です。";
 
-/** The kinds that take a key only some do. */
-const TAKEN_BY = {
-  advisor: ["claude"],
-  bare: ["claude", "codex"],
-} as const satisfies Readonly<Record<string, readonly AgentProfileKind[]>>;
-
-type KindsKey = keyof typeof TAKEN_BY;
-
-/** The kinds whose profiles may have `key`. */
-export type KindTaking<K extends KindsKey> = (typeof TAKEN_BY)[K][number];
-
-/** Whether a profile of `kind` may have `key`. */
-export function kindTakes<K extends KindsKey>(
-  kind: AgentProfileKind,
-  key: K,
-): kind is KindTaking<K> {
-  return (TAKEN_BY[key] as readonly AgentProfileKind[]).includes(kind);
-}
+/** The kinds that take `key`, as the note of its type. */
+const kindsSaid = (key: KindsKey): string =>
+  `（kind ${TAKEN_BY[key].join(" か ")} だけ）`;
 
 const TEXT = { type: "string" } as const;
 
@@ -118,7 +97,7 @@ const PROFILE = {
         required: true,
         refused: "invalid_profile_kind",
         means:
-          "どの CLI か。エージェントは GUI で始まる（custom だけはターミナル: DevHub が読めるプロトコルがない）。表示を選ぶ設定はない。acp: 標準入出力で Agent Client Protocol を話す任意のエージェント。command と args だけで始める。",
+          "どの CLI か。custom がターミナルなのは、DevHub が読めるプロトコルがないから。表示を選ぶ設定はない。acp: 標準入出力で Agent Client Protocol を話す任意のエージェント。command と args だけで始める。",
         example: "claude",
         row: {
           label: "ランタイム",
@@ -138,11 +117,8 @@ const PROFILE = {
      */
     command: setting(TEXT, {
       rule: (command) =>
-        command.trim() === "" || command.includes("\0")
-          ? { ...NOT_TAKEN, hint: NO_COMMAND }
-          : undefined,
-      means:
-        "プログラム。なし: その kind のもの（claude、codex、cursor-agent、opencode）。acp と custom では必須。",
+        isProgram(command) ? undefined : { ...NOT_TAKEN, hint: NO_COMMAND },
+      means: `プログラム。なし: その kind のもの（${KIND_PROGRAMS.join("、")}）。acp と custom では必須。`,
       example: "~/.local/bin/claude",
       machine: true,
       row: {
@@ -157,10 +133,7 @@ const PROFILE = {
       {
         default: [],
         mayHoldKey: true,
-        rule: (args) =>
-          args.some((argument) => argument.includes("\0"))
-            ? NOT_TAKEN
-            : undefined,
+        rule: (args) => (args.every(isArgument) ? undefined : NOT_TAKEN),
         means:
           "毎回の起動に足す引数。キーは書かない: --api-key や --token のあるプロファイルは始めない（そのファイルも通知付きで読み込む）。キーは secret_env で指定する。",
         example: ["--model", "opus"],
@@ -199,7 +172,7 @@ const PROFILE = {
       {
         unsaid: false,
         means:
-          "新しいエージェントの選択肢やメニューに出さない。[orchestrator.purposes] と Orchestrator は使える（メンバーのプロファイルを選ぶリーダーには profile list が見せる）。",
+          "新しいエージェントの選択肢やメニューに出さない（メンバーのプロファイルを選ぶリーダーには profile list が見せる）。",
         example: true,
         row: {
           label: "非表示",
@@ -223,7 +196,7 @@ const PROFILE = {
           : undefined,
       typeNote: `（${String(DESCRIPTION_LENGTH)} 文字まで）`,
       means:
-        "得手不得手: リーダーが起動のたびに、プランの残りとあわせて各メンバーのプロファイルを選ぶ材料（devhub --tell profile list と、プロファイルのない起動の断り。いまメンバーが動けるプロファイルを並べる）。その選択のために書く: 向いている作業、苦手な作業。",
+        "その選択のために書く: 向いている作業、苦手な作業。リーダーが読むのは devhub --tell profile list と、プロファイルのない起動の断り（いまメンバーが動けるプロファイルを並べる）。",
       example: "cheap and fast: mechanical edits, lookups",
       row: {
         label: "説明",
@@ -237,9 +210,9 @@ const PROFILE = {
       kept: (model) => model.trim(),
       rule: (model) =>
         model === "" || model.includes("\0") ? NOT_TAKEN : undefined,
-      typeNote: "（kind claude のみ）",
+      typeNote: kindsSaid("advisor"),
       means:
-        "Claude の advisor ツールが相談するモデル。プロファイルの args のあとに --advisor <model> として渡す（args の --advisor が優先）。Opus に聞く Sonnet のエージェント向け。",
+        "相談の相手: Claude の advisor ツールに、プロファイルの args のあとに --advisor <model> として渡す（args の --advisor が優先）。Opus に聞く Sonnet のエージェント向け。",
       example: "opus",
       row: {
         label: "Advisor",
@@ -258,9 +231,9 @@ const PROFILE = {
       { type: "boolean" },
       {
         unsaid: false,
-        typeNote: "（kind claude か codex）",
+        typeNote: kindsSaid("bare"),
         means:
-          "セッションを素で始める: GUI のみ、ツールなし、CLI のものの代わりに 1 行のシステムプロンプト。設定、CLAUDE.md / AGENTS.md、MCP サーバー、スキル、プラグイン、フック、DevHub 自身の指示やスキルもなし。モデルと effort はプロファイルのまま（args、[agents.<cli>]）。言葉だけで済む問いに最も速く安い — DevHub の短い問いのための quick_text の用途のプロファイル。quick_text とスクリーナーでは、bare のプロファイルはセッションを作らず、CLI の一発の実行（Claude は claude -p、Codex は codex exec）で答える: 行もペーンもなく、問いごとに 1 つのプロセス。作業するエージェントには使えない: ツールがないので devhub CLI もなく報告できないため、ゲートの確認役は飛ばし（並びにないものとして）、profile list は member: no とし、タスクや Orchestrator の側からこれを指す --profile は断る。マスター自身の GUI エージェントは始められる。",
+          "CLAUDE.md / AGENTS.md とプラグインも読まない。モデルと effort はプロファイルのまま（args、[agents.<cli>]）。最も速く安く、DevHub の短い問いのための quick_text の用途に向く。quick_text とスクリーナーでは、bare のプロファイルはセッションを作らず、CLI の一発の実行（Claude は claude -p、Codex は codex exec）で答える: 行もペーンもなく、問いごとに 1 つのプロセス。作業するエージェントには使えない: ツールがないので devhub CLI もなく報告できないため、ゲートの確認役は飛ばし（並びにないものとして）、profile list は member: no とし、タスクや Orchestrator の側からこれを指す --profile は断る。マスター自身の GUI エージェントは始められる。",
         example: true,
         row: {
           label: "素の起動",

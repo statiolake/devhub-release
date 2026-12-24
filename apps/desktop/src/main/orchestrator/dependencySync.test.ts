@@ -8,8 +8,8 @@ import {
 	readBack,
 	ORCH,
 	world,
-	issue,
 	tick,
+	issueAt,
 } from "./orchestratorWorld.testKit.js";
 
 describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
@@ -21,8 +21,7 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		number: number,
 		blockedBy: KnownItem["blockedBy"],
 	): KnownItem =>
-		issue({
-			...knownItem(url),
+		issueAt(url, {
 			title: `#${String(number)}`,
 			nodeId: `N${String(number)}`,
 			...(blockedBy === undefined ? {} : { blockedBy }),

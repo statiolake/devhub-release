@@ -64,6 +64,9 @@ export interface ContentRangeChange {
   readonly text: string;
 }
 
+/** How a buffer's lines are ended. */
+export type Eol = "\n" | "\r\n";
+
 /**
  * Monaco's `IModelContentChangedEvent`, the fields an LSP client needs
  * (`textDocument/didChange`, incremental). The changes are ordered from the
@@ -75,7 +78,7 @@ export interface ContentRangeChange {
 export interface ContentChange {
   readonly versionId: number;
   readonly changes: readonly ContentRangeChange[];
-  readonly eol: "\n" | "\r\n";
+  readonly eol: Eol;
   readonly isUndoing: boolean;
   readonly isRedoing: boolean;
 }
@@ -92,7 +95,7 @@ export interface TextBuffer {
   /** The text of a valid range, line ends as the buffer's EOL. */
   getValueInRange(range: Range): string;
   getValue(): string;
-  getEOL(): "\n" | "\r\n";
+  getEOL(): Eol;
   getOptions(): IndentOptions;
   /** As `ITextModel.updateOptions`; an indent size never set follows the tab size. */
   updateOptions(options: Partial<IndentOptions>): void;
@@ -120,15 +123,10 @@ export interface TextBuffer {
 // ---- the checks both buffers make -------------------------------------------
 
 /** What a buffer needs to check positions against. */
-export interface Lines {
-  getLineCount(): number;
-  getLineContent(lineNumber: number): string;
-}
+export type Lines = Pick<TextBuffer, "getLineCount" | "getLineContent">;
 
 /** Lines and the line end they are ended by. */
-export interface DocumentLines extends Lines {
-  getEOL(): "\n" | "\r\n";
-}
+export type DocumentLines = Lines & Pick<TextBuffer, "getEOL">;
 
 /**
  * An edit a host made to a buffer as its file is — the lines each ended,

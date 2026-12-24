@@ -2,6 +2,9 @@
  * A task in an answer.
  */
 
+import { taskMark } from "../../../../model/orchestrationIds.js";
+import type { DoneMode } from "../../../../model/configTables/workflows.js";
+import { shortId } from "../../../../model/idNames.js";
 import { cardClassOf } from "../../../../model/cardTree.js";
 import { gitHubItemUrl } from "../../../../model/github.js";
 import {
@@ -11,16 +14,16 @@ import {
 } from "../../../../model/raised.js";
 import { agoWords, dateTime } from "../../../../model/clockTime.js";
 import { PRIMARY_MEMBER } from "../../../../model/primaryMember.js";
-import {
-	type UndecidedStep,
-	workflowStepWords,
-} from "../../../../model/wait.js";
+import { workflowStepWords } from "../../../../model/wait.js";
 import { taskStateWords, trustWaitWords } from "../../../../model/taskState.js";
 import { waitJudgedWords } from "../../../../model/waitVerdict.js";
 import { whatStands } from "../../../../model/forMaster.js";
 import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
-import { pendingBefore } from "../../../../model/boardReading.js";
+import { type Plan, taskRef } from "../../../../model/plan.js";
+import type { AgentOfTask } from "../../../../model/taskPresence.js";
+import type { Task } from "../../../../model/tasks.js";
 import type { TaskRole } from "../../../../model/taskAgents.js";
+import { leftoverLine } from "../../../../model/tasks.js";
 import { planLines } from "./plan.js";
 import { Refusal } from "../../../../model/refusal.js";
 
@@ -29,7 +32,7 @@ export function taskLine(
 	task: Pick<TaskWire, "id" | "title" | "state">,
 ): string {
 	return [
-		`%${String(task.id)}`,
+		taskMark(task.id),
 		taskStateWords(task.state),
 		`「${task.title}」`,
 	].join(" ");
@@ -41,7 +44,7 @@ export function agentsLine(task: TaskWire): string {
 	const line = task.agents
 		.map(
 			(one) =>
-				`${one.agentId === task.primaryAgentId ? `${PRIMARY_MEMBER} ` : ""}${one.name} (${one.agentId.slice(0, 8)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
+				`${one.agentId === task.primaryAgentId ? `${PRIMARY_MEMBER} ` : ""}${one.name} (${shortId(one.agentId)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
 		)
 		.join(", ");
 	return task.primaryAgentId === undefined
@@ -54,50 +57,43 @@ export function agentsLine(task: TaskWire): string {
  * step, so one that matches none, or is not decided yet, says so, with why
  * (docs/orchestrator.md, "Reading and entering").
  */
-export function stepWords(workflow: NonNullable<TaskWire["workflow"]>): string {
-	const undecided = (step: UndecidedStep) =>
-		`ステップ未確定（${workflowStepWords(step, "message")}）`;
-	switch (workflow.status) {
-		case "matched":
-			return workflow.name ?? "?";
-		case "unmatched":
-			return undecided({ kind: "unmatched" });
-		case "ambiguous":
-			return undecided({
-				kind: "ambiguous",
-				candidates: workflow.candidates ?? [],
-			});
-		case "unread":
-			return undecided({
-				kind: "unread",
-				on: workflow.unread ?? { kind: "github" },
-			});
-	}
+export function stepWords({
+	reading,
+	// Sent, and said, only for one not read.
+	unread = { kind: "github" },
+}: Pick<NonNullable<TaskWire["workflow"]>, "reading" | "unread">): string {
+	return reading.kind === "matched"
+		? reading.state.name
+		: `ステップ未確定（${workflowStepWords(reading, unread, "message")}）`;
 }
+
+/** The step a task is in, what is done there, and where it can go while in none, a line each. */
+function workflowLines(
+	workflow: NonNullable<TaskWire["workflow"]>,
+): readonly string[] {
+	const { project, reading, candidates = [] } = workflow;
+	const state = reading.kind === "matched" ? reading.state : undefined;
+	return [
+		`workflow (${project}): ${stepWords(workflow)}`,
+		...(state?.instruction === undefined ? [] : [state.instruction]),
+		...(state?.done === undefined ? [] : [DONE_LINES[state.done]]),
+		...(candidates.length === 0
+			? []
+			: [`workflow candidates: ${candidates.join(", ")}`]),
+	];
+}
+
+/** How a task is done in a step, by its `done`. */
+const DONE_LINES: Readonly<Record<DoneMode, string>> = {
+	confirm: "task done: ここで使える (マスターの「完了」でタスクが閉じる)",
+	self: 'task done: ここで使え、すぐにタスクを閉じる (done = "self": マスターは確かめない)',
+	auto: 'done = "auto": この状態で DevHub がタスクを自分で閉じる (ここでの task done もすぐ閉じる)',
+};
 
 /** A task's links, agents, wait and staleness, a line each. */
 export function taskDetailLines(task: TaskWire, now: number): string[] {
 	return [
-		...(task.workflow === undefined
-			? []
-			: [
-					`workflow (${task.workflow.project}): ${stepWords(task.workflow)}`,
-					...(task.workflow.instruction === undefined
-						? []
-						: [task.workflow.instruction]),
-					...(task.workflow.done === undefined
-						? []
-						: [
-								task.workflow.done === "confirm"
-									? "task done: ここで使える (マスターの「完了」でタスクが閉じる)"
-									: task.workflow.done === "self"
-										? 'task done: ここで使え、すぐにタスクを閉じる (done = "self": マスターは確かめない)'
-										: 'done = "auto": この状態で DevHub がタスクを自分で閉じる (ここでの task done もすぐ閉じる)',
-							]),
-					...((task.workflow.candidates?.length ?? 0) === 0
-						? []
-						: [`workflow candidates: ${task.workflow.candidates!.join(", ")}`]),
-				]),
+		...(task.workflow === undefined ? [] : workflowLines(task.workflow)),
 		...(task.issue === undefined
 			? []
 			: [
@@ -125,12 +121,12 @@ export function taskDetailLines(task: TaskWire, now: number): string[] {
 			? []
 			: [
 					`後片付けを保留 (${task.cleanupHold.what}: ${task.cleanupHold.why}): worktree に作業が残っています — task cleanup ${String(task.id)} --discard で捨てるか、コミットと push をしてから task cleanup ${String(task.id)}`,
-					...task.cleanupHold.leftovers.map((one) => `  ${one}`),
+					...task.cleanupHold.leftovers.map((one) => `  ${leftoverLine(one)}`),
 				]),
 		...(task.waitVerdict === undefined
 			? []
 			: [
-					`${waitJudgedWords(task.waitVerdict, dateTime)} (agent=${task.waitVerdict.agentId.slice(0, 8)})`,
+					`${waitJudgedWords(task.waitVerdict, dateTime)} (agent=${shortId(task.waitVerdict.agentId)})`,
 				]),
 		...(task.done === undefined
 			? []
@@ -183,28 +179,31 @@ export function raisedLines(task: TaskWire, now: number): string[] {
  * way on to the one there; another role is another `--name`.
  */
 export function sameMemberProblem(
-	task: TaskWire,
+	task: Task,
+	agents: readonly AgentOfTask[],
 	name: string | undefined,
 	missing: string[],
 ): void {
-	if (name === undefined || task.state.kind === "done") return;
-	const same = task.agents.find(
-		(one) => one.name === name && (one.live || one.resumable),
+	if (name === undefined) return;
+	const same = agents.find(
+		(one) => one.name === name && (one.open !== undefined || one.resumable),
 	);
 	if (same === undefined) return;
-	const id = String(task.id);
 	missing.push(
-		`%${id} にはもうエージェント “${name}” がいます (${same.agentId.slice(0, 8)}${same.agentId === task.primaryAgentId ? `、${PRIMARY_MEMBER}` : ""}、${same.live ? `開いている: agent send ${same.agentId.slice(0, 8)} --text "…" で届きます` : `停止: agent resume ${same.agentId.slice(0, 8)} で続けられます`})。同じ名前のエージェントは 2 体目を始めません。別の役割なら別の --name にしてください`,
+		`${taskMark(task.id)} にはもうエージェント “${name}” がいます (${shortId(same.id)}${same.record.agentId === task.primary ? `、${PRIMARY_MEMBER}` : ""}、${same.open !== undefined ? `開いている: agent send ${shortId(same.id)} --text "…" で届きます` : `停止: agent resume ${shortId(same.id)} で続けられます`})。同じ名前のエージェントは 2 体目を始めません。別の役割なら別の --name にしてください`,
 	);
 }
+
+/** What is said beside every cleanup of what it left alone. */
+const OTHERS_UNTOUCHED =
+	"ほかのタスクに移したエージェントとその worktree には触れていません。";
 
 /**
  * What a close's or a held cleanup's put-away covers, where its steps are
  * not carried to the answer: only what is still the task's.
  *
  */
-export const CLEANUP_SCOPE =
-	"このタスクに付いているエージェントは止め、このタスクだけのワークスペースの worktree は消しました (なければ何もしていません)。ほかのタスクに移したエージェントとその worktree には触れていません。";
+export const CLEANUP_SCOPE = `このタスクに付いているエージェントは止め、このタスクだけのワークスペースの worktree は消しました (なければ何もしていません)。${OTHERS_UNTOUCHED}`;
 
 /**
  * What a drop's cleanup did, as it did it (`finishTaskWork`'s steps): each
@@ -215,11 +214,9 @@ export const CLEANUP_SCOPE =
  */
 export function cleanupWords(steps: readonly string[] | undefined): string {
 	if (steps === undefined) return "";
-	const untouched =
-		"ほかのタスクに移したエージェントとその worktree には触れていません。";
 	if (steps.length === 0)
-		return `止めたエージェントも消した worktree もありません (このタスクに付いて動いているエージェントはいませんでした)。${untouched}`;
-	return `後片付け: ${steps.map((one) => `${one}。`).join("")}${untouched}`;
+		return `止めたエージェントも消した worktree もありません (このタスクに付いて動いているエージェントはいませんでした)。${OTHERS_UNTOUCHED}`;
+	return `後片付け: ${steps.map((one) => `${one}。`).join("")}${OTHERS_UNTOUCHED}`;
 }
 
 /**
@@ -227,20 +224,10 @@ export function cleanupWords(steps: readonly string[] | undefined): string {
  * an assign or a resume that goes on all the same (`agent new`, `issue assign`,
  * `resumeTaskAgent`); empty when nothing is.
  */
-export function waitingWords(task: TaskWire): string {
-	const pending = pendingBefore(task);
-	if (task.state.kind === "done" || pending.length === 0) return "";
-	return `\n%${String(task.id)} は、計画でその前にある ${pending.map((one) => one.words).join(", ")} が未了のまま進みます。順序がもう要らなければ計画を直してください (task gate remove <g>、task after ${String(task.id)} <node> --remove)。`;
-}
-
-/** `--estimate`: S, M or L. */
-export function estimateOf(text: string): "S" | "M" | "L" {
-	const upper = text.trim().toUpperCase();
-	if (upper !== "S" && upper !== "M" && upper !== "L")
-		throw new Refusal(
-			`--estimate には S、M、L のどれかを渡してください (0.5、1、2 単位。1 単位はエージェントの作業で約 2 時間)。${JSON.stringify(text)} は使えません。`,
-		);
-	return upper;
+export function waitingWords(plan: Plan, task: Task): string {
+	const pending = plan.pending(taskRef(task.id));
+	if (pending.length === 0) return "";
+	return `\n${taskMark(task.id)} は、計画でその前にある ${pending.map((one) => plan.words(one)).join(", ")} が未了のまま進みます。順序がもう要らなければ計画を直してください (task gate remove <g>、task after ${String(task.id)} <node> --remove)。`;
 }
 
 /**

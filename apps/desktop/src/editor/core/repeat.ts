@@ -11,6 +11,7 @@
 
 import type { Command } from "./parser";
 import type { Key } from "./types";
+import { isPlainChar } from "../../model/vimKeys";
 
 /**
  * One thing done in insert mode: a key, or the text an IME committed.
@@ -45,7 +46,7 @@ export function insertedText(log: readonly InsertLogItem[]): string {
     else if (item.key === "<CR>") text += "\n";
     else if (item.key === "<Tab>") text += "\t";
     else if (item.key === "<BS>") text = [...text].slice(0, -1).join("");
-    else if (!item.key.startsWith("<") || item.key === "<") text += item.key;
+    else if (isPlainChar(item.key)) text += item.key;
   }
   return text;
 }

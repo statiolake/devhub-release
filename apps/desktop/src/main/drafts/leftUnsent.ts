@@ -14,7 +14,7 @@ import {
 	withDetail,
 	withSummary,
 } from "../../model/failure.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { escalationRef } from "../../model/raised.js";
 import { UNSENT_KEPT_DAYS } from "../orchestrator/personPictures.js";
 import type { Drafts } from "./drafts.js";
@@ -54,7 +54,7 @@ function say(ports: LeftUnsentPorts, { of, words, pictures }: BoardDraft) {
 					`書きかけの${answers === undefined ? "指示" : "回答"}は送られていません。`,
 				),
 				[
-					`%${String(of.task)} が終わったため、${answers === undefined ? "送る相手がいません" : `${escalationRef(answers)} には回答できません`}。`,
+					`${taskMark(of.task)} が終わったため、${answers === undefined ? "送る相手がいません" : `${escalationRef(answers)} には回答できません`}。`,
 					...(words === "" ? [] : [`書いてあった内容: ${words}`]),
 					...(pictures.length === 0
 						? []

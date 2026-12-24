@@ -75,7 +75,7 @@ async function standing(trusted: boolean): Promise<TrustOf> {
 
 /** What is said of a file left unread in it. */
 const UNREAD =
-	/^\.(?:vscode\/settings\.json|devhub\/editor-settings\.toml): 読んでいません。.*\/home\/user\/w を信頼していません。/u;
+	/^\.(?:vscode\/settings\.json|devhub\/editor-settings\.toml): 読んでいません。.*\/home\/user\/w を信頼していないためです。/u;
 
 let scratch: string;
 
@@ -1523,7 +1523,7 @@ describe("a Workspace's settings on its machine", () => {
 		]);
 		expect(problems.map(settingsProblemText)).toEqual([
 			expect.stringMatching(
-				/^\.vscode\/settings\.json: 読んでいません。フォルダを信頼しているか判断できませんでした（git did not answer）/u,
+				/^\.vscode\/settings\.json: 読んでいません。フォルダを信頼しているか判断できなかったため（git did not answer）です/u,
 			),
 		]);
 		await expect(store.set("w1", "ruff.path", ["./x"])).rejects.toThrow(
@@ -1644,7 +1644,7 @@ describe("a Workspace's settings on its machine", () => {
 		]);
 		for (const value of [["E"], undefined])
 			await expect(store.set("w1", "ruff.lint.select", value)).rejects.toThrow(
-				/^ruff\.lint\.select を \.devhub\/editor-settings\.toml に書き込みませんでした: .*\/home\/user\/w を信頼していません.*信頼/u,
+				/^ruff\.lint\.select を \.devhub\/editor-settings\.toml に書き込みませんでした: .*\/home\/user\/w を信頼していないためです.*信頼/u,
 			);
 		// Trusted now: its own files may name the program, and its servers are told.
 		trusted = true;

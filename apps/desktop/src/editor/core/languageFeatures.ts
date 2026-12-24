@@ -170,6 +170,9 @@ export const FEATURE_WORDS: Readonly<Record<Feature, string>> = {
 /** The line that opens Settings at the server to add for the buffer's language. */
 export const ADD_SERVER = "lsp add";
 
+/** The command that lists the language servers and how they are. */
+export const SERVER_INFO = "lsp info";
+
 /**
  * Why `feature` cannot be asked: a server that may offer it is still coming
  * or does not run, no server of the language offers it

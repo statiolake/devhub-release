@@ -123,12 +123,15 @@ describe("a diff's hunks", () => {
         "  const shifted = doubled + 1;\n  // Never below zero.\n  return Math.max(0, shifted);",
       ),
     ).toEqual([
-      [
-        "   const shifted = doubled + 1;",
-        "-  return shifted;",
-        "+  // Never below zero.",
-        "+  return Math.max(0, shifted);",
-      ],
+      {
+        header: "@@ -1,2 +1,3 @@",
+        lines: [
+          "   const shifted = doubled + 1;",
+          "-  return shifted;",
+          "+  // Never below zero.",
+          "+  return Math.max(0, shifted);",
+        ],
+      },
     ]);
   });
 
@@ -136,15 +139,39 @@ describe("a diff's hunks", () => {
     const old = ["a", "1", "2", "3", "4", "5", "6", "7", "b"].join("\n");
     const now = ["A", "1", "2", "3", "4", "5", "6", "7", "B"].join("\n");
     expect(diffHunks(old, now, 3)).toEqual([
-      ["-a", "+A", " 1", " 2", " 3"],
-      [" 5", " 6", " 7", "-b", "+B"],
+      { header: "@@ -1,4 +1,4 @@", lines: ["-a", "+A", " 1", " 2", " 3"] },
+      { header: "@@ -6,4 +6,4 @@", lines: [" 5", " 6", " 7", "-b", "+B"] },
     ]);
     expect(diffHunks(old, now, 4)).toEqual([
-      ["-a", "+A", " 1", " 2", " 3", " 4", " 5", " 6", " 7", "-b", "+B"],
+      {
+        header: "@@ -1,9 +1,9 @@",
+        lines: "-a +A 1 2 3 4 5 6 7 -b +B"
+          .split(" ")
+          .map((line) => (/^\d/u.test(line) ? ` ${line}` : line)),
+      },
     ]);
+  });
+
+  it("are the whole of what differs where that is a rewrite too large to look through", () => {
+    const text = (word: string) =>
+      [
+        "head",
+        ...Array.from({ length: 20_000 }, (_, at) => `${word} ${at}`),
+      ].join("\n");
+    const [hunk, ...more] = diffHunks(text("old"), text("new"));
+    expect(more).toEqual([]);
+    expect(hunk!.header).toBe("@@ -1,20001 +1,20001 @@");
   });
 
   it("an equal pair has none", () => {
     expect(diffHunks("a\nb", "a\nb")).toEqual([]);
+  });
+});
+
+describe("splitLines", () => {
+  it("a final line end ends the last line", () => {
+    expect(splitLines("x\ny\n")).toEqual(["x", "y"]);
+    expect(splitLines("x\r\ny")).toEqual(["x", "y"]);
+    expect(splitLines("")).toEqual([]);
   });
 });

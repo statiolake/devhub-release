@@ -18,7 +18,7 @@
  *   under it. No border is drawn round the page.
  * - **A page that shows nothing**: its navigation failed or its renderer
  *   went. Its view is not shown, and the pane says what happened in its
- *   pane, with Reload (`PageProblem`). A tab kept from the last run and
+ *   pane, with Reload (`PageProblem`). A tab kept from the last run (or asleep) and
  *   not loaded yet (`unloaded`) says so instead, as it is shown: showing it
  *   is what loads it.
  * - **Comments on the page** (`Comments`): the pick button (`Cmd+Shift+C`)

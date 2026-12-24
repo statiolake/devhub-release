@@ -58,15 +58,9 @@ function world(
 ) {
 	const orchestrator = {
 		tasks: { resumeTarget: (): unknown => ({ agent }) },
-		members: { setResumeObstacles: vi.fn() },
-		board: {
-			taskWires: () => [
-				{
-					agents: [
-						{ ...agent, live: false, resumable: true, session: SESSION },
-					],
-				},
-			],
+		members: {
+			setResumeObstacles: vi.fn(),
+			agentsOf: () => [{ record: agent, resumable: true }],
 		},
 	};
 	const tasks = {

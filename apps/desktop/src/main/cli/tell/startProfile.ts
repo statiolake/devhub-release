@@ -8,12 +8,15 @@ import type { TaskId } from "../../../model/orchestrationIds.js";
 import type { TellPorts, TellClock } from "./ports.js";
 import { type TellProfile } from "../../shell/agentProfiles.js";
 import type { TellCall } from "./call.js";
-import { startsFromOrchestratorSide } from "./starts.js";
 import {
 	noProfile,
-	memberProfileProblem,
+	memberProblemWords,
 	profileRowText,
 } from "./words/profile.js";
+import {
+	memberProfileProblem,
+	startProfileProblem,
+} from "../../../model/startRules.js";
 import { modelKindProblem } from "../../../model/agentModel.js";
 import { turnReadable, terminalAgentRefusal } from "../../../model/turns.js";
 import { UNMANAGED_IS_THE_PERSONS, unfollowedTold } from "./words/agent.js";
@@ -63,7 +66,7 @@ export function requiredManaged(
 	/** `issue assign`: its own refusal names the Issue's task. */
 	issueTask = false,
 ): void {
-	const terminal = profile?.presentation === "tui";
+	const terminal = profile !== undefined && !turnReadable(profile);
 	if (terminal && (managed === true || task !== undefined))
 		missing.push(
 			terminalAgentRefusal(
@@ -102,7 +105,7 @@ export function requiredProfile(
 	const names = profiles.map((one) => one.id).join(", ") || "なし";
 	if (id === undefined) {
 		missing.push(
-			startsFromOrchestratorSide(call)
+			call.callerIsOrchestratorSide()
 				? `--profile を付けてください: それぞれの得手不得手とプランの残りを見て、メンバーのプロファイルを自分で選んでください。${memberCandidates(ports, clock)}`
 				: `--profile を付けてください: ${names} (devhub --tell profile list で確かめられます)`,
 		);
@@ -114,36 +117,10 @@ export function requiredProfile(
 }
 
 /**
- * From the orchestrator's side, a profile with a GUI: DevHub reads, waits
- * on and forks GUI agents only, so a terminal one would be work nobody
- * sees. Whether an agent is a GUI is its profile's kind's, never a flag.
- *
+ * A profile this start may not run on (`startProfileProblem`), refused with
+ * why and the profiles a member may run on now, to choose from.
  */
-export function requiredGui(
-	call: TellCall,
-	profile: TellProfile | undefined,
-	missing: string[],
-): void {
-	if (
-		startsFromOrchestratorSide(call) &&
-		profile !== undefined &&
-		profile.presentation !== "gui"
-	)
-		missing.push(
-			`リーダーの側から始めるのは GUI エージェントだけですが、${profile.id} は GUI のない ${profile.kind} のプロファイルです (ターミナルでしか動きません)。GUI のあるプロファイルを指定してください (devhub --tell profile list)`,
-		);
-}
-
-/**
- * A profile a member cannot run on now (`memberProfileProblem`),
- * refused with why and the profiles it may run on. From the
- * orchestrator's side every problem counts: bare, no GUI, at its limit
- * now — the leader chose it and chooses again. A start for a task from
- * the person's own terminal is refused only on a bare profile (it could
- * never report); the person's own GUI Agent may start on one, and on a
- * profile at its limit (theirs to judge).
- */
-export function memberRefused(
+export function startableProfile(
 	ports: Ports,
 	clock: TellClock,
 	call: TellCall,
@@ -152,13 +129,14 @@ export function memberRefused(
 	missing: string[],
 ): void {
 	if (profile === undefined) return;
-	const orchestrator = startsFromOrchestratorSide(call);
-	if (!orchestrator && (task === undefined || profile.bare !== true)) return;
-	const problem = memberProfileProblem(profile, clock.now());
-	// No GUI from the orchestrator's side is `requiredGui`'s to say.
-	if (problem === undefined || problem.kind === "no_gui") return;
+	const problem = startProfileProblem(
+		profile,
+		call.startSide(),
+		task !== undefined,
+	);
+	if (problem === undefined) return;
 	missing.push(
-		`${profile.id} ではいまメンバーを動かせません: ${problem.words}。得手不得手とプランの残りを見て、別のものを選んでください。${memberCandidates(ports, clock)}`,
+		`${profile.id} ではいまメンバーを動かせません: ${memberProblemWords(profile, problem, clock.now())}。得手不得手とプランの残りを見て、別のものを選んでください。${memberCandidates(ports, clock)}`,
 	);
 }
 
@@ -171,7 +149,7 @@ function memberCandidates(ports: Ports, clock: TellClock): string {
 	const now = clock.now();
 	const rows = ports
 		.profiles()
-		.filter((one) => memberProfileProblem(one, now) === undefined);
+		.filter((one) => memberProfileProblem(one) === undefined);
 	return rows.length === 0
 		? "いまメンバーを動かせるプロファイルはありません (どれも bare か、GUI がないか、上限です。どれがいつまでかは devhub --tell profile list で分かります)。"
 		: `いまメンバーを動かせるプロファイル:\n${rows.map((row) => profileRowText(row, now)).join("\n")}`;

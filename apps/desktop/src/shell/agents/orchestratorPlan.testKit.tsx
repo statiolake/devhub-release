@@ -135,7 +135,10 @@ export function richQuestion(): OrchestratorBoardWire {
               ].join("\n"),
             },
           })),
-          workflow: { project: "acme/1", status: "matched", name: "Review" },
+          workflow: {
+            project: "acme/1",
+            reading: { kind: "matched", state: { name: "Review", when: [] } },
+          },
         },
       ],
     }),

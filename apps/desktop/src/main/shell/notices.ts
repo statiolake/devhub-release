@@ -26,7 +26,7 @@ import {
 import { Refusal } from "../../model/refusal.js";
 import type { NoticeJournal } from "../diagnostics/notices.js";
 import { electron } from "../electron.js";
-import { RPC_ERRORS, RpcError } from "../../ipc/extensionHost.js";
+import { isRefused } from "../../ipc/extensionHost.js";
 import { handedOut } from "../secrets/handedOut.js";
 import { pagesClosed } from "./lifecycle.js";
 import {
@@ -385,10 +385,7 @@ export function commandFailure(
 	what: string,
 	more?: Pick<NoticeMore, "retry">,
 ): BoardNotice {
-	const refused =
-		failure instanceof RpcError && failure.code === RPC_ERRORS.refused
-			? new Refusal(failure.message)
-			: failure;
+	const refused = isRefused(failure) ? new Refusal(failure.message) : failure;
 	return refused instanceof Refusal
 		? noticeOf(withSummary(errorWire(refused), `${what}はできません。`))
 		: noticeOf(errorWire(refused, what), more);

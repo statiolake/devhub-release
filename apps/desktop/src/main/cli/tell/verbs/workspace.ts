@@ -3,10 +3,12 @@
  * the Orchestrator.
  */
 
+import { mustName } from "../words/start.js";
+import { unnamed } from "../../../../model/startRules.js";
 import { worktreeOf } from "../../../../model/worktrees.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import type { TellPorts, TellAnswer } from "../ports.js";
-import { tellReview } from "../words/workspace.js";
+import { pullState, tellReview } from "../words/workspace.js";
 import type { VerbTable, TellCall } from "../call.js";
 import {
 	reviewFacts,
@@ -14,6 +16,7 @@ import {
 	conversationsText,
 	worktreeNameProblems,
 } from "../words/workspace.js";
+import { flagTyped } from "../../../../model/verbCards.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
 import {
@@ -34,6 +37,14 @@ type Ports = Pick<
 	| "manageWorkspace"
 	| "lookAtWorkspace"
 >;
+
+/** The flag that answers each question of a close. */
+const CLOSE_FLAG: Readonly<Record<OpenCloseQuestion["of"], string>> = {
+	folder: "worktree",
+	agents: "agents",
+	terminalProcesses: "terminals",
+	unsavedEditors: "discard-unsaved",
+};
 
 export function workspaceVerbs(
 	ports: Ports,
@@ -80,7 +91,7 @@ function listWorkspaces(ports: Ports): TellAnswer {
 				: undefined,
 			`${String(workspace.agents.length)} agent${workspace.agents.length === 1 ? "" : "s"}`,
 		].filter((fact) => fact !== undefined);
-		return `${workspace.selected ? "*" : " "} ${workspace.id}  ${workspace.scratch ? "Scratch" : workspace.name}  ${workspace.root}  (${facts.join(", ")})`;
+		return `${workspace.selected ? "*" : " "} ${workspace.id}  ${workspace.name}  ${workspace.root}  (${facts.join(", ")})`;
 	});
 	return {
 		message:
@@ -104,7 +115,7 @@ async function manageWorkspace(
 	const workspace = call.workspace(name);
 	if (workspace.scratch || workspace.orchestrator === true)
 		throw new Refusal(
-			`${workspace.scratch ? "Scratch" : "リーダー自身のワークスペース"} は独立した行で、Orchestrator の管理下には入りません。`,
+			`${workspace.scratch ? workspace.name : "リーダー自身のワークスペース"} は独立した行で、Orchestrator の管理下には入りません。`,
 		);
 	await ports.manageWorkspace(workspace.id);
 	return {
@@ -127,7 +138,7 @@ async function workspaceStatus(
 	const review = tellReview(workspace);
 	const clone = worktreeOf(workspace.repository);
 	const lines = [
-		`${workspace.scratch ? "Scratch" : workspace.name} (${workspace.id})  ${workspace.root}${machineWhere(namesOfMachine(workspace.machine))}${workspace.selected ? "  [selected]" : ""}`,
+		`${workspace.name} (${workspace.id})  ${workspace.root}${machineWhere(namesOfMachine(workspace.machine))}${workspace.selected ? "  [selected]" : ""}`,
 		`branch: ${workspace.repository?.branch ?? "なし (リポジトリではないか、まだ読んでいません)"}`,
 		...(clone === undefined ? [] : [`worktree of: ${clone}`]),
 		review.issue !== null
@@ -139,7 +150,7 @@ async function workspaceStatus(
 			? review.pullRequestUnknown
 				? "pull request: GitHub からまだ返事がありません"
 				: "pull request: none"
-			: `pull request #${String(review.pullRequest.number)} (${review.pullRequest.draft ? "draft" : review.pullRequest.state}): ${review.pullRequest.title}  ${review.pullRequest.url}\nreview decision: ${review.pullRequest.review}`,
+			: `pull request #${String(review.pullRequest.number)} (${pullState(review.pullRequest)}): ${review.pullRequest.title}  ${review.pullRequest.url}\nreview decision: ${review.pullRequest.review}`,
 		...(review.conversations === null
 			? []
 			: [`review: ${conversationsText(review.conversations)}`]),
@@ -155,14 +166,6 @@ async function workspaceStatus(
 	];
 	return { message: lines.join("\n"), data: workspaceRow(workspace) };
 }
-
-/** The flag that answers each question of a close, with its values. */
-const CLOSE_FLAGS: Record<OpenCloseQuestion["of"], string> = {
-	folder: "--worktree keep|remove",
-	agents: "--agents stop",
-	terminalProcesses: "--terminals close",
-	unsavedEditors: "--discard-unsaved",
-};
 
 /**
  * `workspace close W`: Close Workspace, with every question the window
@@ -200,7 +203,7 @@ async function closeWorkspace(
 				`${workspace.name} (${workspace.id}) は閉じていません。ウインドウなら次を聞くので、答えをフラグで渡してください:`,
 				...closed.questions.map(
 					(question) =>
-						`  ${CLOSE_FLAGS[question.of]}  - ${openQuestionWords(question)}`,
+						`  ${flagTyped("workspace-close", CLOSE_FLAG[question.of])}  - ${openQuestionWords(question)}`,
 				),
 			].join("\n"),
 		);
@@ -224,7 +227,7 @@ async function closeWorkspace(
 				: undefined,
 	].filter((fact) => fact !== undefined);
 	const selection = workspace.selected
-		? `選択中だったので、手で閉じたときと同じく次の行を選びました: ${next === undefined ? "なし" : `${next.scratch ? "Scratch" : next.name} (${next.id})`}。`
+		? `選択中だったので、手で閉じたときと同じく次の行を選びました: ${next === undefined ? "なし" : `${next.name} (${next.id})`}。`
 		: "";
 	return {
 		message: `${workspace.name} (${workspace.id}) を閉じました${facts.length === 0 ? "" : `: ${facts.join("、")}`}。${selection}`,
@@ -249,17 +252,13 @@ async function openWorkspace(
 	worktree: string | undefined,
 	worktreeName: string | undefined,
 ): Promise<TellAnswer> {
-	// The orchestrator's side names every folder it makes: nothing is
-	// derived from the branch (docs/orchestrator.md, "Managed agents").
 	const missing: string[] = [];
-	if (
-		worktree !== undefined &&
-		worktreeName === undefined &&
-		call.callerIsOrchestratorSide()
-	)
-		missing.push(
-			`リーダーの側からは --worktree-name <folder> を付けてください: クローンの隣に作る worktree のフォルダ名で、あなたが決めます (DevHub は ${worktree} から決めません)`,
-		);
+	for (const one of unnamed(
+		call.startSide(),
+		{ worktree: worktree !== undefined },
+		{ worktree: worktreeName },
+	))
+		missing.push(mustName(one));
 	worktreeNameProblems(worktreeName, missing);
 	refuseMissing(missing);
 	// An open Workspace's id is that Workspace's folder on its own machine

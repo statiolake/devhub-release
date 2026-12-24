@@ -18,7 +18,8 @@
  *   Editor page of a Workspace publish.
  *
  * A Workspace's member (`workspace.terminal.run`) names its Workspace first:
- * a part's own is always allowed; any other needs `workspaces`.
+ * whether the part may is asked before anything here runs (`Broker`'s
+ * `#extCall`), and by main for what only main answers.
  */
 
 import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
@@ -33,7 +34,8 @@ import {
   type ApiMemberName,
   isApiMember,
 } from "../../model/extensions/apiMembers.js";
-import { read, refused, type Caller, type Service } from "./access.js";
+import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import { read, type Service } from "./access.js";
 import { authorizePaneLine, terminalRunArgs } from "./programs.js";
 import type { PartFiles } from "./partFiles.js";
 import type { SubscriptionView, Subscriptions } from "./subscriptions.js";
@@ -49,7 +51,7 @@ export interface ServicesBroker
   workspaceOf(caller: Caller): string | null;
   /** Throws the refusal when `caller` may not use `member`. */
   authorize(caller: Caller, member: ApiMemberName): void;
-  /** The Workspaces a part's Agents may be reached in. */
+  /** The Workspaces a part serves (`MainServiceParams.reach`). */
   reach(part: {
     readonly workspace: string | null;
     readonly extension: { readonly repository: string };
@@ -62,25 +64,6 @@ export interface ServicesBroker
   nameOf(repository: string): string | undefined;
   readonly redactions: Redactions;
   readonly files: PartFiles;
-}
-
-/**
- * The Workspace a Workspace's member names first: a part's own is always
- * allowed; any other needs `workspaces`.
- */
-export function workspaceIn(
-  broker: Pick<ServicesBroker, "authorize">,
-  caller: Caller,
-  member: ApiMemberName,
-  args: readonly JsonValue[],
-): string {
-  const id = args[0];
-  if (typeof id !== "string") {
-    throw refused(`${member} names its Workspace first`);
-  }
-  if (caller.role !== "ui" && id === caller.workspace) return id;
-  broker.authorize(caller, "workspaces.get");
-  return id;
 }
 
 export class BrokerServices {
@@ -103,7 +86,7 @@ export class BrokerServices {
     // What starts a program: where it may (`programs.ts`).
     broker.serve("workspace.terminal.run", async (caller, args) => {
       const member = "workspace.terminal.run";
-      const workspace = workspaceIn(broker, caller, member, args);
+      const workspace = read.text(args[0], "the Workspace's id");
       return broker.main(
         this.#asked(
           caller,
@@ -117,10 +100,7 @@ export class BrokerServices {
       await authorizePaneLine(broker, caller, words);
       return broker.main(this.#asked(caller, "layout.pane", args));
     });
-    broker.serve("workspace.settings.onDidChange", (caller, args) => {
-      workspaceIn(broker, caller, "workspace.settings.onDidChange", args);
-      return null;
-    });
+    broker.serve("workspace.settings.onDidChange", () => null);
     broker.serve("secrets.get", async (caller, args) => {
       const name = this.#secretReference(caller, args[0]);
       const value = await broker.main(
@@ -160,11 +140,9 @@ export class BrokerServices {
   }
 
   #forward(member: ApiMemberName): void {
-    this.#broker.serve(member, (caller, args) => {
-      if (API_MEMBERS[member].takes[0] === "workspace")
-        workspaceIn(this.#broker, caller, member, args);
-      return this.#broker.main(this.#asked(caller, member, args));
-    });
+    this.#broker.serve(member, (caller, args) =>
+      this.#broker.main(this.#asked(caller, member, args)),
+    );
   }
 
   #asked(

@@ -59,6 +59,7 @@ import {
 	streamFrame,
 } from "../../ipc/webWire.js";
 import { failureText, failureStack } from "../../model/failure.js";
+import { withPhoneAsks } from "../shell/phoneAsks.js";
 import { served } from "../shell/shellPageProtocol.js";
 import { AskedCalls, type CallReply } from "./askedCalls.js";
 import type { AppErrorWire } from "../../ipc/failure.js";
@@ -563,16 +564,20 @@ async function runCall(
 	args: readonly unknown[],
 ): Promise<CallReply> {
 	try {
-		const value = await runWebCall(context.handler, call, args, session, () => {
-			// One this sign-in opened.
-			const stream = context.streams.get(String(named));
-			if (stream === undefined || stream.session !== session)
-				throw askedAmiss(NO_STREAM, "The page's stream is not open.");
-			return stream;
-		});
+		const { value, asks } = await withPhoneAsks(() =>
+			runWebCall(context.handler, call, args, session, () => {
+				// One this sign-in opened.
+				const stream = context.streams.get(String(named));
+				if (stream === undefined || stream.session !== session)
+					throw askedAmiss(NO_STREAM, "The page's stream is not open.");
+				return stream;
+			}),
+		);
 		// The page is answered what a window is: nothing is not `null`.
-		const answer: CallAnswerWire =
-			value === undefined ? { state: "nothing" } : { value };
+		const answer: CallAnswerWire = {
+			...(value === undefined ? { state: "nothing" as const } : { value }),
+			...(asks.length === 0 ? {} : { asks }),
+		};
 		return { status: 200, body: wireStringify(answer) };
 	} catch (error) {
 		return context.failed(error);

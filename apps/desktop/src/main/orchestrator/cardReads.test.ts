@@ -18,6 +18,7 @@ import {
 	causes,
 	world,
 	issue,
+	issueAt,
 	ISSUE_9_ELSEWHERE,
 	H,
 } from "./orchestratorWorld.testKit.js";
@@ -333,7 +334,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		run.later(61_000);
 		expect(reads).toEqual([OTHER]);
 		// Read: the source no longer has it due, its facts are in.
-		run.invariant.items = [issue({ ...knownItem(OTHER) })];
+		run.invariant.items = [issueAt(OTHER)];
 		run.invariant.due = { read: [], unread: [] };
 		answer?.();
 		await sweep(run);
@@ -448,7 +449,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 			raised!.id,
 		]);
 		// Read at last: over at once.
-		run.invariant.items = [issue({ ...knownItem(OTHER) })];
+		run.invariant.items = [issueAt(OTHER)];
 		run.invariant.due = { read: [], unread: [] };
 		run.invariant.readAt.set(linkKey(OTHER), run.clock.now);
 		await sweep(run);
@@ -553,7 +554,7 @@ describe("linked cards the passes have not read: read on demand as the loop swee
 		for (let pass = 0; pass < 4; pass += 1) await sweep(first);
 		const [raised] = first.service.troubles.all();
 		const run = world({
-			items: [issue({ ...knownItem(OTHER) })],
+			items: [issueAt(OTHER)],
 			store: readBack(first),
 			start: first.clock.now,
 			mode: "off",
@@ -670,7 +671,7 @@ describe("cards read on demand (readCards)", () => {
 
 describe("a line about no task, its cards read again before it goes", () => {
 	const OTHER = "https://github.com/acme/app/issues/777";
-	const other = () => issue({ ...knownItem(OTHER), title: "別の件" });
+	const other = () => issueAt(OTHER, { title: "別の件" });
 	const untracked = (run: ReturnType<typeof world>) =>
 		run.service.events
 			.recent(100)
@@ -810,9 +811,7 @@ describe("a line about no task, its cards read again before it goes", () => {
 			{ length: 12 },
 			(_, at) => `https://github.com/acme/app/issues/${String(200 + at)}`,
 		);
-		run.invariant.items = urls.map((url) =>
-			knownItem(url, { assignedToMe: true }),
-		);
+		run.invariant.items = urls.map((url) => issueAt(url));
 		run.later(61_000);
 		await tick();
 		expect(reads).toBe(10);

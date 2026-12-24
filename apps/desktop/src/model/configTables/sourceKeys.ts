@@ -133,11 +133,10 @@ export const SOURCE_KEYS = {
     { type: "boolean" },
     {
       default: true,
-      means: "今日のフォルダがなければ作る。",
       example: false,
       row: {
         label: "存在する前から候補に出す",
-        help: "オン: まだないフォルダも候補に出し、選ぶと作る。",
+        help: "オン: まだない今日のフォルダも候補に出し、選ぶと作る。",
       },
     },
   ),

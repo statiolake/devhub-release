@@ -28,10 +28,14 @@
 import type { WorkspaceId } from "./ids.js";
 import type { LayoutRect, Size } from "./geometry.js";
 import type { TitleBarMode } from "./configTables/appearance.js";
-import { allPanes, type WorkspaceLayout } from "./layoutShape.js";
-import { layOutPixels, type DividedSplit } from "./layoutPlaces.js";
+import {
+  allPanes,
+  type PaneNode,
+  type WorkspaceLayout,
+} from "./layoutShape.js";
+import { layOutPixels, pathKey, type DividedSplit } from "./layoutPlaces.js";
 import { renderings } from "./layoutRenderings.js";
-import { pageHeld, PAGE_KINDS, type PageKind } from "./pageKinds.js";
+import { pageHeld, pageKey, type PageKind } from "./pageKinds.js";
 
 /**
  * `--titlebar-height`: the band the traffic lights sit in, either chrome.
@@ -375,13 +379,7 @@ export function statusPage(input: LayoutInput): string | undefined {
     return undefined;
   const pane = allPanes(layout).find((one) => one.id === tab.focused);
   if (pane === undefined) return undefined;
-  return regionKey({
-    kind: "page",
-    workspaceId: tree.workspaceId,
-    of: pane.of,
-    page: pageHeld(pane),
-    pane: pane.id,
-  });
+  return regionKey(pageOfPane(tree.workspaceId, pane));
 }
 
 /**
@@ -537,13 +535,7 @@ function treeChild(input: LayoutInput, editorKey: string): ChildIdentity {
   const pane = allPanes(layout).find((one) => one.id === tab.focused);
   if (pane === undefined || renderings(layout).get(pane.id)?.kind !== "live")
     return own;
-  return {
-    kind: "page",
-    workspaceId: tree.workspaceId,
-    of: pane.of,
-    page: pageHeld(pane),
-    pane: pane.id,
-  };
+  return pageOfPane(tree.workspaceId, pane);
 }
 
 /**
@@ -794,8 +786,8 @@ export function windowRegions(input: LayoutInput): readonly PlacedChild[] {
   // in the list, is the same element in the same place.
   children.push(
     ...pageChildren.sort((a, b) => {
-      const x = regionOrder(a.identity);
-      const y = regionOrder(b.identity);
+      const x = regionKey(a.identity);
+      const y = regionKey(b.identity);
       return x < y ? -1 : x > y ? 1 : 0;
     }),
   );
@@ -855,7 +847,7 @@ export function dividedSizes(
   dividing: TreeDividing,
 ): readonly number[] {
   const drawn = treePanes(layout, rect, dividing)[dividing.tab]?.seams.find(
-    ({ path }) => path.join(".") === dividing.path,
+    ({ path }) => pathKey(path) === dividing.path,
   );
   return drawn?.sizes ?? dividing.sizes;
 }
@@ -886,13 +878,7 @@ function pageRegions(
       if (rendered.get(pane.id)?.kind !== "live") continue;
       const at = panes[index]!.panes.get(pane.id);
       out.push({
-        identity: {
-          kind: "page",
-          workspaceId: tree.workspaceId,
-          of: pane.of,
-          page: pageHeld(pane),
-          pane: pane.id,
-        },
+        identity: pageOfPane(tree.workspaceId, pane),
         rect: at ?? panes[index]!.panes.get(tab.zoomed ?? "") ?? rect,
         visible:
           treeVisible &&
@@ -905,10 +891,18 @@ function pageRegions(
   return out;
 }
 
-function regionOrder(identity: ChildIdentity): string {
-  return identity.kind === "page"
-    ? `${identity.workspaceId}\u0000${identity.of}\u0000${regionPage(identity)}`
-    : identity.kind;
+/** The region of the page a pane shows. */
+export function pageOfPane(
+  workspaceId: WorkspaceId,
+  pane: PaneNode,
+): Extract<ChildIdentity, { readonly kind: "page" }> {
+  return {
+    kind: "page",
+    workspaceId,
+    of: pane.of,
+    page: pageHeld(pane),
+    pane: pane.id,
+  };
 }
 
 /**
@@ -931,39 +925,6 @@ export function browserTabNumber(identity: ChildIdentity): number | undefined {
   return identity.kind === "page" && identity.of === "browser"
     ? Number(identity.page)
     : undefined;
-}
-
-/**
- * A page region's key read back (`regionKey`): its Workspace, its kind and
- * what names it (a browser view's pane, any other page's id). Anything else
- * (`agents`, a status item's card, `status:`, a window's own page) is none.
- */
-export function pageRegionOfKey(key: string):
-  | {
-      readonly workspaceId: WorkspaceId;
-      readonly of: PageKind;
-      readonly page: string;
-    }
-  | undefined {
-  const match = /^page:([^:]+):([^:]+):(.+)$/u.exec(key);
-  const of = match?.[2];
-  if (match === null || of === undefined) return undefined;
-  if (!(PAGE_KINDS as readonly string[]).includes(of))
-    throw new Error(`${key} is a page of no kind DevHub has`);
-  return {
-    workspaceId: (match[1] ?? "") as WorkspaceId,
-    of: of as PageKind,
-    page: match[3] ?? "",
-  };
-}
-
-/** The key what a page says of itself (its status items, its marks) is kept by. */
-export function pageKey(
-  workspaceId: WorkspaceId,
-  of: PageKind,
-  page: string,
-): string {
-  return `page:${workspaceId}:${of}:${page}`;
 }
 
 /**

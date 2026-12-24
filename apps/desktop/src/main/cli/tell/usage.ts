@@ -18,8 +18,9 @@
  */
 
 import { agoWords } from "../../../model/clockTime.js";
+import { BILLED_CURRENCY, formatBilled } from "../../../model/tokenFigures.js";
 import type { ReadExtraUsage } from "../../../model/usageClis.js";
-import { extraUsageRemaining } from "../../../model/usage.js";
+import { extraUsageRemaining, windowAt } from "../../../model/usage.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { clockAt, excerpt } from "../../orchestrator/eventWords.js";
 
@@ -122,7 +123,7 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 					durationMinutes: window.durationMinutes ?? null,
 					usedPercent: window.usedPercent ?? null,
 					resetsAt: iso(window.resetsAt),
-					reset: window.resetsAt !== undefined && window.resetsAt <= now,
+					reset: windowAt(window, now).reset,
 					seenAt: iso(window.seenAt),
 					ageSeconds: age(window.seenAt, now),
 				})),
@@ -145,7 +146,7 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 								monthlyLimit: one.extraUsage.monthlyLimit ?? null,
 								used: one.extraUsage.used ?? null,
 								remaining: extraUsageRemaining(one.extraUsage) ?? null,
-								currency: one.extraUsage.currency ?? "USD",
+								currency: one.extraUsage.currency ?? BILLED_CURRENCY,
 								readAt: new Date(one.extraUsage.readAt).toISOString(),
 							},
 			};
@@ -153,31 +154,23 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 	};
 }
 
-/** Minor units as money: `$12.40`, or `12.40 EUR`. */
-function money(minor: number, currency: string | undefined): string {
-	const amount = (minor / 100).toFixed(2);
-	return (currency ?? "USD") === "USD"
-		? `$${amount}`
-		: `${amount} ${currency!}`;
-}
-
 /** `extra usage $12.40 / $100.00 ($87.60 left)`, `extra usage off ($0.00 used)`. */
 function extraText(extra: ReadExtraUsage): string {
 	const used =
-		extra.used === undefined ? "?" : money(extra.used, extra.currency);
+		extra.used === undefined ? "?" : formatBilled(extra.used, extra.currency);
 	if (!extra.enabled)
 		return `extra usage off or used up (${used} used this month)`;
 	if (extra.monthlyLimit === undefined)
 		return `extra usage ${used} this month (no limit)`;
 	const left = extraUsageRemaining(extra);
-	return `extra usage ${used} / ${money(extra.monthlyLimit, extra.currency)}${left === undefined ? "" : ` (${money(left, extra.currency)} left)`}`;
+	return `extra usage ${used} / ${formatBilled(extra.monthlyLimit, extra.currency)}${left === undefined ? "" : ` (${formatBilled(left, extra.currency)} left)`}`;
 }
 
 /** One line per CLI. */
 export function usageText(report: UsageReport, now: number): string {
 	const lines = report.clis.map((one) => {
 		const windows = (one.windows ?? []).map((window) =>
-			window.resetsAt !== undefined && window.resetsAt <= now
+			window.resetsAt !== undefined && windowAt(window, now).reset
 				? `${window.window} reset ${clockAt(window.resetsAt, now)} (was ${percent(window.usedPercent)})`
 				: `${window.window} ${percent(window.usedPercent)}${
 						window.resetsAt === undefined

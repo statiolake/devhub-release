@@ -35,9 +35,33 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { guiCopy } from "../../core/actions/gui";
 import { builtinRegistry } from "../../core/builtins";
-import { entryName } from "../../core/entryKeys";
+import { jumpNewer, jumpOlder } from "../../core/actions/jumps";
+import { setMark } from "../../core/actions/marks";
+import { scrollHalfDown, scrollHalfUp } from "../../core/actions/scroll";
+import { visualChar, visualLine } from "../../core/actions/visual";
+import { visualBlock } from "../../core/actions/visualBlock";
+import { matchPair } from "../../core/motions/bracket";
+import { down, left, right, up } from "../../core/motions/char";
+import { fileEnd, fileStart } from "../../core/motions/file";
+import { markExact, markLine } from "../../core/motions/mark";
+import {
+  searchBackward,
+  searchForward,
+  searchNext,
+  searchPrevious,
+} from "../../core/motions/search";
+import {
+  searchWordBackward,
+  searchWordForward,
+} from "../../core/motions/searchWord";
+import {
+  wordBackward,
+  wordEndForward,
+  wordForward,
+} from "../../core/motions/word";
+import { yankOperator } from "../../core/operators/yank";
+import type { KeyedKind } from "../../core/personBindings";
 import { hostPlatform } from "../../../model/keyNotation";
-import { ACT_KEYS, printKeys } from "../../core/keys";
 import { cmdlineEnv, createEngine } from "../../core/createEngine";
 import { lineServicesOf, type ExecutorServices } from "../../core/services";
 import {
@@ -50,9 +74,9 @@ import type { CmdlineKind } from "../../core/cmdline";
 import type { LineContext, LineNote, LineTarget } from "../CommandLine";
 import { feedbackOf, plainText } from "../feedback";
 import { previewLineSearch, scrollBack } from "../lineSearch";
-import { personKeymap } from "../personKeymap";
+import { keysOf, personKeymap } from "../personKeymap";
 import type { Engine } from "../../core/engine";
-import type { EngineMessage } from "../../core/engineCore";
+import { saysError, type EngineMessage } from "../../core/engineCore";
 import type { Pos } from "../../core/types";
 import {
   checkViewActions,
@@ -61,7 +85,7 @@ import {
   type ViewAction,
   type BufferSelection,
 } from "../../core/view/mode";
-import { EngineBuffer } from "../../monaco/buffer";
+import { EngineBuffer, outsideBufferId } from "../../monaco/buffer";
 import type { monaco } from "../../monaco/load";
 import { listenMouse } from "../../monaco/mouse";
 import { MonacoView } from "../../monaco/view";
@@ -69,27 +93,48 @@ import type { MergedLine } from "../../../model/lineDiff";
 import type { Choice, PageKey } from "./model";
 import type { ExtensionPage, PageView, ViewStatus } from "./surface";
 
-/**
- * The keys the Editor's copy (`guiCopy`) is typed with on this platform,
- * in normal mode, as its registry binds them: not its act key, which no
- * key types (`ACT_KEYS`).
- */
-function copyKeys(): readonly string[] {
-  const acts: readonly string[] = Object.values(ACT_KEYS);
-  return builtinRegistry(hostPlatform())
-    .bindings()
-    .filter(
-      (b) =>
-        b.table === "normal" &&
-        b.sources.includes(entryName(guiCopy)) &&
-        !acts.includes(printKeys(b.keys)),
-    )
-    .map((b) => printKeys(b.keys));
-}
-
 /** The action name a composer key carries: no part's name has a NUL. */
 const COMPOSE = "\u0000compose";
 const COMPOSE_KEYS = ["i", "a", "I", "A"];
+
+/** What `g?` says of the view mode's own keys: each command's first key, as it is bound now. */
+const HELP: readonly (readonly [
+  label: string,
+  entries: readonly { readonly kind: KeyedKind; readonly id: string }[],
+])[] = [
+  [
+    "移動",
+    [
+      left,
+      down,
+      up,
+      right,
+      wordForward,
+      wordBackward,
+      wordEndForward,
+      fileStart,
+      fileEnd,
+      matchPair,
+      scrollHalfDown,
+      scrollHalfUp,
+    ],
+  ],
+  [
+    "検索",
+    [
+      searchForward,
+      searchBackward,
+      searchNext,
+      searchPrevious,
+      searchWordForward,
+      searchWordBackward,
+    ],
+  ],
+  ["選択とヤンク", [visualChar, visualLine, visualBlock, yankOperator]],
+  // A yank copies too, and is the copy where no chord is (Windows, Linux).
+  ["選択範囲をコピー", [guiCopy, yankOperator]],
+  ["マークとジャンプ", [setMark, markLine, markExact, jumpOlder, jumpNewer]],
+];
 
 /** One side of a view: its editor, and how its lines are numbered for an action. */
 export interface ViewSide {
@@ -109,9 +154,6 @@ export interface ViewKeysOptions {
   /** A diff's composer takes the keys. */
   readonly compose?: () => void;
 }
-
-/** Buffer ids of views: below the session's, which start at 1. */
-let views = 0;
 
 interface SideEngine {
   readonly side: ViewSide;
@@ -181,8 +223,7 @@ export class ViewKeys implements PageView {
       before?.buffer.dispose();
       const model = side.editor.getModel();
       if (model === null) throw new Error("view keys: the editor has no model");
-      views -= 1;
-      const buffer = new EngineBuffer(views, model);
+      const buffer = new EngineBuffer(outsideBufferId(), model);
       const view = before?.view ?? new MonacoView(side.editor);
       const { engine, services } = createEngine({
         buffer,
@@ -432,14 +473,16 @@ export class ViewKeys implements PageView {
         unavailable: why,
       });
     }
-    out.push(
-      { label: "移動", detail: "h j k l w b e gg G {n}G % <C-d> <C-u>" },
-      { label: "検索", detail: "/ ? n N * #" },
-      { label: "選択とヤンク", detail: "v V <C-v> y" },
-      // A yank copies too, and is the copy where no chord is (Windows, Linux).
-      { label: "選択範囲をコピー", detail: [...copyKeys(), "y"].join(" ") },
-      { label: "マークとジャンプ", detail: "m ' ` <C-o> <C-i>" },
+    const registry = viewRegistry(
+      builtinRegistry(hostPlatform()),
+      this.#actions,
     );
+    for (const [label, entries] of HELP) {
+      const keys = entries.flatMap(
+        ({ kind, id }) => keysOf(registry, kind, id)[0] ?? [],
+      );
+      if (keys.length > 0) out.push({ label, detail: keys.join(" ") });
+    }
     if (this.#engines.length === 2) {
       out.push({ label: "反対側", detail: "<Tab>" });
     }
@@ -588,8 +631,7 @@ export class ViewKeys implements PageView {
     if (message === this.#message) return;
     this.#message = message;
     if (message === undefined || message.text === "") return;
-    const error = message.error || /^E\d+:/u.test(message.text);
-    if (!error) {
+    if (!saysError(message)) {
       this.options.page.say({ summary: message.text, level: "info" });
       return;
     }

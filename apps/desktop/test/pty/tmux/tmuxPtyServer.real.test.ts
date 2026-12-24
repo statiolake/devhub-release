@@ -135,7 +135,8 @@ function runtimeOn(
     context: { home: where.home, environment: { ...process.env, ...NO_UTF8 } },
     tmux: {
       kind: "resolved",
-      value: { path: TMUX as string, basename: "tmux" },
+      path: TMUX as string,
+      environment: {},
     },
     shell,
     tmuxArgs: [],
@@ -673,19 +674,21 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
 `,
         { mode: 0o755 },
       );
-      const [file = "", ...args] = containerTerminalArgv({
+      const terminal = {
         docker,
         containerId: "c1",
-        user: undefined,
-        folder: "/workspace",
         mark: `front-${String(process.pid)}`,
-      });
+      };
+      const [file = "", ...args] = containerTerminalArgv(
+        terminal,
+        "/workspace",
+      );
       await server.spawn({
         id: anAgentId("rcont0001"),
         owner: { kind: "terminal" },
         workspaceId: WORKSPACE,
         root: where.root,
-        context: "container",
+        context: terminal,
         command: { file, args, env: {} },
         keepAfterExit: false,
       });
@@ -705,6 +708,12 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
       );
       expect(busy?.front?.argv).toBe("sleep 30");
       expect(busy?.command).toBe("sleep");
+      // A DevHub started later asks the container by what the window keeps.
+      const [later] = await new TmuxPtyServer(runtimeOn(where)).list(
+        undefined,
+        true,
+      );
+      expect(later?.front?.argv).toBe("sleep 30");
       await server.input("rcont0001", { kind: "keys", keys: ["<C-z>"] });
       const stopped = await until(
         listed,
@@ -978,7 +987,10 @@ process.exit(spawnSync(run[0], run[1], { stdio: "inherit", env }).status ?? 1);
     await start("rshell005", 5);
     await ended(1);
     // A container's shell is run by a command, and is a shell all the same.
-    await start("rinside00", 0, { command, context: "container" });
+    await start("rinside00", 0, {
+      command,
+      context: { docker: "docker", containerId: "c1", mark: "m1" },
+    });
     await ended(1);
     // A program that was given has its output to read.
     await start("rgiven000", 0, { command });

@@ -3,11 +3,14 @@
  * read from the processes of its pane.
  */
 
-import { machineScript, whyFailed } from "../../runtime/machineScript.js";
-import { isJsonObject } from "../../../model/jsonValue.js";
+import {
+	machineScript,
+	statOf,
+	whyFailed,
+} from "../../runtime/machineScript.js";
 import { CODEX_ROLLOUT_AWK } from "./codex/sessionFiles.js";
-import { isSessionId, type SessionId } from "../../../model/ids.js";
-import { rolloutThread } from "./codex/sessionFiles.js";
+import type { SessionId } from "../../../model/ids.js";
+import { codexPaneThread } from "./codex/rollout.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import {
 	type ResumableKind,
@@ -22,6 +25,11 @@ import { machinePrefix } from "../../../model/machineName.js";
 import { joined } from "../../../model/japaneseSpacing.js";
 import { opencodePaneSession, listOpencode } from "./opencode/sessions.js";
 import { claudeConfigDirectory } from "./claude/sessions.js";
+import {
+	claudeProcess,
+	claudeProcesses,
+	claudeProcessSession,
+} from "./claude/sessionFiles.js";
 
 /**
  * The processes of the pane such a CLI runs in — the pane's own (`$1`) and every
@@ -64,14 +72,14 @@ if [ "$kind" = codex ] && [ ! -d /proc/self/fd ] && ! command -v lsof >/dev/null
 	echo "there is neither /proc nor lsof to find the files Codex holds open" >&2
 	exit 69
 fi
-mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+mtime() { ${statOf(["mtime"], '"$1"')}; }
 tree=$(printf '%s\\n' "$table" | awk -v root="$pane" '
 { cmd = $0; sub(/^[ \\t]*[0-9]+[ \\t]+[0-9]+[ \\t]*/, "", cmd); name[$1] = cmd; kids[$2] = kids[$2] " " $1 }
 END { q[1] = root; n = 1; for (i = 1; i <= n; i++) { print q[i] " " name[q[i]]; m = split(kids[q[i]], c, " "); for (j = 1; j <= m; j++) q[++n] = c[j] } }
 ')
 if [ "$kind" = claude ]; then
 	printf '%s\\n' "$tree" | while read -r pid comm; do
-		f="$dir/$pid.json"
+		f="${claudeProcess("$dir", "$pid")}"
 		[ -f "$f" ] || continue
 		printf 'claude\\t%s\\t\\t%s\\n' "$pid" "$f"
 		tr -d '\\n' <"$f"
@@ -104,7 +112,7 @@ done
 `;
 
 /** One record `PANE_PROCESSES_SCRIPT` printed. */
-interface PaneRecord {
+export interface PaneRecord {
 	readonly kind: "claude" | "codex" | "proc" | "note";
 	/** Absent for a `note` about no one process. */
 	readonly pid: number | undefined;
@@ -246,149 +254,24 @@ export async function terminalSession(
 		);
 	}
 	if (kind === "claude") {
-		const sessions = `${await claudeConfigDirectory(runtime, profile)}/sessions`;
+		const sessions = claudeProcesses(
+			await claudeConfigDirectory(runtime, profile),
+		);
 		const [outermost] = await paneRecords(runtime, "claude", panePid, sessions);
 		if (outermost === undefined) {
 			throw new SessionNotResumable(
 				`このターミナルのエージェントがどの Claude セッションにいるか分かりません。${joined(machinePrefix(runtime.names), "ペーン")}（pid ${String(panePid)}）のどのプロセスにも、${sessions} に Claude の記録がありません。Claude はターミナルで動いている間その記録（<pid>.json）を残します。ペーンで Claude がもう動いていないか、記録を残さない古いバージョンだと、記録はありません。`,
 			);
 		}
-		return claudeProcessSession(outermost, runtime);
+		const session = claudeProcessSession(outermost.line);
+		if (session === undefined)
+			throw new SessionsUnreadable(
+				`Claude の記録 ${machinePrefix(runtime.names)}${outermost.path} は JSON オブジェクトで始まっていないか、sessionId がありません`,
+			);
+		return session;
 	}
 	return codexPaneThread(
 		await paneRecords(runtime, "codex", panePid, "", files),
 		`${joined(machinePrefix(runtime.names), "ペーン")} pid ${String(panePid)}`,
-	);
-}
-
-/**
- * Whether a `session_meta.source` is a subagent's — a thread Codex spawned
- * under the one the person is in (`thread_spawn`, a review, a compaction, a
- * memory consolidation). Spelled `subagent` in the rollouts Codex writes and
- * `subAgent` on the wire; either, as a key or a kind's name.
- */
-function isSubagentSource(source: unknown): boolean {
-	const subagent = (name: string) =>
-		name.replace(/[_-]/g, "").toLowerCase().startsWith("subagent");
-	if (typeof source === "string") return subagent(source);
-	return (
-		typeof source === "object" &&
-		source !== null &&
-		Object.keys(source).some(subagent)
-	);
-}
-
-/**
- * The thread the Codex of a pane is in, from what its processes hold open
- * (`PANE_PROCESSES_SCRIPT`'s `codex` records); `where` names the pane in what
- * is said when there is none. Exported for its tests.
- *
- * Any thread but a subagent's: its rollout's `session_meta.source` is the
- * one that started it, so a thread begun in a GUI Agent (`vscode`,
- * `appServer`), in the Codex app or by `codex exec` and resumed in the TUI is
- * the TUI's as much as one it began itself (`cli`). Of several, the one
- * written last (a thread switched to with `/new` or `/resume` counts from its
- * first turn). A rollout whose first line cannot be read — Codex is writing
- * it this moment, or it is longer than DevHub reads — is still the thread its
- * file's name says, taken only when no other is readable.
- */
-export function codexPaneThread(
-	records: readonly PaneRecord[],
-	where: string,
-): SessionId {
-	const readable: { id: SessionId; mtime: number }[] = [];
-	const unread: { id: SessionId; mtime: number }[] = [];
-	const passed: string[] = [];
-	for (const record of records) {
-		if (record.kind !== "codex") continue;
-		const named = rolloutThread(record.path);
-		const mtime = record.mtime ?? 0;
-		const payload = sessionMeta(record.line);
-		if (payload === undefined) {
-			if (named !== undefined) unread.push({ id: named, mtime });
-			passed.push(`${record.path} (最初の行が session_meta ではない)`);
-			continue;
-		}
-		if (isSubagentSource(payload.source)) {
-			passed.push(`${record.path} (サブエージェントのもの)`);
-			continue;
-		}
-		readable.push({ id: payload.id, mtime });
-	}
-	const newest = (threads: readonly { id: SessionId; mtime: number }[]) =>
-		threads.reduce<(typeof threads)[number] | undefined>(
-			(best, thread) =>
-				best === undefined || thread.mtime > best.mtime ? thread : best,
-			undefined,
-		);
-	const found = newest(readable) ?? newest(unread);
-	if (found !== undefined) return found.id;
-	const processes = records
-		.filter((record) => record.kind === "proc")
-		.map((record) => `${record.path || "?"} (${String(record.pid)})`);
-	const notes = records
-		.filter((record) => record.kind === "note")
-		.map((record) => record.path);
-	const codexRuns = processes.some((each) => /codex/i.test(each));
-	throw new SessionNotResumable(
-		[
-			`このターミナルのエージェントの Codex（${where}）は、まだスレッドを開いていません。Codex は最初のターンからスレッドを書きます。`,
-			codexRuns
-				? ""
-				: "ペーンに Codex のプロセスがありません。終了したか、まだ始まっていないのかもしれません。",
-			`調べたプロセス: ${processes.join(", ") || "なし"}。`,
-			passed.length > 0
-				? `開いているが選ばなかったロールアウト: ${passed.join("; ")}。`
-				: "",
-			notes.length > 0 ? `${notes.join("; ")}。` : "",
-		]
-			.filter((part) => part !== "")
-			.join(" "),
-	);
-}
-
-/** A rollout's first line's thread and source, when it is a `session_meta` naming one. */
-function sessionMeta(
-	line: string,
-): { readonly id: SessionId; readonly source: unknown } | undefined {
-	let value: unknown;
-	try {
-		value = JSON.parse(line);
-	} catch {
-		return undefined;
-	}
-	if (typeof value !== "object" || value === null) return undefined;
-	const meta = value as Record<string, unknown>;
-	const payload = meta["payload"] as Record<string, unknown> | undefined;
-	const id = payload?.["id"];
-	if (meta["type"] !== "session_meta" || typeof id !== "string")
-		return undefined;
-	return isSessionId(id) ? { id, source: payload?.["source"] } : undefined;
-}
-
-/** The `sessionId` of Claude's record of one of its processes. */
-function claudeProcessSession(record: PaneRecord, runtime: Runtime): SessionId {
-	const session = jsonObject(record, runtime)["sessionId"];
-	if (typeof session !== "string" || !isSessionId(session)) {
-		throw new SessionsUnreadable(
-			`Claude の記録 ${machinePrefix(runtime.names)}${record.path} に sessionId がありません`,
-		);
-	}
-	return session;
-}
-
-/** A record's first line, which the CLI writes as one JSON object. */
-function jsonObject(
-	record: PaneRecord,
-	runtime: Runtime,
-): Record<string, unknown> {
-	try {
-		const value: unknown = JSON.parse(record.line);
-		if (isJsonObject(value)) return value as Record<string, unknown>;
-	} catch {
-		// Said below, with the file it is in.
-	}
-	throw new SessionsUnreadable(
-		`${machinePrefix(runtime.names)}${record.path} が JSON オブジェクトで始まっていません`,
 	);
 }

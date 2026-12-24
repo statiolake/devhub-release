@@ -10,7 +10,9 @@ import { useContext, useEffect, useMemo, useState } from "react";
 import type { Colouring, GrammarId } from "../highlight";
 import type { MarkdownMode } from "./markdownHast";
 import {
+  colourKey,
   documentRenderService,
+  markdownKey,
   RenderContext,
   type RenderService,
 } from "./renderService";
@@ -62,7 +64,7 @@ export function useMarkdownTree(
 ): Root | undefined {
   const service = useRenderService();
   return useAnswer(
-    source === undefined ? undefined : `${mode}\0${source}`,
+    source === undefined ? undefined : markdownKey(source, mode),
     () => service.markdown(source!, mode),
     keepLast,
   );
@@ -91,7 +93,7 @@ export function useColouring(
 ): Colouring | undefined {
   const service = useRenderService();
   return useAnswer(
-    grammar === undefined ? undefined : `${grammar}\0${code}`,
+    grammar === undefined ? undefined : colourKey(code, grammar),
     () => service.colour(code, grammar!),
     false,
   );

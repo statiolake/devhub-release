@@ -3,6 +3,7 @@
  * stepped past, and said once per kind.
  */
 
+import { cutTo } from "../../../../model/cutText.js";
 import { failureText } from "../../../../model/failure.js";
 import {
 	isJsonObject,
@@ -33,7 +34,7 @@ function rawOf(line: string): JsonValue {
 	try {
 		return JSON.parse(line) as JsonValue;
 	} catch {
-		return line.length > 4_000 ? `${line.slice(0, 4_000)}…` : line;
+		return cutTo(line, 4_000);
 	}
 }
 

@@ -1,7 +1,7 @@
 /**
  * The one resolver (`docs/secrets.md`): a secret reference to its value, in
  * main, at the moment of use — an Agent's start (each of its profile's
- * `secret_env`), the SDK backend's start (its API key), an extension's
+ * `secret_env`), a Claude CLI's start on the API key, an extension's
  * `secrets.get`. Nothing else reads a value for use (`secrets migrate`
  * reads the old store's items only to move them, `migrate.ts`; an import of
  * logins reads the ones it would replace only to compare them,

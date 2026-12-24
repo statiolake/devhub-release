@@ -4,6 +4,10 @@
  * editor of its own, or depends on another setting.
  */
 
+import {
+  noSuchProfileWords,
+  settingsProfile,
+} from "../model/configuredProfiles";
 import { CLAUDE_EFFORTS } from "../model/cliDefaults";
 import type { Config } from "../model/config";
 import { listEdits, setTo } from "../model/settingsChange";
@@ -11,7 +15,7 @@ import { splitList } from "../model/configTables/declare";
 import { ORCHESTRATOR } from "../model/configTables/orchestrator";
 import { PURPOSES } from "../model/orchestratorPurposes";
 import { partProblem, withEntryAt } from "./rules";
-import { settingRows, type ApplyEdits } from "./SettingRow";
+import { helpOf, settingRows, type ApplyEdits } from "./SettingRow";
 import {
   EntryList,
   Group,
@@ -87,12 +91,10 @@ export function OrchestratorGroup({
               values={config.orchestrator.purposes[purpose] ?? []}
               placeholder={row.placeholder}
               validate={(next) => {
-                const named = config.agent_profiles.find(
-                  (one) => one.id === next.trim(),
-                );
-                if (named === undefined)
-                  return `${next.trim()} という名前のエージェントプロファイルはありません。`;
-                return undefined;
+                const id = next.trim();
+                return settingsProfile(config, id) === undefined
+                  ? noSuchProfileWords(id)
+                  : undefined;
               }}
               onChange={(next) => {
                 const ids = next
@@ -169,7 +171,7 @@ export function OrchestratorGroup({
       <Row
         label={projects.label}
         setting="orchestrator.github.projects"
-        help={projects.help}
+        help={helpOf(keys.github.keys.projects)}
       >
         <TextField
           label={projects.name}

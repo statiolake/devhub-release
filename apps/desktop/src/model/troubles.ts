@@ -45,10 +45,20 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import type { Task } from "./tasks.js";
+import { RETRY_LABEL } from "./noticeWords.js";
 import { saysMore } from "./refusal.js";
 import { troubleRef } from "./raised.js";
 import type { Condition } from "./condition.js";
-import type { TaskId, TroubleId, TaskIdOrNone } from "./orchestrationIds.js";
+import { TITLE_LIMIT } from "./escalationChecks.js";
+import { cutTo } from "./cutText.js";
+import {
+  taskTag,
+  taskMark,
+  type TaskId,
+  type TroubleId,
+  type TaskIdOrNone,
+} from "./orchestrationIds.js";
 import { taskSubject } from "./subject.js";
 import type { Reason } from "./refusal.js";
 import { type Reported, unreleased } from "./screening.js";
@@ -92,7 +102,7 @@ export function inScreening(one: Trouble): boolean {
 /** A report's text as it stood before a revision (`trouble edit`), and who revised it, when. */
 export interface TroubleRevision {
   readonly at: number;
-  /** Who revised it: an agent's id, `leader`, or `person`. */
+  /** Who revised it (`actorOf`); `leader` or `person` in what was revised so. */
   readonly by: string;
   /** The title and body before this revision. */
   readonly title: string;
@@ -168,6 +178,33 @@ export interface Trouble extends Reported {
   readonly revisions?: readonly TroubleRevision[];
 }
 
+/** An agent's report, as `trouble new` raises it (`Troubles.raiseTrouble`). */
+export type TroubleFiling = Pick<
+  Trouble,
+  "taskId" | "blocking" | "title" | "markdown" | "origin" | "raisedBy"
+>;
+
+/**
+ * `given` as it is filed, `task` the one it names. A task already done holds
+ * no report and stops for none: it goes separate, about no task, and says in
+ * its body which it came from (`apartFrom`).
+ */
+export function filedOn(
+  given: TroubleFiling,
+  task: Task | undefined,
+): { readonly filing: TroubleFiling; readonly apartFrom?: Task } {
+  if (task?.done === undefined) return { filing: given };
+  return {
+    filing: {
+      ...given,
+      taskId: 0,
+      blocking: false,
+      markdown: `> ${taskTag(task)}(完了済み) から\n\n${given.markdown}`,
+    },
+    apartFrom: task,
+  };
+}
+
 /**
  * Report `one`'s body as an Agent reads it: with its record, and the failure it reports in
  * full, where the person's words of it say less.
@@ -201,6 +238,44 @@ export function troubleOn(
   return one.tasks === undefined
     ? one.taskId === taskId
     : one.tasks.includes(taskId);
+}
+
+/** The task report `one` speaks of: the one it stops, or, moved to a task of its own, the one it came from. */
+export function troubleTask(one: Trouble): TaskIdOrNone {
+  return one.blocking ? one.taskId : (one.about ?? one.taskId);
+}
+
+/**
+ * Why report `one` may not be moved to a task of its own (`trouble
+ * separate`); undefined: it may. A separate report lets the work go on: a
+ * stopped member's cannot (it stands on the task while the stop reads), nor
+ * that of a cause several tasks share.
+ */
+export function separateRefusal(one: Trouble): Reason | undefined {
+  const ref = troubleRef(one.id);
+  const retry = `「${TROUBLE_BUTTONS.retry}」`;
+  if (!troubleOpen(one))
+    return {
+      message: `${ref} is handled already.`,
+      shown: "この困りごとはもう扱い済みです。",
+    };
+  if (!one.blocking)
+    return {
+      message: `${ref} is separate already (on ${taskMark(one.taskId)}).`,
+      shown: "この困りごとはもう別のタスクになっています。",
+    };
+  if (one.condition?.kind === "member_stopped") {
+    const why = `タスクのメンバーが止まっていることの報告です。別のタスクに移しても作業は進みません。${retry}でメンバーをまた動かせます。`;
+    return { message: `${ref} は${why}`, shown: `この困りごとは${why}` };
+  }
+  if (one.tasks !== undefined) {
+    const why = `同じ原因で止まっていることの報告です。別のタスクに移しても作業は進みません。原因がなくなれば、この報告はひとりでに閉じます。${retry}で、止まっているタスクすべてをいま試せます。`;
+    return {
+      message: `${ref} は ${one.tasks.map(taskMark).join(", ")} が${why}`,
+      shown: `この困りごとは、いくつかのタスクが${why}`,
+    };
+  }
+  return undefined;
 }
 
 /**
@@ -307,7 +382,7 @@ export function keptTroubles(reports: readonly Trouble[]): readonly Trouble[] {
  * `TroubleHandling`'s; `seen` is `Trouble.seen`.
  */
 export const TROUBLE_BUTTONS = {
-  retry: "再試行",
+  retry: RETRY_LABEL,
   close: "閉じる",
   seen: "知らせを止める",
 } as const;
@@ -339,7 +414,11 @@ export const TROUBLE_ENDED: Readonly<Record<TroubleHandling, string>> = {
   resolved: "リーダーが確かめて閉じました",
 };
 
+export function isTroubleHandling(value: unknown): value is TroubleHandling {
+  return typeof value === "string" && Object.hasOwn(TROUBLE_ENDED, value);
+}
+
 /** The title of a separate report's own task. */
 export function troubleTaskTitle(report: Pick<Trouble, "title">): string {
-  return `困りごと: ${report.title}`.slice(0, 200);
+  return cutTo(`困りごと: ${report.title}`, TITLE_LIMIT);
 }

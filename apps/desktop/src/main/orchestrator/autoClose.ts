@@ -1,8 +1,8 @@
 /**
  * The orchestrator's Workspaces whose work is done, put away (the person:
  * 「完了タスクは消して … ずっとのこっているので、消そう」). There is no 完了
- * lane: a managed Workspace that nothing about is open (`laneOf`'s
- * `closed`) is closed by DevHub once it has stayed done for
+ * lane: a managed Workspace that nothing about is open
+ * (`doneWork.ts`) is closed by DevHub once it has stayed done for
  * `AUTO_CLOSE_DELAY_MS` (the orchestrator may be about to start its
  * follow-up).
  *
@@ -34,6 +34,7 @@
 import type { WorkspaceRepositoryWire } from "../../ipc/repositoryStatus.js";
 import type { WorkspaceWire } from "../../ipc/appShell.js";
 import { reasonOf } from "../../model/failure.js";
+import type { SetTimer } from "./heldTimers.js";
 import type { Reason } from "../../model/refusal.js";
 
 export const AUTO_CLOSE_DELAY_MS = 60_000;
@@ -99,7 +100,7 @@ export interface AutoClosePorts {
 	readonly reasons: (reasons: ReadonlyMap<string, string>) => void;
 	/** A line for `orchestrator events`. */
 	readonly note: (line: string, event: Record<string, unknown>) => void;
-	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	readonly setTimer: SetTimer;
 }
 
 /** The log line of a close: what went, and what stays on the branch. */

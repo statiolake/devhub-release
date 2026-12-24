@@ -53,7 +53,9 @@ export class PointedLinks {
   /**
    * The words of the output main said name a file (`terminalFileThere`),
    * by their spelling: asked as the pointer comes over one with Cmd held,
-   * forgotten when it leaves the cells, so a file made since is found.
+   * forgotten when it leaves the cells, so a file made since is found. One at
+   * a time and not remembered, so there is no batch of them to ask
+   * (`AskedInBatches`), and one that could not be asked is asked again.
    */
   readonly #files = new Map<string, boolean | "asked">();
 

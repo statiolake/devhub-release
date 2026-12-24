@@ -143,7 +143,8 @@ function withReason(one: Stored): Stored {
 /**
  * A task: its failed acts' reason (`withReason`, once `why`); what muted an
  * event (`SuppressedEvent.by`: `raisedToday`; a trouble did, by the
- * 「既知: 通知しない」 it had); and an answer kept for the leader with no piece of the words,
+ * 「既知: 通知しない」 it had); what its cleanup is held at, once a sentence each
+ * (`leftoverToday`); and an answer kept for the leader with no piece of the words,
  * given them (`wordsOf`).
  */
 export function taskToday(
@@ -161,7 +162,17 @@ export function taskToday(
       by: raisedToday(by, { escalation, trouble }),
     }),
   );
-  return eachOf(muted, "escalationAnswers", (answer) => {
+  const { cleanupHold: hold } = muted;
+  const held = isRecord(hold)
+    ? {
+        ...muted,
+        cleanupHold: {
+          ...hold,
+          leftovers: list(hold["leftovers"]).map(leftoverToday),
+        },
+      }
+    : muted;
+  return eachOf(held, "escalationAnswers", (answer) => {
     if (!Array.isArray(answer["answers"]) || answer["answers"].length > 0)
       return answer;
     const answered = escalations.find(
@@ -169,6 +180,14 @@ export function taskToday(
     );
     return { ...answer, answers: [wordsOf(answered)] };
   });
+}
+
+/** A leftover (`Leftover`): once the sentence `<worktree>: <what is left>`. */
+function leftoverToday(stored: unknown): unknown {
+  if (typeof stored !== "string") return stored;
+  const end = stored.indexOf(": ");
+  if (end < 0) return stored;
+  return { root: stored.slice(0, end), reason: stored.slice(end + 2) };
 }
 
 /**

@@ -5,6 +5,7 @@
  * never touched, and no value in what is said.
  */
 
+import { SecretValue } from "./secretValue.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,20 +80,20 @@ describe("saving imported logins", () => {
 				{
 					origin: "https://a.example.test",
 					user: "alice",
-					password: "pa55-a",
+					password: new SecretValue("pa55-a"),
 					standing: { kind: "new" },
 				},
 				{
 					origin: "https://b.example.test",
 					user: "bob",
-					password: "pa55-b",
+					password: new SecretValue("pa55-b"),
 					standing: { kind: "new" },
 				},
 			],
 			HINT,
 		);
 		expect(tally).toEqual({ added: 2, replaced: [], failed: 0 });
-		expect(book.list().map((record) => record.ref)).toEqual([
+		expect(book.list().map((record) => record.ref.uri)).toEqual([
 			"devhub://web/example.test-2",
 			"devhub://web/example.test-3",
 		]);
@@ -116,13 +117,13 @@ describe("saving imported logins", () => {
 				{
 					origin: "https://console.example.test",
 					user: "alice",
-					password: "new-a",
+					password: new SecretValue("new-a"),
 					standing: { kind: "differs", ref: "devhub://web/console" },
 				},
 				{
 					origin: "https://console.example.test",
 					user: "bob",
-					password: "new-b",
+					password: new SecretValue("new-b"),
 					standing: { kind: "new" },
 				},
 			],
@@ -134,7 +135,7 @@ describe("saving imported logins", () => {
 			failed: 0,
 		});
 		expect(book.find("devhub://web/console")).toEqual({
-			ref: "devhub://web/console",
+			ref: devhubRef("web", "console"),
 			origins: ["https://console.example.test", "https://other.example.test"],
 			user: "alice",
 			hints: ["admin", HINT],
@@ -161,14 +162,17 @@ describe("saving imported logins", () => {
 				{
 					origin: "https://console.example.test",
 					user: "alice",
-					password: "new-a",
+					password: new SecretValue("new-a"),
 					standing: { kind: "differs", ref: record.ref },
 				},
 			],
 			HINT,
 		);
 		expect(tally).toMatchObject({ added: 0, replaced: [], failed: 1 });
-		expect(book.find(record.ref)).toEqual(record);
+		expect(book.find(record.ref)).toEqual({
+			...record,
+			ref: devhubRef("web", "console"),
+		});
 	});
 
 	it("makes an entry anew for one deleted since it was planned", async () => {
@@ -182,14 +186,14 @@ describe("saving imported logins", () => {
 				{
 					origin: "https://example.test",
 					user: "alice",
-					password: "pa55",
+					password: new SecretValue("pa55"),
 					standing: { kind: "differs", ref: "devhub://web/gone" },
 				},
 			],
 			HINT,
 		);
 		expect(tally).toEqual({ added: 1, replaced: [], failed: 0 });
-		expect(book.list().map((record) => record.ref)).toEqual([
+		expect(book.list().map((record) => record.ref.uri)).toEqual([
 			"devhub://web/example.test-1",
 		]);
 	});
@@ -205,7 +209,7 @@ describe("saving imported logins", () => {
 				{
 					origin: "https://example.test",
 					user: "alice",
-					password: "pa55",
+					password: new SecretValue("pa55"),
 					standing: { kind: "new" },
 				},
 			],
@@ -245,7 +249,7 @@ describe("what DevHub has of a saved password, before any is brought in", () => 
 				}),
 				async ({ user, password }) => {
 					asked.push(user);
-					return password;
+					return new SecretValue(password!);
 				},
 			);
 			return { standings: planned.map(({ standing }) => standing), asked };
@@ -262,7 +266,7 @@ describe("what DevHub has of a saved password, before any is brought in", () => 
 	it("is not known of any while DevHub's logins cannot be read: why is said, nothing is asked for", async () => {
 		const path = join(state, "unreadable.json");
 		writeFileSync(path, "{ not json");
-		const passwordOf = vi.fn(async () => "pa55");
+		const passwordOf = vi.fn(async () => new SecretValue("pa55"));
 		const { logins, unread } = await planLoginImport(
 			new LoginBook(path),
 			memoryStore(),

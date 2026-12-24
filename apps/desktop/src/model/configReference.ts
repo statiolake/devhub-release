@@ -136,19 +136,38 @@ function settingReference(
   path: KeyPath,
   setting: ConfigSetting,
 ): ConfigKeyReference {
-  const { typeNote: note, required, alone } = setting;
+  const { typeNote, takes, row, permission, required, alone } = setting;
+  const note = typeNote ?? (takes === undefined ? undefined : `: ${takes}`);
   return {
     key: keySaid(path),
     type: [
       alone === true ? "string | string array" : typeName(setting.schema),
+      row?.unit === undefined ? "" : `（${row.unit}）`,
       note === undefined ? "" : /^[:（]/u.test(note) ? note : ` ${note}`,
       required === true ? "（必須）" : "",
     ].join(""),
     ...defaultReference(setting.default ?? setting.unsaid),
-    means: setting.means,
+    means: [
+      setting.means,
+      valuesCalled(setting),
+      row?.help,
+      permission === undefined ? undefined : `値を${permission.said}`,
+    ]
+      .filter((one) => one !== undefined)
+      .join(""),
     example: renderValue(setting.example as TomlValue),
     ...(setting.machine === undefined ? {} : { machine: true }),
   };
+}
+
+/** What the person's window calls each value of an enumeration, where that is not the value itself. */
+function valuesCalled({ row }: ConfigSetting): string | undefined {
+  const called = Object.entries(row?.values ?? {}).filter(
+    ([value, label]) => value !== label,
+  );
+  return called.length === 0
+    ? undefined
+    : `${called.map(([value, label]) => `${value}: ${label}`).join("、")}。`;
 }
 
 /** What a key is without being there, where that is a value. */

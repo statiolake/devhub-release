@@ -1,9 +1,10 @@
 /**
  * What main answers the broker (`ext/service`; `docs/extensions.md`,
  * "The API"): the members that are the Mac's, not a part's or the
- * Editor page's. The broker has checked the capability; this checks what
- * the argument says (an `http`/`https` URL, a `devhub:` link, a Workspace
- * that is open, one the caller serves).
+ * Editor page's. The broker has checked the capability; this checks, before
+ * any member runs, that the Workspace or the Agent it names is one the caller
+ * may name (`#refuseBeyond`), and then what else the argument says (an
+ * `http`/`https` URL, a `devhub:` link, a Workspace that is open).
  * Each member is one case of `call`; the secrets and storage and the agents'
  * Agents are added to it by their rows.
  */
@@ -17,6 +18,7 @@ import type {
 } from "../../../../../packages/extension-api/devhub.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type {
+	BrokerExtension,
 	MainServiceParams,
 	PartFile,
 	TerminalRunArgs,
@@ -49,6 +51,16 @@ import {
 	type FilesRuntime,
 } from "../editorHost/files.js";
 import { partFiles } from "./partFiles.js";
+import { readPaneLine } from "./paneLine.js";
+import {
+	capabilityRefusal,
+	isOwnWorkspace,
+	partPlaceLabel,
+	refused,
+	workspaceRefusal,
+} from "../../ipc/extensionAccess.js";
+import { memberNamed } from "../../model/extensions/apiMembers.js";
+import type { PartPlace } from "../../model/extensions/capabilities.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 
 /** A Workspace's places, as `ExtensionHosts` has them (`WorkspacePlaces`). */
@@ -94,8 +106,8 @@ export interface ExtensionServicesPorts {
 	theme(): PublishedTheme | undefined;
 	/** The Editor's font: DevHub's monospace family and size. */
 	font(): { readonly family: string; readonly size: number };
-	/** The extension's name, for a title. */
-	nameOf(repository: string): string;
+	/** An extension that may run, as the broker was given it; `undefined` once it may not. */
+	extension(repository: string): BrokerExtension | undefined;
 	/** What the extension says, as a notice of its own (`report`). */
 	notify(
 		repository: string,
@@ -230,10 +242,19 @@ export class ExtensionServices {
 		return questions.ask({ ...asked, act: commands.actOf(repository) });
 	}
 
-	async call(params: MainServiceParams): Promise<JsonValue> {
+	/**
+	 * The member's answer for the part `params` names, which runs in `place`
+	 * (`undefined`: nowhere main has a host of).
+	 */
+	async call(
+		params: MainServiceParams,
+		place: PartPlace | undefined,
+	): Promise<JsonValue> {
+		this.#refuseBeyond(params, place);
 		const { args } = params;
 		const ports = this.#ports;
-		const title = ports.nameOf(params.repository);
+		const title =
+			ports.extension(params.repository)?.manifest.name ?? params.repository;
 		switch (params.member) {
 			case "workspaces.list": {
 				const out: JsonValue[] = [];
@@ -362,8 +383,10 @@ export class ExtensionServices {
 				return null;
 			}
 			case "browser.pickElement": {
-				const id = this.#reachable(params, args[0], "its browser");
-				const picked = await ports.pickElement(id, title);
+				const picked = await ports.pickElement(
+					text(args[0], "the Workspace's id"),
+					title,
+				);
 				return picked === undefined ? null : (picked as unknown as JsonValue);
 			}
 			case "workspace.terminal.run": {
@@ -402,22 +425,18 @@ export class ExtensionServices {
 				return null;
 			}
 			case "agents.beside": {
-				const id = this.#reachable(params, args[0], "its Agents");
-				return ports.agentBeside(id) ?? null;
+				return ports.agentBeside(text(args[0], "the Workspace's id")) ?? null;
 			}
 			case "agents.list": {
-				const id = this.#reachable(params, args[0], "its Agents");
-				return ports.agentsOf(id).map((one) => ({ ...one }));
+				return ports
+					.agentsOf(text(args[0], "the Workspace's id"))
+					.map((one) => ({ ...one }));
 			}
 			case "agents.send": {
-				const agent = text(args[0], "the Agent's id");
-				const home = ports.workspaceOfAgent(agent);
-				if (home === undefined || !params.reach.includes(home)) {
-					throw new Error(
-						`${agent} is not an Agent of a Workspace this part serves`,
-					);
-				}
-				ports.sendToAgent(agent, text(args[1], "the text"));
+				ports.sendToAgent(
+					text(args[0], "the Agent's id"),
+					text(args[1], "the text"),
+				);
 				return null;
 			}
 			case "links.open": {
@@ -472,6 +491,8 @@ export class ExtensionServices {
 				);
 				return null;
 			}
+			// A page that is open already: the broker names its Workspace.
+			case "page.reveal":
 			case "pages.show":
 				await ports.showPage(
 					text(args[0], "the Workspace's id"),
@@ -546,19 +567,91 @@ export class ExtensionServices {
 		}
 	}
 
-	/** A Workspace id the caller may reach with `what`. */
-	#reachable(
-		params: MainServiceParams,
-		id: JsonValue | undefined,
-		what: string,
-	): string {
-		const workspace = text(id, "the Workspace's id");
-		if (!params.reach.includes(workspace)) {
-			throw new Error(
-				`${workspace} is not a Workspace this part serves, so it cannot reach ${what}`,
-			);
+	/**
+	 * Refuse a member that names a Workspace, or an Agent of one, its caller
+	 * may not name: what `API_MEMBERS` says its first argument is decides
+	 * which, and a `pane` line names its Workspace in its words. Asked of
+	 * every member before any runs, so none asks it again.
+	 */
+	#refuseBeyond(params: MainServiceParams, place: PartPlace | undefined): void {
+		const { member, args, reach } = params;
+		const named = args[0];
+		if (member === "layout.pane") {
+			const line = readPaneLine(named as readonly string[]);
+			if (line?.workspace != null)
+				this.#refuseOther(params, place, line.workspace);
+			// The questions are the window's: every Workspace's, a `ui` part's to see.
+			if (line?.wholeWindow === true && params.role !== "ui")
+				this.#refuseOther(params, place, undefined);
+			return;
 		}
-		return workspace;
+		// The broker names the Workspace the page is open in, not the page.
+		const kind =
+			member === "page.reveal" ? "served" : memberNamed(member)?.takes[0];
+		switch (kind) {
+			case "workspace":
+				this.#refuseOther(params, place, text(named, "the Workspace's id"));
+				return;
+			case "served": {
+				const workspace = text(named, "the Workspace's id");
+				if (!reach.includes(workspace))
+					throw refused(
+						`${workspace} is not a Workspace this part serves, so ${member} cannot reach it`,
+					);
+				return;
+			}
+			case "agent": {
+				const agent = text(named, "the Agent's id");
+				const home = this.#ports.workspaceOfAgent(agent);
+				if (home === undefined || !reach.includes(home))
+					throw refused(
+						`${agent} is not an Agent of a Workspace this part serves`,
+					);
+				return;
+			}
+			default:
+				return;
+		}
+	}
+
+	/**
+	 * Refuse the member in `workspace` (`undefined`: in the whole window)
+	 * unless it is the caller's own, or the caller has `workspaces`.
+	 */
+	#refuseOther(
+		params: MainServiceParams,
+		place: PartPlace | undefined,
+		workspace: string | undefined,
+	): void {
+		const { repository, role, member } = params;
+		// Its own needs no more, an extension on its way out included, whose
+		// last act may be to keep something.
+		if (workspace !== undefined && isOwnWorkspace(params, workspace)) return;
+		const extension = this.#ports.extension(repository);
+		if (extension === undefined || place === undefined)
+			throw refused(
+				`${member} was not done in ${workspace ?? "the window"}: ${
+					extension === undefined
+						? `${repository} is not installed and enabled any more`
+						: `the ${role} part of ${repository} has no host running`
+				}`,
+			);
+		const caller = {
+			extension,
+			role,
+			workspace: params.workspace,
+			place,
+			label: `${role}@${partPlaceLabel(place)}`,
+		};
+		const refusal =
+			workspace === undefined
+				? capabilityRefusal(
+						caller,
+						`${member} in the whole window`,
+						"workspaces",
+					)
+				: workspaceRefusal(caller, member, workspace);
+		if (refusal !== undefined) throw refusal;
 	}
 
 	/** Which of `files` a part of `role` reaches, named in the other place (`ext/files`). */

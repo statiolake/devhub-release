@@ -16,6 +16,7 @@ import {
 } from "../../model/directTalk";
 import { shellBridge } from "../window/bridge";
 import { BusyGlyph } from "../components/BusyGlyph";
+import { agentStatusWord } from "../../model/agentStatus";
 import { PRIMARY_MEMBER } from "../../model/primaryMember";
 import { PlaceChip, PlaceChipFacts } from "../components/PlaceChip";
 import { CLOSING_WORD, stoppedSaid } from "../../model/stoppedAgent";
@@ -130,18 +131,52 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
  * model alone; nothing known says nothing.
  */
 export function runsFacts(runs: TaskAgentWire["runs"]): readonly string[] {
-  return [runs?.model, runs?.effort].filter(
-    (part): part is string => part !== undefined,
-  );
+  return RUNS_ON.flatMap(([, part]) => runs?.[part] ?? []);
 }
 
+const RUNS_ON = [
+  ["モデル", "model"],
+  ["Effort", "effort"],
+] as const;
+
 /** The same, named, for a tooltip: where the pill is too small or cut. */
-export function runsTold(runs: TaskAgentWire["runs"]): string {
-  const parts = [
-    runs?.model === undefined ? undefined : `モデル ${runs.model}`,
-    runs?.effort === undefined ? undefined : `Effort ${runs.effort}`,
-  ].filter((part): part is string => part !== undefined);
-  return parts.length === 0 ? "" : ` · ${parts.join(" · ")}`;
+function runsTold(runs: TaskAgentWire["runs"]): string {
+  return RUNS_ON.map(([name, part]) =>
+    runs?.[part] === undefined ? "" : ` · ${name} ${runs[part]}`,
+  ).join("");
+}
+
+/** How a task's Agent is over, or going: undefined while neither. */
+function endWord(agent: TaskAgentWire): string | undefined {
+  if (!agent.live) return stoppedSaid(agent.name, agent).brief;
+  return agent.closing === true ? CLOSING_WORD : undefined;
+}
+
+/**
+ * A task's agent on its node in the plan: the pill with room for its name
+ * alone, and not pressed (the node is). The rest is its tooltip's.
+ */
+export function AgentMark({
+  agent,
+  status,
+}: {
+  readonly agent: TaskAgentWire;
+  /** The mark its node draws of its status (`nodeAgentStatus`). */
+  readonly status: TaskAgentWire["status"];
+}) {
+  const word =
+    endWord(agent) ??
+    (agent.status === undefined ? undefined : agentStatusWord(agent.status));
+  return (
+    <PlaceChip
+      kind="agent"
+      size="small"
+      status={status}
+      title={`${agent.name}${word === undefined ? "" : `: ${word}`}${runsTold(agent.runs)}`}
+    >
+      <span className="mac-place-chip-name">{agent.name}</span>
+    </PlaceChip>
+  );
 }
 
 /**
@@ -170,14 +205,9 @@ export function AgentPill({
 }) {
   const openEnded = useContext(OpenEnded);
   const stopped = agent.live ? undefined : stoppedSaid(agent.name, agent);
-  const sub = [
-    ...(primary ? [PRIMARY_MEMBER] : []),
-    ...(stopped !== undefined
-      ? [stopped.brief]
-      : agent.closing === true
-        ? [CLOSING_WORD]
-        : []),
-  ].join(" · ");
+  const sub = [primary ? PRIMARY_MEMBER : undefined, endWord(agent)]
+    .filter((part) => part !== undefined)
+    .join(" · ");
   return (
     <PlaceChip
       kind="agent"

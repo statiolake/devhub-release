@@ -3,6 +3,8 @@ import {
   type TaskId,
   type GateId,
   gateId,
+  parseGateId,
+  parseMarkedTaskId,
 } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -11,8 +13,8 @@ import {
   GATE_EXPECT_MS,
   type NodeRef,
   normalizeScope,
-  parseMarkedTaskId,
   parseNodeRef,
+  isNodeRef,
   Plan,
   type PlanEdge,
   PlanError,
@@ -66,6 +68,15 @@ describe("the plan is a DAG", () => {
     expect(parseNodeRef("g3")).toBe("g3");
     expect(parseNodeRef("gate=3")).toBe("g3");
     expect(parseNodeRef("x")).toBeUndefined();
+    // As typed, any of these; as DevHub writes it, one.
+    for (const text of ["g3", "gate=3", "3", "g03"])
+      expect(parseGateId(text)).toBe(3);
+    for (const text of ["g0", "t3", "gate="])
+      expect(parseGateId(text)).toBeUndefined();
+    expect(["g3", "t3", "g03", "gate=3", "3"].filter(isNodeRef)).toEqual([
+      "g3",
+      "t3",
+    ]);
   });
 
   it("takes joins (several predecessors) and a forest (disconnected trees)", () => {

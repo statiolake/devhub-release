@@ -32,6 +32,11 @@ export interface EngineMessage {
   readonly output?: string;
 }
 
+/** Whether `message` is an error: Vim says some failures as plain messages (`E385` with 'nowrapscan'), and a coded one is an error all the same. */
+export function saysError(message: EngineMessage): boolean {
+  return message.error || /^E\d+:/u.test(message.text);
+}
+
 /** How a command went: `failed` is Vim's beep (a macro stops, no `.` record). */
 export interface Outcome {
   readonly failed: boolean;
@@ -130,10 +135,7 @@ export interface EngineCore {
    * were typed, after `count` when one is given: it runs now, or waits for
    * its characters or its line.
    */
-  pressAction(
-    binding: Extract<BoundTo, { kind: "action" }>,
-    count: number | undefined,
-  ): Outcome;
+  pressAction(binding: BoundTo, count: number | undefined): Outcome;
   /**
    * An ex command waits for the shell (`ExShell.run`): `start` begins the
    * work and is given `done`, to call once, later, with the answer; it

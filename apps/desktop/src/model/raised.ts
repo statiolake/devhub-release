@@ -16,6 +16,7 @@ import {
   troubleId,
   type EscalationId,
   type TroubleId,
+  typedNumber,
 } from "./orchestrationIds.js";
 
 export type Raised =
@@ -56,8 +57,8 @@ export function raisedMark(one: Raised): string {
 
 /** What each may be typed as where only it is meant, its own spelling and a bare number among them. */
 const TYPED: Readonly<Record<RaisedKind, RegExp>> = {
-  escalation: /^(?:!|#|e|E|esc=)?(\d{1,9})$/u,
-  trouble: /^(?:trouble )?(\d{1,9})$/u,
+  escalation: /^(?:!|#|e|E|esc=)?(\d+)$/u,
+  trouble: /^(?:trouble )?(\d+)$/u,
 };
 
 /**
@@ -80,6 +81,6 @@ export function readRaised(
       typed.startsWith(SPELLED[one]),
     );
   if (kind === undefined) return undefined;
-  const id = Number(TYPED[kind].exec(typed)?.[1] ?? 0);
-  return id >= 1 ? raised(kind, id) : undefined;
+  const id = typedNumber(TYPED[kind].exec(typed)?.[1] ?? "");
+  return id === undefined ? undefined : raised(kind, id);
 }

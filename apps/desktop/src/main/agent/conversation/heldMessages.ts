@@ -41,6 +41,7 @@ import {
 	pendingId,
 	heldFailure,
 	standsHeld,
+	underReview,
 	waitsFor,
 	WAITING,
 	type SentImage,
@@ -65,8 +66,8 @@ interface StoredMessage {
 }
 
 /** Whether a restart of DevHub is to find `message` held: what is on disk of the messages. */
-export function survives({ devhub, state }: PendingMessage): boolean {
-	return devhub?.owned !== true && state.kind !== "review";
+export function survives(message: PendingMessage): boolean {
+	return message.devhub?.owned !== true && !underReview(message);
 }
 
 /**
@@ -94,7 +95,7 @@ export const ENDED_WRITE = maybeSent(
 
 export const HELD_RECORDS: AgentRecordsKind<readonly PendingMessage[]> = {
 	key: "held",
-	lost: "各 GUI エージェントが後で送るために預かっていたメッセージは消えました（本文は移したファイルにあります）",
+	lost: "各 GUI エージェントが後で送るために預かっていたメッセージは送りません（本文は元のファイルにあります）",
 	decode: (value, agentId) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the held messages of ${agentId} are not a list`);
@@ -214,7 +215,7 @@ export function withAgreed(
 	text: string,
 ): readonly PendingMessage[] {
 	return held.map((each) =>
-		each.id === id && each.state.kind === "review"
+		each.id === id && underReview(each)
 			? { ...each, text, state: WAITING }
 			: each,
 	);

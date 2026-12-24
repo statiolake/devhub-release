@@ -19,6 +19,7 @@
  * under it is not an empty folder.
  */
 
+import { OverWindows } from "../OverWindows";
 import { ownBuffer, ownWindow } from "../../session/ownBuffers";
 import { RETRY_LABEL } from "../../../model/noticeWords";
 import { GIT_STATE_WORDS, type GitStates } from "../../../model/gitChanges";
@@ -30,7 +31,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { CommandLine } from "../CommandLine";
-import { createPortal } from "react-dom";
 import { baseName } from "../../../model/pathNames";
 import { FileGlyph, FolderGlyph } from "../icons";
 import { TREE_ELEMENT_CLASS, treeRowAt, type FileTree as Tree } from "./tree";
@@ -41,6 +41,10 @@ import {
   TREE_ROW_TYPE,
   type TreeRowDrag,
 } from "../../../shell/pageDrops/registry";
+
+/** A folder being listed, and one that could not be: at its row's end as they are, of the root after its name. */
+const LISTING = "中を読み込み中…";
+const UNLISTED = "中を読み込めません";
 
 const ROW_PAD = 8;
 /**
@@ -57,36 +61,21 @@ export function FileTreeWindows({
   readonly controller: EditorController;
   readonly tree: Tree;
 }) {
-  // The controller's changes: which windows, which buffer.
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
-  const { states: git, unread } = controller.git;
-  const buffer = ownBuffer(controller.session, "files");
-  if (buffer === undefined) return null;
-  // Several windows may show the one tree: the keys, its marks and its
-  // rows' element (`<C-d>`'s page) are the one `ownWindow` names.
-  const keyed = ownWindow(controller.session, "files");
   return (
-    <>
-      {[...controller.windows.mounted.values()].flatMap((m) =>
-        m.buffer !== buffer
-          ? []
-          : [
-              createPortal(
-                <FileTreePane
-                  tree={tree}
-                  git={git}
-                  unread={unread}
-                  keyed={m.window === keyed}
-                />,
-                m.host,
-                `files-${String(m.window)}`,
-              ),
-            ],
-      )}
-    </>
+    <OverWindows controller={controller}>
+      {(m) =>
+        m.buffer === ownBuffer(controller.session, "files") ? (
+          <FileTreePane
+            tree={tree}
+            git={controller.git.states}
+            unread={controller.git.unread}
+            // Several windows may show the one tree: the keys, its marks and
+            // its rows' element (`<C-d>`'s page) are the one `ownWindow` names.
+            keyed={m.window === ownWindow(controller.session, "files")}
+          />
+        ) : null
+      }
+    </OverWindows>
   );
 }
 
@@ -170,7 +159,7 @@ function FileTreePane({
         {baseName(view.root)}
         {unread === undefined ? null : (
           <span className="devhub-editor-tree-status" title={unread}>
-            Git の変更は読めません
+            Git の変更は読めません: {unread}
           </span>
         )}
       </div>
@@ -207,7 +196,7 @@ function FileTreePane({
       >
         {view.failed === undefined ? null : (
           <Failure
-            summary={`${baseName(view.root)} の中を読み込めません`}
+            summary={`${baseName(view.root)} の${UNLISTED}`}
             detail={view.failed}
             // The keys stay the tree's: `-`, `R` and `q` work there.
             actions={{
@@ -223,7 +212,7 @@ function FileTreePane({
         {view.listing ? (
           <Waiting
             key={view.root}
-            label={`${baseName(view.root)} の中を読み込み中…`}
+            label={`${baseName(view.root)} の${LISTING}`}
           />
         ) : null}
         {rows.map(({ row, state }, index) => (
@@ -298,7 +287,7 @@ function FileTreePane({
             ) : null}
             {row.status === "failed" ? (
               <span className="devhub-editor-tree-status" title={row.reason}>
-                読み取り不可
+                {UNLISTED}
                 <button
                   type="button"
                   className="mac-button"
@@ -311,12 +300,12 @@ function FileTreePane({
                     tree.listAgain(row.path);
                   }}
                 >
-                  再試行
+                  {RETRY_LABEL}
                 </button>
               </span>
             ) : row.status === "loading" ? (
               <span className="devhub-editor-tree-status">
-                <Waiting line label="中身を読み込み中…" />
+                <Waiting line label={LISTING} />
               </span>
             ) : null}
           </div>

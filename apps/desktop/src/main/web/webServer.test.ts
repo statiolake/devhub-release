@@ -29,6 +29,7 @@ import {
 	wireParse,
 } from "../../ipc/webWire.js";
 import type { ShellPalette } from "../../model/palette.js";
+import type { Config } from "../../model/config.js";
 import type { WebConfig } from "../../model/configTables/web.js";
 import type { ConversationEvent } from "../../model/conversation.js";
 import { AGENT_ACTION_CALLS } from "../../ipc/agentActions.js";
@@ -62,7 +63,6 @@ import {
 import { type AppErrorWire } from "../../ipc/failure.js";
 import { errorWireAt } from "../../model/failure.js";
 import { CONTEXT_MENU_CALLS } from "../../ipc/contextMenu.js";
-import { MODAL_CALLS } from "../../ipc/modals.js";
 import { ORCHESTRATOR_CALLS } from "../../ipc/orchestrator.js";
 import { ROW_CALLS } from "../../ipc/rows.js";
 import { USAGE_LIMIT_CALLS } from "../../ipc/usageLimits.js";
@@ -251,6 +251,7 @@ async function start(
 				onRestarted: () => undefined,
 			},
 			drafts: { forPage: () => Promise.resolve("half a thought") },
+			config: () => fakeOf<Config>("Config", { workspace_sources: [] }),
 		},
 	);
 	server = await startWebServer({
@@ -756,11 +757,6 @@ describe("what a phone may call", () => {
 		const base = await start();
 		const runs: [string, string, unknown[]][] = [
 			[
-				MODAL_CALLS.openModal.channel,
-				MODAL_CALLS.openModal.channel,
-				[{ kind: "workspace-picker" }],
-			],
-			[
 				LINK_CALLS.openLinkedFile.channel,
 				LINK_CALLS.openLinkedFile.channel,
 				["W", "/w/a.ts", { kind: "lines", from: 1, to: 2 }],
@@ -915,9 +911,11 @@ describe("a command from a phone", () => {
 			};
 		// Answered as a window is: `null` says that it was not refused.
 		expect(await run("orchestrator_start")).toEqual({ value: null });
-		expect(await run(" add_workspace ")).toEqual({ value: null });
+		expect(await run(" orchestrator_start ")).toEqual({ value: null });
 		for (const line of [
 			"quit",
+			// Its page opens the sheet itself.
+			"add_workspace",
 			"agent_access_secrets_for_programs",
 			"agent_access_reset",
 			"orchestrator_start --help",
@@ -929,14 +927,14 @@ describe("a command from a phone", () => {
 				kind: "refused",
 				reason: NOT_A_PHONE_COMMAND,
 			});
-		expect(ran).toEqual(["orchestrator_start", "add_workspace"]);
+		expect(ran).toEqual(["orchestrator_start", "orchestrator_start"]);
 		expect(asked).toEqual([]);
 	});
 
 	it("names each by a call the phone has already", () => {
 		const sameAct: Partial<Record<CommandId, string>> = {
-			add_workspace: MODAL_CALLS.openModal.channel,
-			open_issue_picker: MODAL_CALLS.openModal.channel,
+			add_workspace: WORKSPACE_OPENING_CALLS.selectWorkspacePicker.channel,
+			open_issue_picker: WORKSPACE_OPENING_CALLS.assignIssue.channel,
 			orchestrator_start: ORCHESTRATOR_CALLS.startOrchestrator.channel,
 			orchestrator_recheck: ORCHESTRATOR_CALLS.recheckOrchestrator.channel,
 			orchestrator_full: ORCHESTRATOR_CALLS.setOrchestratorMode.channel,

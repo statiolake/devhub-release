@@ -7,7 +7,8 @@
  * toggles on `<Space>`, `<CR>` or `i`; a select asks its options in the
  * quick pick; a button presses on `<CR>` or `<Space>`.
  *
- * A change comes back when the person leaves a field with it changed, as
+ * A change comes back when the person leaves a field with it changed, by
+ * whatever they do next (`tellWritten`, `model.ts`), as
  * `onAction(form.change, { node, field: { id, value } })` — not on each
  * key — and the new value is drawn from then (`shown`) until the part
  * renders again, which is the part's word. A number that is not one (empty
@@ -21,6 +22,7 @@ import type {
   FormField,
   FormNode,
 } from "../../../../../../packages/extension-api/devhub";
+import { draftOf, rendered, said, typed, unsaid, type Draft } from "./draft";
 import type { PageEffect, PageKey } from "./model";
 
 export type FieldValue = string | number | boolean;
@@ -28,18 +30,15 @@ export type FieldValue = string | number | boolean;
 export interface FormState {
   /** The field with the keys (an index into `fields`). */
   readonly focus: number;
-  /** The field's input has the keys. */
-  readonly editing: boolean;
-  /** The text being typed. */
-  readonly draft: string;
+  /** What is being typed in that field: its input has the keys. */
+  readonly draft: Draft | undefined;
   /** What the person set, drawn over the part's value until it renders again. */
   readonly shown: ReadonlyMap<string, FieldValue>;
 }
 
 export const EMPTY_FORM: FormState = {
   focus: 0,
-  editing: false,
-  draft: "",
+  draft: undefined,
   shown: new Map(),
 };
 
@@ -62,19 +61,39 @@ export function fieldValue(form: FormState, field: FormField): FieldValue {
   return form.shown.get(field.id) ?? field.value;
 }
 
-/** A new tree: what the person set is the part's now; the focus stays on the field's place. */
+const nameOf = (field: FormField): string =>
+  field.kind === "button" ? `button:${field.action}` : `field:${field.id}`;
+
+const typedIn = (field: FormField | undefined) =>
+  field?.kind === "text" || field?.kind === "number" ? field : undefined;
+
+/**
+ * A new tree: what the person set is the part's now; the focus and what is
+ * being typed stay with their field, and the focus of one that is gone with
+ * its place.
+ */
 export function diffForm(
   node: FormNode,
   before: FormState | undefined,
+  previous: FormNode | undefined,
 ): FormState {
   const was = before ?? EMPTY_FORM;
-  const last = Math.max(0, node.fields.length - 1);
+  const field = previous?.fields[was.focus];
+  const at =
+    field === undefined
+      ? -1
+      : node.fields.findIndex((one) => nameOf(one) === nameOf(field));
+  const then = typedIn(field);
+  const now = typedIn(node.fields[at]);
   return {
-    ...was,
-    focus: Math.min(was.focus, last),
+    focus:
+      at >= 0 ? at : Math.min(was.focus, Math.max(0, node.fields.length - 1)),
     shown: new Map(),
     // A field the part took away cannot go on being typed in.
-    editing: was.editing && node.fields[was.focus] !== undefined,
+    draft:
+      was.draft === undefined || then === undefined || now === undefined
+        ? undefined
+        : rendered(was.draft, String(then.value), String(now.value)),
   };
 }
 
@@ -116,7 +135,7 @@ function change(
 ): FormStep {
   const shown = new Map(form.shown);
   shown.set(id, value);
-  return done({ ...form, editing: false, shown }, [
+  return done({ ...form, shown }, [
     {
       type: "action",
       name: node.change,
@@ -156,7 +175,7 @@ function enter(node: FormNode, form: FormState): FormStep {
     case "text":
     case "number":
       return done(
-        { ...form, editing: true, draft: String(fieldValue(form, field)) },
+        { ...form, draft: draftOf(String(fieldValue(form, field))) },
         [{ type: "field" }],
       );
   }
@@ -197,30 +216,37 @@ export function formKey(
 
 /** The input's text, live. */
 export function typeInto(form: FormState, text: string): FormState {
-  return form.editing ? { ...form, draft: text } : form;
+  return form.draft === undefined
+    ? form
+    : { ...form, draft: typed(form.draft, text) };
 }
 
-/** `<Esc>` (or `<CR>` in a one-line field): leave the field, its change reported. */
-export function leaveField(node: FormNode, form: FormState): FormStep {
+/** `text` as the field's value; none when it is not one (a number that is no number). */
+function valueIn(field: FormField, text: string): FieldValue | undefined {
+  if (field.kind !== "number") return text;
+  const parsed = text.trim() === "" ? Number.NaN : Number(text);
+  if (Number.isNaN(parsed)) return undefined;
+  const low = field.min === undefined ? parsed : Math.max(field.min, parsed);
+  return field.max === undefined ? low : Math.min(field.max, low);
+}
+
+/** What is typed so far reported, the field still being typed in. */
+export function tellField(node: FormNode, form: FormState): FormStep {
   const field = node.fields[form.focus];
-  const left = { ...form, editing: false };
-  if (!form.editing || field === undefined) return done(left);
-  if (field.kind === "text") {
-    return fieldValue(form, field) === form.draft
-      ? done(left)
-      : change(node, form, field.id, form.draft);
-  }
-  if (field.kind === "number") {
-    const text = form.draft.trim();
-    const parsed = text === "" ? Number.NaN : Number(text);
-    if (Number.isNaN(parsed)) return beep(left);
-    const low = field.min === undefined ? parsed : Math.max(field.min, parsed);
-    const value = field.max === undefined ? low : Math.min(field.max, low);
-    return fieldValue(form, field) === value
-      ? done(left)
-      : change(node, form, field.id, value);
-  }
-  return done(left);
+  if (form.draft === undefined || field === undefined || !unsaid(form.draft))
+    return done(form);
+  const value = valueIn(field, form.draft.text);
+  if (value === undefined) return beep(form);
+  const told = { ...form, draft: said(form.draft) };
+  return field.kind === "button" || fieldValue(form, field) === value
+    ? done(told)
+    : change(node, told, field.id, value);
+}
+
+/** The field left, its change reported. */
+export function leaveField(node: FormNode, form: FormState): FormStep {
+  const told = tellField(node, form);
+  return { ...told, form: { ...told.form, draft: undefined } };
 }
 
 /** A field clicked: it has the keys, and is pressed or entered as `<CR>` does. */
@@ -229,6 +255,5 @@ export function clickField(
   form: FormState,
   index: number,
 ): FormStep {
-  if (form.editing && index === form.focus) return done(form);
   return enter(node, { ...form, focus: index });
 }

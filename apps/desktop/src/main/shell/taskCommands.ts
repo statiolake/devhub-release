@@ -15,6 +15,7 @@ import type { GitCommand } from "./git.js";
 import { readCommit } from "./gitReadings.js";
 import type { LateServices } from "./lateServices.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
+import { machineRanOn } from "../../model/taskAgents.js";
 
 export interface TaskCommandsPorts {
 	readonly services: Pick<LateServices, "orchestrator" | "tasks">;
@@ -79,9 +80,7 @@ export function taskCommands(
 					? undefined
 					: orchestrator.tasks.pickAgent(taskId)?.agent;
 			if (agent?.folder === undefined) return {};
-			const git = await ports.gitCommand(
-				runtimeById(agent.machine ?? THIS_MACHINE),
-			);
+			const git = await ports.gitCommand(runtimeById(machineRanOn(agent)));
 			const heads: Record<string, string> = {};
 			for (const branch of branches) {
 				const head = await readCommit(git, agent.folder, branch, 10_000);

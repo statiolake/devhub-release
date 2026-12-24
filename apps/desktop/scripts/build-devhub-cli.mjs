@@ -20,13 +20,16 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { builtFrom, source, sourcesDigest } from "./devhub-cli-sources.mjs";
 import { layout, TARGETS } from "./targets.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const source = fileURLToPath(new URL("../../../cli", import.meta.url));
 const out = `${root}/${layout.cli}`;
 
 rmSync(out, { recursive: true, force: true });
+rmSync(builtFrom, { force: true });
+// Read before the build: an edit made during it leaves the build stale.
+const sources = sourcesDigest();
 const sums = [];
 for (const platform of TARGETS) {
   const [goos, arch] = platform.split("-");
@@ -58,3 +61,4 @@ for (const platform of TARGETS) {
   sums.push(`${digest}  ${name}`);
 }
 writeFileSync(`${out}/SHA256SUMS`, `${sums.join("\n")}\n`);
+writeFileSync(builtFrom, `${sources}\n`);

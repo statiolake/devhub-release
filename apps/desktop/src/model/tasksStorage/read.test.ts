@@ -79,7 +79,7 @@ describe("a task's loop fields", () => {
       cleanupHold: {
         what: "完了",
         why: "マスターの「完了」",
-        leftovers: ["/w/x: ?? notes.md"],
+        leftovers: [{ root: "/w/x", reason: "?? notes.md" }],
         at: 106,
         keepWorktrees: true,
         worktrees: [

@@ -20,7 +20,13 @@ import type {
 import { formatDevhubLink, type DevhubLink } from "../../../model/devhubLink";
 import { commandLabel, commandTitle } from "../../../model/commands";
 import { agentRestart } from "../../../model/agent";
-import { isFollowedKind } from "../../../model/agentProfile";
+import {
+  agentOffers,
+  HAND_OVER_LABEL,
+  ordinaryWorkspace,
+  type OwnPlaces,
+  workspaceOffers,
+} from "../../../model/rowOffers";
 import { isClosing } from "../../../model/close";
 import { openLinkMenu, type LinkMenuItem } from "../../conversation/linkMenu";
 import { documentModel } from "../../model/documentModel";
@@ -98,7 +104,8 @@ export function workspaceMenuItems(
     readonly close: (workspace: WorkspaceWire) => void;
     /** Closing deletes the folder (`closingDeletesWorktree`), and says so. */
     readonly deletesWorktree: boolean;
-    readonly fixed: boolean;
+    /** Which rows are DevHub's own (the snapshot). */
+    readonly places: OwnPlaces;
     /** Raise an intent: `set_workspace_managed`, as the chord does. */
     readonly dispatch: (intent: AppIntentWire) => void;
     /** Copy Link: absent, the menu has none. */
@@ -113,8 +120,8 @@ export function workspaceMenuItems(
   },
 ): RowMenuItem[] {
   const items: RowMenuItem[] = [];
-  const { openGroup } = actions;
-  if (!actions.fixed) {
+  const { openGroup, places } = actions;
+  if (ordinaryWorkspace(workspace.id, places)) {
     if (openGroup !== undefined)
       items.push({
         id: "show_group",
@@ -123,10 +130,10 @@ export function workspaceMenuItems(
           openGroup(workspace);
         },
       });
-    if (workspace.managed !== true)
+    if (workspaceOffers("toggle_workspace_managed", workspace, places))
       items.push({
         id: "manage",
-        label: "Orchestrator で管理",
+        label: HAND_OVER_LABEL,
         run: () => {
           actions.dispatch({
             type: "set_workspace_managed",
@@ -143,7 +150,7 @@ export function workspaceMenuItems(
         actions.attachContainer(workspace);
       },
     });
-    if (workspace.container !== undefined) {
+    if (workspaceOffers("detach_container", workspace, places)) {
       items.push({
         id: "detach_container",
         label: commandTitle("detach_container"),
@@ -202,7 +209,7 @@ export function groupAgentItem(
  * Mark as Unread is here because it is the counterpart to opening one:
  * reading is automatic, and un-reading has to be something you can say.
  * The CLI's own command typed into a terminal is offered of a CLI whose
- * sessions DevHub can name (`isFollowedKind`); Close Agent is the row's own
+ * sessions DevHub can name (`agentOffers`); Close Agent is the row's own
  * button and what `Cmd+Q X` does to an Agent, the last item and apart.
  * Manage with Orchestrator, on a GUI Agent not managed (`Agent.managed`,
  * which `Cmd+Q Shift+M` sets on the selected Agent; nothing takes it out),
@@ -255,7 +262,7 @@ export function agentMenuItems(
       },
     });
   }
-  if (isFollowedKind(agent.profile.kind)) {
+  if (agentOffers("open_cli_in_terminal", agent, orchestratorAgentId)) {
     items.push({
       id: "open-cli",
       label: "CLI をターミナルで開く",
@@ -265,15 +272,10 @@ export function agentMenuItems(
     });
   }
   if (group !== undefined) items.push(group);
-  // A terminal is never put under management (`turnReadable`).
-  if (
-    agent.id !== orchestratorAgentId &&
-    agent.managed !== true &&
-    agent.presentation === "gui"
-  )
+  if (agentOffers("toggle_workspace_managed", agent, orchestratorAgentId))
     items.push({
       id: "manage",
-      label: "Orchestrator で管理",
+      label: HAND_OVER_LABEL,
       run: () => {
         dispatch({
           type: "set_agent_managed",

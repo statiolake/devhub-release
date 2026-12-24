@@ -42,13 +42,13 @@ import { cookieUrl, SAME_SITE, type SameSite } from "./cookieShapes.js";
 import { LOGINS_NAMESPACE } from "../../model/configTables/credentials.js";
 import {
 	type CookieSiteRow,
-	cookieSiteRows,
 	FULL_MODE_NOTE,
 	type ImportChoice,
 	PASSWORD_NOTE,
 	type PasswordsKeptOut,
-	siteOf,
 } from "../../model/cookieSites.js";
+import { cookieSiteRows } from "../../model/cookieSiteRows.js";
+import { siteOf } from "../../model/site.js";
 import { failureText } from "../../model/failure.js";
 import { bothRead, type Reason, Refusal } from "../../model/refusal.js";
 import {
@@ -60,6 +60,7 @@ import {
 	type LoginStanding,
 } from "../secrets/loginImport.js";
 import { parseLoginOrigin, unlistedSourceWords } from "../secrets/logins.js";
+import { SecretValue } from "../secrets/secretValue.js";
 import {
 	type ChromiumProfile,
 	type CookieStore,
@@ -104,7 +105,7 @@ export interface CookieImportPorts {
 	planLogins<T extends LoginName>(
 		namespace: string,
 		logins: readonly T[],
-		passwordOf: (login: T) => Promise<string | undefined>,
+		passwordOf: (login: T) => Promise<SecretValue | undefined>,
 	): Promise<LoginPlan<T>>;
 	/** What was chosen, or undefined when the person cancelled. */
 	chooseSites(sheet: ImportSheet): Promise<ImportChoice | undefined>;
@@ -255,7 +256,9 @@ export async function importFromBrowser(
 			candidates,
 			async ({ encrypted }) => {
 				const value = decryptPasswordValue(encrypted, (await keys()).keys);
-				return value.ok ? value.value : undefined;
+				return value.ok && value.value !== ""
+					? new SecretValue(value.value)
+					: undefined;
 			},
 		);
 		const hosts = (kind: LoginStanding["kind"]) =>
@@ -417,6 +420,7 @@ async function saveChosen(
 ): Promise<Omit<PasswordTally, "leftOut" | "kept" | "same">> {
 	const undecrypted = noFailures();
 	const opened: ImportedLogin[] = [];
+	const empty: ChosenLogin[] = [];
 	const sites = new Set<string>();
 	for (const candidate of candidates) {
 		const value = decryptPasswordValue(candidate.encrypted, keys);
@@ -424,19 +428,32 @@ async function saveChosen(
 			undecrypted[value.failure] += 1;
 			continue;
 		}
+		if (value.value === "") {
+			empty.push(candidate);
+			continue;
+		}
 		opened.push({
 			origin: candidate.origin,
 			user: candidate.user,
-			password: value.value,
+			password: new SecretValue(value.value),
 			standing: candidate.standing,
 		});
 		sites.add(candidate.site);
 	}
-	const saved =
+	const saved: LoginImportTally =
 		opened.length === 0
 			? { added: 0, replaced: [], failed: 0 }
 			: await ports.saveLogins(LOGINS_NAMESPACE, opened, importHint(source));
-	return { ...saved, sites, undecrypted };
+	const [first] = empty;
+	return {
+		...saved,
+		failed: saved.failed + empty.length,
+		...(first === undefined || saved.failure !== undefined
+			? {}
+			: { failure: `${first.origin} ${first.user}: パスワードが空です` }),
+		sites,
+		undecrypted,
+	};
 }
 
 async function setChosen(

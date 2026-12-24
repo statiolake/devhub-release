@@ -3,6 +3,7 @@
  * folders found, one opened, made or cloned, a branch's or an Issue's.
  */
 
+import { repositoryName } from "../../model/github.js";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type { AppOutcomeWire } from "../../ipc/appShell.js";
@@ -251,20 +252,18 @@ export function answerWorkspaceOpenings(
 			// Either kind: which clones a repository has is a question about the
 			// repository, and an Issue and a pull request name theirs the same way.
 			const issue = assignableItem(issueUrl);
-			return parts.lookups.bounded(
-				`${issue.owner}/${issue.repository}`,
-				(cancel) =>
-					findClones(
-						config,
-						(place) => parts.gitCommand(runtimeFor(workspaceLocation(place))),
-						issue,
-						// Every open Workspace, with the machine it is on. A remote
-						// one used to arrive as a bare path and be read by this Mac's
-						// git, which answered about a directory of the same name here
-						// or about nothing at all.
-						parts.model().workspaces.map((workspace) => workspace.location),
-						cancel,
-					),
+			return parts.lookups.bounded(repositoryName(issue), (cancel) =>
+				findClones(
+					config,
+					(place) => parts.gitCommand(runtimeFor(workspaceLocation(place))),
+					issue,
+					// Every open Workspace, with the machine it is on. A remote
+					// one used to arrive as a bare path and be read by this Mac's
+					// git, which answered about a directory of the same name here
+					// or about nothing at all.
+					parts.model().workspaces.map((workspace) => workspace.location),
+					cancel,
+				),
 			);
 		},
 		// Who `gh` says this person is, asked when a sheet needs it rather than

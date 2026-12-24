@@ -68,14 +68,14 @@ export interface OrchestratorForksPorts {
 export class OrchestratorForks {
 	readonly #ports: OrchestratorForksPorts;
 	/** The fork agents DevHub made, while their rows are open. */
-	readonly #ids = new Set<string>();
+	readonly #ids = new Set<AgentId>();
 	/**
 	 * The fresh sessions DevHub started (the gate checkers):
 	 * their charter is their role's, not the `fork` one.
 	 */
-	readonly #fresh = new Map<string, "gate">();
+	readonly #fresh = new Map<AgentId, "gate">();
 	/** Each fork's source: the orchestrator's session it was made from. */
-	readonly #sources = new Map<string, string>();
+	readonly #sources = new Map<AgentId, string>();
 
 	constructor(ports: OrchestratorForksPorts) {
 		this.#ports = ports;

@@ -16,8 +16,9 @@ import { SEVERITY_RANK } from "../languageRequests.js";
 import { contrast, isDark, mix } from "./color.js";
 import {
   editorRoles,
+  scopeColour,
+  tokenColorFor,
   type EditorRoles,
-  type TokenColor,
 } from "./editorRoles.js";
 import type { Theme } from "./theme.js";
 import { extensionRoles } from "./extensionRoles.js";
@@ -117,31 +118,6 @@ export const SEMANTIC_SCOPES: readonly (readonly [string, string])[] = [
   ["class.defaultLibrary", "support.type"],
 ];
 
-/**
- * The token colour a scope takes, as VS Code picks it: the rule whose
- * scope is the longest prefix of it (`constant.numeric` before
- * `constant`).
- */
-export function tokenColorFor(
-  rules: readonly TokenColor[],
-  scope: string,
-): TokenColor | undefined {
-  let best: TokenColor | undefined;
-  let length = -1;
-  for (const rule of rules) {
-    for (const prefix of rule.scope) {
-      if (
-        (scope === prefix || scope.startsWith(`${prefix}.`)) &&
-        prefix.length > length
-      ) {
-        best = rule;
-        length = prefix.length;
-      }
-    }
-  }
-  return best;
-}
-
 function tokenRules(roles: EditorRoles): MonacoTokenRule[] {
   const rules: MonacoTokenRule[] = [
     { token: "", foreground: bare(roles.colors["editor.foreground"]) },
@@ -211,14 +187,10 @@ const KIND_SCOPES: readonly (readonly [kind: string, scope: string])[] = [
 ];
 
 function kindColors(roles: EditorRoles): Record<string, string> {
-  const fg = roles.colors["editor.foreground"];
-  const colorOf = (scope: string): string =>
-    roles.tokenColors.find((rule) => rule.scope.includes(scope))?.foreground ??
-    fg;
   return Object.fromEntries(
     KIND_SCOPES.map(([kind, scope]) => [
       `symbolIcon.${kind}Foreground`,
-      colorOf(scope),
+      scopeColour(roles, scope),
     ]),
   );
 }

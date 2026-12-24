@@ -19,7 +19,7 @@ import {
 } from "../../../../model/languageRequests";
 import { serversUntrusted } from "../../languageFeatures";
 import { showLocationList } from "../../locations";
-import { DEADLINE_MS } from "../../pending";
+import { DEADLINE_MS, askLater } from "../../pending";
 import { defineEx } from "../../registry";
 import { diagnosticFloat } from "../../actions/diagnostic";
 
@@ -53,17 +53,8 @@ export const diagnostics = defineEx({
   args: "none",
   run(ctx) {
     const host = ctx.lsp;
-    let asked: ReturnType<typeof host.diagnostics> | undefined;
     ctx.awaitResult(
-      {
-        server: "DevHub",
-        what: "diagnostics",
-        get settled() {
-          asked ??= host.diagnostics();
-          return asked;
-        },
-        cancel: () => undefined,
-      },
+      askLater("diagnostics", () => host.diagnostics()),
       (after, files) => {
         const all = files.flatMap(({ file, diagnostics: list }) =>
           list.map((d) => ({ file, d })),

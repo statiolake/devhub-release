@@ -26,6 +26,11 @@ import type { Reason } from "./refusal.js";
 /** Which of GitHub's APIs a request went to: each has its own budget. */
 export type GitHubApi = "rest" | "graphql";
 
+export const GITHUB_API_NAMES: Readonly<Record<GitHubApi, string>> = {
+  rest: "REST",
+  graphql: "GraphQL",
+};
+
 /** One resource's own budget (`core`, `search`, `graphql` …), as of the last answer that said it. */
 export interface GitHubRate {
   readonly resource: string;
@@ -91,7 +96,7 @@ export function holdOn(
 
 /** `api`'s budget is spent until `until`. */
 export function usedUp(api: GitHubApi, until: number): GitHubHold {
-  const name = api === "rest" ? "REST" : "GraphQL";
+  const name = GITHUB_API_NAMES[api];
   return {
     until,
     reason: {

@@ -5,6 +5,9 @@
  * answered, and the words the Agent is then told, are theirs.
  */
 
+import { taskMark } from "../../../model/orchestrationIds.js";
+import { openAgent } from "./agents.js";
+import { leaderStarts } from "../../../model/startRules.js";
 import { joined } from "../../../model/japaneseSpacing.js";
 import {
 	namesOfMachine,
@@ -27,14 +30,14 @@ import {
 	isFolderObstacle,
 } from "../../../model/resumeObstacle.js";
 import { worktreeFolderOf } from "../../../model/worktrees.js";
-import type { TaskWire } from "../../../ipc/orchestratorBoard.js";
+import type { Task } from "../../../model/tasks.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import type { ResumeTarget } from "../../orchestrator/taskPlan.js";
 import type { TellPorts } from "./ports.js";
 import { type PastSession } from "../../agent/conversation/sessionReading.js";
 import { starting, tag } from "./starts.js";
 import { brokenRow } from "./words/agent.js";
-import { noProfile } from "./words/profile.js";
+import { noProfile, noGuiWords } from "./words/profile.js";
 import { sessionFolder, type SessionsWhere } from "./words/session.js";
 
 export type ResumePorts = Pick<
@@ -113,7 +116,7 @@ export interface ResumedAgent {
 	readonly root: string;
 	readonly name: string | undefined;
 	/** The task's Agent it goes on as, and the task it is bound to. */
-	readonly was?: { readonly target: ResumeTarget; readonly task: TaskWire };
+	readonly was?: { readonly target: ResumeTarget; readonly task: Task };
 }
 
 export type Resumed = AlreadyRunning | ResumedAgent;
@@ -122,7 +125,7 @@ export type Resumed = AlreadyRunning | ResumedAgent;
 export interface StoppedTaskAgent {
 	readonly kind: "stopped";
 	readonly target: ResumeTarget;
-	readonly task: TaskWire;
+	readonly task: Task;
 	readonly session: SessionId;
 	readonly folder: string;
 	readonly machine: MachineId;
@@ -130,17 +133,6 @@ export interface StoppedTaskAgent {
 	readonly profileId: string;
 	/** Its row, broken: ended before the conversation starts afresh. */
 	readonly broken?: Agent;
-}
-
-/** The open Agent of this id. */
-function openAgent(
-	ports: ResumePorts,
-	agentId: string | undefined,
-): Agent | undefined {
-	return ports
-		.workspaces()
-		.flatMap((workspace) => workspace.agents)
-		.find((one) => one.id === agentId);
 }
 
 /** Go on with a past session, as it was found listed. */
@@ -211,9 +203,9 @@ async function resumeFound(
 	// GUI is refused.
 	if (by.guiOnly) {
 		const one = ports.profiles().find((each) => each.id === profile);
-		if (one !== undefined && one.presentation !== "gui")
+		if (one !== undefined && !leaderStarts(one))
 			throw new Refusal(
-				`リーダーの側から始めるのは GUI エージェントだけですが、${one.id} は GUI のない ${one.kind} のプロファイルです (ターミナルでしか動きません)。`,
+				`${one.id} では続けられません: ${noGuiWords(one)}。GUI のあるプロファイルを --profile で指定してください (devhub --tell profile list)。`,
 			);
 	}
 	// Its model: the one asked for, else the one it ran on (main reads
@@ -431,8 +423,8 @@ export function taskAgentToResume(
 	target: ResumeTarget,
 	profile?: string,
 ): AlreadyRunning | StoppedTaskAgent {
-	const task = ports.orchestrator.board.taskWire(target.task);
-	const token = `%${String(task.id)}`;
+	const { task } = target;
+	const token = taskMark(task.id);
 	const agent = target.agent;
 	const session = agent.sessions.at(-1);
 	// Who runs its conversation now: its own row, or another open row
@@ -556,7 +548,7 @@ export async function goOnWithTaskAgent(
 					profileId,
 				folder: folder,
 			},
-			`%${String(task.id)} のエージェント ${agent.name} のセッション ${session} (${folder}${isThisMachine(machine) ? "" : `、${machineCalled(namesOfMachine(machine))}`}) は、CLI にもうありません (消されたか整理されました)。続ける会話がないので、新しいエージェントを始めてください。`,
+			`${taskMark(task.id)} のエージェント ${agent.name} のセッション ${session} (${folder}${isThisMachine(machine) ? "" : `、${machineCalled(namesOfMachine(machine))}`}) は、CLI にもうありません (消されたか整理されました)。続ける会話がないので、新しいエージェントを始めてください。`,
 		);
 	}
 	// Nothing in the way: what is left of it goes first — a broken row
@@ -608,31 +600,23 @@ export async function goOnWithTaskAgent(
 	// as part of its start (`starting`) before it is named, made managed
 	// or tagged. A done task stays done: the work goes on under the open
 	// task it is bound to.
-	const open = task.state.kind !== "done";
-	const started = await starting(
-		ports,
-		open ? task : undefined,
-		async (context) => {
-			const started = await resumeFound(
-				ports,
-				wanted,
-				by,
-				where,
-				profileId,
-				resumed,
-				(agentId) => {
-					if (open)
-						task = o.board.taskWire(
-							o.tasks.succeedTaskAgent(task.id, agent.agentId, agentId),
-						);
-				},
-				context,
-			);
-			if (wanted.name === undefined && agent.named === true)
-				await ports.renameAgent(started.agentId, agent.name);
-			return started;
-		},
-	);
+	const started = await starting(ports, task, async (context) => {
+		const started = await resumeFound(
+			ports,
+			wanted,
+			by,
+			where,
+			profileId,
+			resumed,
+			(agentId) => {
+				task = o.tasks.succeedTaskAgent(task.id, agent.agentId, agentId);
+			},
+			context,
+		);
+		if (wanted.name === undefined && agent.named === true)
+			await ports.renameAgent(started.agentId, agent.name);
+		return started;
+	});
 	return { ...started, was: { target, task } };
 }
 

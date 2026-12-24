@@ -10,7 +10,6 @@ import {
 	asideLeft,
 	type Aside,
 	type AsideOutcome,
-	type AsidePair,
 } from "../../../model/aside.js";
 import { ASIDE_TIMEOUT_MS } from "../../../model/aside.js";
 import type { Transcript } from "../../../model/conversation.js";
@@ -29,11 +28,8 @@ export interface AsideQueuePorts extends AsidePorts {
 	readonly clock: Clock;
 	/** Whether nothing follows the conversation any more: no answer comes. */
 	readonly unfollowed: () => boolean;
-	/** Put the question to the session's own CLI, whose answer is an event. */
-	readonly request: (
-		aside: Aside,
-		history: readonly AsidePair[],
-	) => Promise<unknown>;
+	/** Put `message`, question `id`'s, to the session's own CLI, whose answer is an event. */
+	readonly request: (id: string, message: string) => Promise<unknown>;
 	/** Question `id` came to `outcome`, if it has none by now. */
 	readonly settle: (id: string, outcome: AsideOutcome) => Promise<void>;
 	/** DevHub's own failure. */
@@ -111,21 +107,21 @@ export class AsideQueue {
 				resolve({ kind: "failed", reason: ASIDE_TIMED_OUT }),
 			);
 		});
-		const history = pairsBefore(asides, id);
+		const message = asideMessage(
+			aside.question,
+			pairsBefore(asides, id),
+			session.aside?.tools ?? "none",
+		);
 		const answered = async (): Promise<AsideOutcome> => {
 			if (session.aside?.way === "request") {
-				await this.#ports.request(aside, history);
+				await this.#ports.request(id, message);
 				return this.outcome(id);
 			}
 			return this.#ports.fork({
 				session: session.sessionId!,
 				model: session.model.current,
 				effort: session.effort.current,
-				message: asideMessage(
-					aside.question,
-					history,
-					session.aside?.tools ?? "none",
-				),
+				message,
 			});
 		};
 		const outcome = await Promise.race([

@@ -1,6 +1,6 @@
 /**
- * A Workspace by what a command line calls it: its id (or four or more of
- * its first characters), its name, its folder, `scratch`, or
+ * A Workspace by what a command line calls it: its id (or its
+ * first characters), its name, its folder, `scratch`, or
  * `orchestrator`. A name spelled as a path (absolute here: `./x`, `../x`
  * and `~/x` are made absolute where they are typed, `expandWorkspacePath`)
  * is only ever a folder, never a name. One reading for every command that takes one
@@ -12,6 +12,7 @@ import { machineCalled } from "./machineName.js";
 import type { MachineId } from "./machineId.js";
 import type { Sent } from "../ipc/sent.js";
 import type { Workspace } from "./workspace.js";
+import { ID_PREFIX_MIN, named } from "./idNames.js";
 import { Refusal } from "./refusal.js";
 import { stripSlashes } from "./pathNames.js";
 
@@ -44,22 +45,20 @@ export function findWorkspace<W extends NamedWorkspace>(
     if (own) return own;
   }
   const trimmed = stripSlashes(name);
-  const exact = all.filter(
+  const found = named(
+    all,
+    name,
+    (workspace) => workspace.id,
     (workspace) =>
-      workspace.id === name ||
       (workspace.root === trimmed &&
         (machine === undefined || workspace.machine === machine)) ||
       workspace.name === name,
   );
-  if (exact.length === 1) return exact[0]!;
-  if (exact.length > 1)
+  if (found.length === 1) return found[0]!;
+  if (found.length > 1)
     throw new Refusal(
-      `${JSON.stringify(name)} は ${String(exact.length)} 個のワークスペースに当たります。id で指定してください: ${exact.map((workspace) => workspace.id).join(", ")}。`,
+      `${JSON.stringify(name)} は ${String(found.length)} 個のワークスペースに当たります。id で指定してください: ${found.map((workspace) => workspace.id).join(", ")}。`,
     );
-  const prefixed = all.filter(
-    (workspace) => name.length >= 4 && workspace.id.startsWith(name),
-  );
-  if (prefixed.length === 1) return prefixed[0]!;
   // Spelled as a path: it names that folder, which no Workspace has open.
   // (`agent new`, `session list` and `agent resume` take such a folder as it
   // is and never get here; this is a command that acts on an open one.)
@@ -68,7 +67,7 @@ export function findWorkspace<W extends NamedWorkspace>(
       `${machine === undefined ? "" : `${machineCalled(namesOfMachine(machine), "で")} `}${trimmed} を開いているワークスペースはありません。これは開いているものに対して働くので、先に開くか (devhub --tell workspace open ${trimmed})、'devhub --tell workspace list' で開いているものを確かめてください。`,
     );
   throw new Refusal(
-    `${JSON.stringify(name)} という開いたワークスペースはありません。ワークスペースの id (か、その先頭 4 文字以上) でも名前でもなく、scratch でも orchestrator でもありません。'devhub --tell workspace list' で確かめてください。フォルダのパス (絶対パス、./x、../x、~/x) も使えますが、${JSON.stringify(name)} はその書き方になっていません。`,
+    `${JSON.stringify(name)} という開いたワークスペースはありません。ワークスペースの id (か、その先頭 ${String(ID_PREFIX_MIN)} 文字以上) でも名前でもなく、scratch でも orchestrator でもありません。'devhub --tell workspace list' で確かめてください。フォルダのパス (絶対パス、./x、../x、~/x) も使えますが、${JSON.stringify(name)} はその書き方になっていません。`,
   );
 }
 

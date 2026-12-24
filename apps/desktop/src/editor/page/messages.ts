@@ -17,7 +17,7 @@
  */
 
 import type { Engine } from "../core/engine";
-import type { EngineMessage } from "../core/engineCore";
+import { saysError, type EngineMessage } from "../core/engineCore";
 
 /** Output of more than one line, for its command's buffer. */
 export interface CommandOutput {
@@ -44,9 +44,7 @@ export class MessageCenter {
     const known = this.seen.has(engine) && this.seen.get(engine) === message;
     this.seen.set(engine, message);
     if (known || message === undefined) return false;
-    // Vim says some failures as plain messages (`E385` with 'nowrapscan'):
-    // a coded one is an error all the same.
-    if (message.error || /^E\d+:/u.test(message.text)) {
+    if (saysError(message)) {
       this.error = message;
     } else if (isOutput(message)) {
       this.output = {

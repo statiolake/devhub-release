@@ -29,7 +29,7 @@ import type {
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 
-import type { FileRef } from "../../model/workspaceFile.js";
+import { fileKey, type FileRef } from "../../model/workspaceFile.js";
 import {
   type LspMessageSeverity,
   type LspTriggers,
@@ -100,6 +100,7 @@ import {
   severityOfMessage,
   uriToPath,
   type Paths,
+  type VersionOf,
 } from "./convert.js";
 import type { DocText } from "./docText.js";
 import type { TraceRing } from "./trace.js";
@@ -628,7 +629,7 @@ export class LanguageServer {
           : `プログラムが ${signal} で強制終了されました`,
       );
     });
-    this.#log(
+    this.#options.trace.started(
       `started: ${this.#command.join(" ")} (pid ${String(child.pid)}) in ${this.root}`,
     );
     void this.#initialize(connection);
@@ -723,6 +724,7 @@ export class LanguageServer {
       version: doc.version,
       diagnostics: this.diagnostics.get(doc.path) ?? [],
       paths: this.#options.paths,
+      versions: () => this.versions(),
       textIn: (range) => doc.text.textIn(range),
       wordAt: (pos) => doc.text.wordAt(pos),
       legend: () => this.#provided.semantic()?.legend,
@@ -740,6 +742,18 @@ export class LanguageServer {
         );
       },
     });
+  }
+
+  /**
+   * The versions its documents have now, kept as they are. What it does not
+   * follow (another server's language, `TextDocumentSyncKind.None`) has none:
+   * it reads the file on the disk.
+   */
+  versions(): VersionOf {
+    const had = new Map<string, number>();
+    if (this.#syncKind !== 0)
+      for (const doc of this.docs) had.set(fileKey(doc.file), doc.version);
+    return (file) => had.get(fileKey(file));
   }
 
   /** Stop it (`shutdown`, `exit`, a kill if it lingers); its exit is not a death. */

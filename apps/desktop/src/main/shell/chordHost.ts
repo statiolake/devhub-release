@@ -17,7 +17,10 @@ import { type AppSnapshotWire, pageIntent } from "../../ipc/appShell.js";
 import { ORCHESTRATOR_CALLS } from "../../ipc/orchestrator.js";
 import { WINDOW_CALLS } from "../../ipc/window.js";
 import { chordHelpRows } from "../../model/chordHelp.js";
-import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
+import {
+	workspaceId as parseWorkspaceId,
+	type AgentId,
+} from "../../model/ids.js";
 import { BROWSER_OPENER_LABELS } from "../../model/fileOpeners.js";
 import { ORCHESTRATOR_MODES } from "../../model/orchestratorModes.js";
 import { Refusal } from "../../model/refusal.js";
@@ -87,7 +90,7 @@ export interface ChordHostParts {
 	readonly browserImport: BrowserImport;
 	readonly secrets: SecretsWiring;
 	/** An Agent handed to the Orchestrator, as its row's menu does it. */
-	readonly manageAgent: (agentId: string) => void;
+	readonly manageAgent: (agentId: AgentId) => void;
 }
 
 export function chordHost(parts: ChordHostParts): ChordHost {
@@ -285,7 +288,7 @@ export function chordHost(parts: ChordHostParts): ChordHost {
 		// row that has gone.
 		"close-agent": ({ agentId }) => {
 			keyboard.placeOnSurface();
-			closeQuestions.closeAgent(agentId);
+			void closeQuestions.closeAgent(agentId);
 		},
 		"restart-agent": ({ agentId }) => {
 			void closeQuestions.restartAgent(agentId);

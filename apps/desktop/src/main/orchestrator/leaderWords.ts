@@ -23,6 +23,7 @@
  * unread, so the master reads them there; the turn closes as it would have.
  */
 
+import { cutTo } from "../../model/cutText.js";
 import { type AgentId } from "../../model/ids.js";
 import type { TroubleRequest } from "./troubles.js";
 import { dateTime } from "../../model/clockTime.js";
@@ -46,10 +47,7 @@ export type WordsVerdict = "master" | "record";
 
 /** `text`, clipped to `WORDS_QUOTE_CHARS`. */
 function clipped(text: string): string {
-	const trimmed = text.trim();
-	return trimmed.length > WORDS_QUOTE_CHARS
-		? `${trimmed.slice(0, WORDS_QUOTE_CHARS - 1)}…`
-		: trimmed;
+	return cutTo(text.trim(), WORDS_QUOTE_CHARS);
 }
 
 /** The `quick_text` question: whether `text` holds anything for the master. */
@@ -367,9 +365,5 @@ export function oneLine(text: string | undefined): string {
 		.map((line) => line.trim())
 		.filter((line) => line !== "")
 		.join(" / ");
-	return flat === ""
-		? "(言葉なし)"
-		: flat.length > 300
-			? `${flat.slice(0, 299)}…`
-			: flat;
+	return flat === "" ? "(言葉なし)" : cutTo(flat, 300);
 }

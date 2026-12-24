@@ -46,9 +46,9 @@ import {
 	withPulls,
 	failures,
 	world,
-	issue,
 	REC,
 	BODY,
+	issueAt,
 } from "./orchestratorWorld.testKit.js";
 
 describe("escalations: a task that changes under one", () => {
@@ -1425,7 +1425,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 		head: string,
 		state: "open" | "merged" = "open",
 	): KnownItem[] => [
-		issue({ ...knownItem(ISSUE1), title: "API整理" }),
+		issueAt(ISSUE1, { title: "API整理" }),
 		knownItem(PR, {
 			title: "決済",
 			state,

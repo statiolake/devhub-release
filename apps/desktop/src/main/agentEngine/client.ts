@@ -51,6 +51,7 @@ import {
 	type ConversationFacts,
 	type WriteReceipt,
 	FIRST_FACTS,
+	unfollowed,
 } from "../agent/conversation/reading.js";
 import type { ConversationHost } from "../agent/conversation/conversationHost.js";
 import { ConversationStopped } from "../agent/conversation/failures.js";
@@ -140,19 +141,6 @@ export interface EngineConversation extends ConversationHandle {
 	open(spec: EngineSpec, services: ConversationServices): void;
 }
 
-/** What `facts` say while no engine follows the conversation, and `why`. */
-function unfollowed(facts: ConversationFacts, why: string): ConversationFacts {
-	return {
-		...facts,
-		observation: {
-			status: "unknown",
-			standing: { at: "unread" },
-			activity: undefined,
-			failure: { code: "conversation_host_lost", reason: bothRead(why) },
-		},
-	};
-}
-
 export class EngineClient {
 	readonly #options: EngineClientOptions;
 	/** Started at once when it died with a conversation open: nobody follows one meanwhile. */
@@ -170,6 +158,8 @@ export class EngineClient {
 	readonly #streams = new Map<number, CancellationToken>();
 	#nextCall = 1;
 	#nextPage = 1;
+	/** As last told (`membersAre`). */
+	#members: ReadonlySet<AgentId> = new Set();
 	/** The process was given up on: the engine runs in main. */
 	#here = false;
 
@@ -184,6 +174,7 @@ export class EngineClient {
 			},
 			started: (engine) => {
 				engine.postMessage({ type: "settings", settings: options.settings() });
+				engine.postMessage({ type: "members", ids: [...this.#members] });
 				for (const proxy of this.#proxies.values()) this.#openIn(engine, proxy);
 			},
 			received: (message, engine) => this.#fromEngine(engine, message),
@@ -222,6 +213,13 @@ export class EngineClient {
 			type: "settings",
 			settings: this.#options.settings(),
 		});
+	}
+
+	/** Which Agents the Orchestrator sends on after a usage limit: the open tasks' members. */
+	membersAre(ids: ReadonlySet<AgentId>): void {
+		if (isDeepStrictEqual(ids, this.#members)) return;
+		this.#members = new Set(ids);
+		this.#engine.running?.postMessage({ type: "members", ids: [...ids] });
 	}
 
 	/** Hand the engine one end of a page's port; the page gets the other. Returns the page's number. */
@@ -290,7 +288,10 @@ export class EngineClient {
 					? FIRST_FACTS
 					: proxy.unfollowed === undefined
 						? proxy.facts
-						: unfollowed(proxy.facts, proxy.unfollowed),
+						: {
+								...proxy.facts,
+								observation: unfollowed(bothRead(proxy.unfollowed)),
+							},
 			get held() {
 				return held.messages;
 			},
@@ -343,7 +344,6 @@ export class EngineClient {
 			sendPendingNow: (id) => call("sendPendingNow", id),
 			showSignIn: (signIn) => call("showSignIn", signIn),
 			cancelLimitResume: () => call("cancelLimitResume"),
-			limitResumeWhenTold: () => call("limitResumeWhenTold"),
 			loop: (request, by) => call("loop", request, by),
 			reconsiderSleep: () => {
 				void call("reconsiderSleep").catch(() => undefined);

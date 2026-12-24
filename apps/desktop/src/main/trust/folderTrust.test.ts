@@ -1327,7 +1327,7 @@ describe("FolderTrust", () => {
 				`${file()}: dropped the trust of the folder /srv/x on box, granted before trust followed repositories (version 1); it is asked about again at its next open.`,
 			]);
 			expect(trust.grants()).toEqual([]);
-			expect(written()).toMatchObject({ version: 3, units: [], servers: [] });
+			expect(written()).toMatchObject({ version: 4, units: [], servers: [] });
 			expect(written()).not.toHaveProperty("legacyConfigs");
 			expect(loaded().dropped).toEqual([]);
 			await trust.check(
@@ -1354,7 +1354,7 @@ describe("FolderTrust", () => {
 				`${file()}: dropped the trust of the folder /work/old, granted before trust followed repositories (version 1); it is asked about again at its next open.`,
 				`${file()}: dropped the approval of the whole MCP and hook configuration of /work/app, made before servers were trusted one by one (version 2); its servers are asked about again at the next Agent start there.`,
 			]);
-			expect(written()).toMatchObject({ version: 3, units: [repository] });
+			expect(written()).toMatchObject({ version: 4, units: [repository] });
 			await trust.check(
 				machineWith(new Map([["/work/app/.mcp.json", MCP]])),
 				THIS_MACHINE,
@@ -1396,11 +1396,130 @@ describe("FolderTrust", () => {
 				"repository\0local\0/work/app/.git",
 			]);
 			expect(written()).toEqual({
-				version: 3,
+				version: 4,
 				salt: "s".repeat(32),
 				units: [repository],
 				servers: [],
 			});
+		});
+
+		it("version 3: masks a server's values it showed, and asks about none again whose values are the same", async () => {
+			const value = ["pa", "55", "wd"].join("x");
+			const given = (name: string, by: string) => `\${${name}:-${by}}`;
+			const config = (by: string) =>
+				JSON.stringify({
+					mcpServers: {
+						docs: {
+							command: "npx",
+							args: ["-y", "@acme/docs"],
+							env: { API_KEY: given("API_KEY", by), REGION: "eu" },
+							note: "as it stands",
+						},
+						tool: {
+							command: "node",
+							args: ["./server.js", `--token=${given("TOKEN", by)}`],
+							helper: "./helper.sh",
+						},
+						web: { url: `https://example.com/mcp?key=${given("K", by)}` },
+					},
+				});
+			world.files.set("/usr/bin/node", "node");
+			world.files.set("/work/app/server.js", "server");
+			world.files.set("/work/app/helper.sh", "helper");
+			const hash = (text: string) =>
+				createHash("sha256").update(text).digest("hex");
+			const server = (name: string, identity: object) => ({
+				machine: "local",
+				key: name,
+				server: { name, file: "/work/app/.mcp.json", identity },
+				grantedAt: "2026-11-01T00:00:00.000Z",
+			});
+			writeFileSync(
+				file(),
+				JSON.stringify({
+					version: 3,
+					salt: "s".repeat(32),
+					units: [repository],
+					servers: [
+						server("docs", {
+							transport: "stdio",
+							command: "npx",
+							args: ["-y", "@acme/docs"],
+							env: [
+								{ name: "API_KEY", value: given("API_KEY", value) },
+								{ name: "REGION", value: "eu" },
+							],
+							package: {
+								launcher: "npx",
+								ecosystem: "npm",
+								spec: "@acme/docs",
+								name: "@acme/docs",
+								pinned: false,
+								resolved: {
+									kind: "resolved",
+									version: "1.2.0",
+									digest: "sha512-one",
+									from: "npm view",
+								},
+							},
+							also: [{ name: "note", value: "as it stands" }],
+						}),
+						server("tool", {
+							transport: "stdio",
+							command: "node",
+							args: ["./server.js", `--token=${given("TOKEN", value)}`],
+							env: [],
+							binary: {
+								kind: "hashed",
+								path: "/usr/bin/node",
+								sha256: hash("node"),
+							},
+							files: [
+								{
+									kind: "hashed",
+									path: "/work/app/server.js",
+									sha256: hash("server"),
+								},
+								{
+									kind: "hashed",
+									path: "/work/app/helper.sh",
+									sha256: hash("helper"),
+								},
+							],
+							also: [{ name: "helper", value: "./helper.sh" }],
+						}),
+						server("web", {
+							transport: "http",
+							url: `https://example.com/mcp?key=${given("K", value)}`,
+							headers: [],
+						}),
+					],
+				}),
+			);
+			const { trust, refused } = loaded();
+			expect(refused).toBeUndefined();
+			expect(JSON.stringify(trust.grants())).not.toContain(value);
+			expect(readFileSync(file(), "utf8")).not.toContain(value);
+			const files = new Map([["/work/app/.mcp.json", config(value)]]);
+			for (const each of [trust, load()])
+				await each.check(
+					machineWith(files),
+					THIS_MACHINE,
+					"/work/app",
+					ASKER,
+					CLAUDE,
+				);
+			expect(requests).toEqual([]);
+			files.set("/work/app/.mcp.json", config(`${value}2`));
+			await load().check(
+				machineWith(files),
+				THIS_MACHINE,
+				"/work/app",
+				ASKER,
+				CLAUDE,
+			);
+			expect(servers()).toEqual(["docs", "tool", "web"]);
+			expect(JSON.stringify(requests)).not.toContain(value);
 		});
 
 		it("takes no server whose identity it cannot read", () => {

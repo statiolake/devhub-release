@@ -95,7 +95,8 @@ filter `agent list --meta`, and show in the Agent row's tooltip. They outlive
 the Agent: DevHub writes them, with the Agent's name, under its CLI session in
 `session-meta.json` (`model/sessionMeta.ts`: the
 `SESSION_META_LIMIT` most recently changed sessions, each forgotten once
-untouched for `SESSION_META_MAX_AGE_MS`), so `session list --meta`
+untouched for `SESSION_META_MAX_AGE_MS`; a name a person gave outlasts them,
+up to `SESSION_NAMES_LIMIT`), so `session list --meta`
 finds a past session by them, `session meta` tags a stopped one, and
 `agent resume`, or the window's own ways of resuming, gives the new Agent the
 session's pairs and given name back.
@@ -135,10 +136,10 @@ It does what has to be done where it runs, and nothing the app does:
 
 - parse the command line except `--tell`'s words. Exit statuses: `0`, `1` for
   a failure DevHub reported, `2` for a command line it refused;
-- build the request, with `DEVHUB_ORIGIN` and (for `--tell` and `--agent`) `DEVHUB_CONTEXT`
-  (the session's role and subject, `docs/orchestrator.md`) carried as
-  they arrived and relative paths made absolute where they were typed.
-  They are what the caller says; where who asks decides what is allowed,
+- build the request, with `DEVHUB_ORIGIN` carried as it arrived and relative
+  paths made absolute where they were typed. It is what the caller says, and
+  what a session is for is never sent: DevHub knows it (`docs/orchestrator.md`,
+  "Roles"). Where who asks decides what is allowed,
   the app reads the process that connected as well
   (`docs/decisions/secrets.md`, records 17 and 19). Which machine the
   request is from is not in it: the app knows it by the socket the request
@@ -252,9 +253,13 @@ which field of the verb's command it fills.
 
 `--help` is written from the cards, in their order, under the headings of
 `TELL_USAGE` (`main/cli/tell/command.ts`), each naming the first words of its
-verbs. The synopsis is text on the card, since how a line is best shown (its
-forms, what goes with what) is more than its signature; a test holds the two
-to the same flags. A flag that is taken and not shown is declared `unsaid`,
+verbs. How a verb is typed is made from what it takes (`model/verbForms.ts`):
+each argument's name, the words it may be or what its value is called
+(`shown`, `brief`), whether it may be left out, given again or piped in. What
+a signature does not say — which arguments stand for one another, which only
+go with another, which one of several forms has — the entry says as its
+`form`, naming the arguments. A refusal that says how a verb is typed is
+given the same. A flag that is taken and not shown is declared `unsaid`,
 with why: it is gone and is refused with where it went, it is a wrong turn
 answered with what to do instead, or only the ssh DevHub starts gives it.
 
@@ -324,9 +329,10 @@ print it:
   exit 2;
 - one that asks for `stdin` (the words name `-` and none was sent): read the
   pipe (refuse a terminal, exit 2) and ask again with it;
-- one that names `files` (`--attach`): read each, here, and ask again with
+- one that names `files` (`--attach`, a script of `browser run`, `settings check
+--file`): read each, here, and ask again with
   them (one that is not there, is no regular file, or is over the limits of
-  `cli/attach.go`: `devhub: --attach: …`, exit 1).
+  `cli/attach.go`: `devhub: …`, exit 1).
 
 **While DevHub starts.** The socket is the first thing of a start and what
 answers it the last (`shell/bootstrapShell.ts`). A request that comes in
@@ -351,7 +357,9 @@ path absolute against the words' `cwd` and `home` (strings, as for every
 path) and asks for it, and the command (`cli/attach.go`) sends the bytes.
 Asked for, as stdin is, so a command that attaches nothing sends nothing
 extra, and the app's parser stays the one place that knows which words are
-files. A request may be up to `MAX_REQUEST_BYTES`.
+files. A file whose words an answer may say (`settings check --file`) goes the
+same way, so that nobody has DevHub read for them what they may not read. A
+request may be up to `MAX_REQUEST_BYTES`.
 Both may be asked for in turn: the command answers each once.
 
 **On the connection that asked.** An answer with `stdin` or `files` leaves

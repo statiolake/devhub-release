@@ -429,7 +429,7 @@ describe("what a rail entry does under the pointer", () => {
     const row = rowTooltip(mark);
     expect(row).toHaveClass("agent-row");
     expect(JSON.parse(row.getAttribute("data-tooltip-lines") ?? "[]")).toEqual([
-      { icon: "statusUnread", text: "Codex", tone: "idle" },
+      { status: "unread", text: "Codex" },
     ]);
     // The element it used to be on, and the two rules that leave it without a
     // box: its words come off and it is told to take no width. The markup is
@@ -459,7 +459,7 @@ describe("what a rail entry does under the pointer", () => {
     const row = document.querySelector(".agent-row");
     expect(JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]")).toEqual(
       [
-        { icon: "statusWorking", text: "Investigator", tone: "working" },
+        { status: "working", text: "Investigator" },
         { text: "Reading the reconciler", style: "muted" },
       ],
     );
@@ -494,7 +494,7 @@ describe("what a rail entry does under the pointer", () => {
         vi.advanceTimersByTime(300);
       });
       expect(tooltipRequest()?.lines).toEqual([
-        { icon: "statusUnread", text: "Codex", tone: "idle" },
+        { status: "unread", text: "Codex" },
       ]);
       expect(tooltipRequest()?.anchor).toEqual({
         x: 0,

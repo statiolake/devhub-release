@@ -80,7 +80,12 @@ import {
   type TomlValue,
   isTableList,
 } from "./tomlValue.js";
-import { samePath, startsWith, type TomlPath } from "./tomlPath.js";
+import {
+  samePath,
+  startsWith,
+  tableHeading,
+  type TomlPath,
+} from "./tomlPath.js";
 
 /**
  * A whole block, for a table the document does not have yet: `[path]`, or
@@ -105,11 +110,9 @@ function renderBlock(
     if (isTable(entry)) nested.push(renderBlock([...path, key], entry));
     else lines.push(`${renderKey(key)} = ${renderValue(entry)}`);
   }
-  const name = path.map(renderKey).join(".");
-  const heading = inList ? `[[${name}]]` : `[${name}]`;
   return [
     ...(inList || lines.length > 0 || nested.length === 0
-      ? [[heading, ...lines].join("\n")]
+      ? [[tableHeading(path, inList), ...lines].join("\n")]
       : []),
     ...nested,
   ].join("\n\n");
@@ -129,7 +132,7 @@ interface Edit extends Span {
  * the heading is written inside that element's block, which is what
  * `Changes.blocks` is for.
  */
-function spelled(path: TomlPath): string[] {
+function headingPath(path: TomlPath): string[] {
   return path.filter((part): part is string => typeof part === "string");
 }
 
@@ -444,7 +447,7 @@ function changedText(
     const tables: string[] = [];
     for (const entry of entries) {
       const [key, value] = entry;
-      const name = [...spelled(path), key];
+      const name = [...headingPath(path), key];
       if (home !== undefined && isInLine(home)) keys.push(entry);
       else if (isTable(value)) tables.push(renderBlock(name, value));
       else if (isTableList(value))
@@ -452,7 +455,7 @@ function changedText(
       else keys.push(entry);
     }
     if (keys.length > 0 && home === undefined)
-      blocks.push(renderBlock(spelled(path), Object.fromEntries(keys)));
+      blocks.push(renderBlock(headingPath(path), Object.fromEntries(keys)));
     else if (keys.length > 0 && home !== undefined) {
       const { body, after, prefix } = home;
       const at = after ?? body;
@@ -708,7 +711,7 @@ function changedText(
       if (from === undefined) {
         put.set(after, [
           ...(put.get(after) ?? []),
-          renderBlock(spelled(path), want[index], true),
+          renderBlock(headingPath(path), want[index], true),
         ]);
         return;
       }

@@ -6,8 +6,8 @@
 
 import { parseGitHubItemUrl } from "../../model/github";
 import type { LinkTarget } from "../../ipc/links";
+import { textParts } from "../../model/textParts";
 import { findUrls } from "../../model/urlText";
-import type { ReactNode } from "react";
 import { linksBesides } from "./taskItems";
 import type { ItemRowMenu } from "./ItemRow";
 import { useAgentsPart } from "./AgentsContext";
@@ -31,24 +31,22 @@ export function LinkedWords({
   /** Where they open: the task's Workspace (`taskLinkTarget`). */
   readonly target?: LinkTarget | undefined;
 }) {
-  const spans = findUrls(text);
-  if (spans.length === 0) return <>{text}</>;
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const span of spans) {
-    if (span.start > at) parts.push(text.slice(at, span.start));
-    parts.push(
-      <LinkChip
-        key={`${String(span.start)}`}
-        link={span.href}
-        label={span.text}
-        target={target}
-      />,
-    );
-    at = span.end;
-  }
-  if (at < text.length) parts.push(text.slice(at));
-  return <>{parts}</>;
+  return (
+    <>
+      {textParts(text, findUrls(text)).map((part) =>
+        typeof part === "string" ? (
+          part
+        ) : (
+          <LinkChip
+            key={part.start}
+            link={part.href}
+            label={part.text}
+            target={target}
+          />
+        ),
+      )}
+    </>
+  );
 }
 
 /** A gate's targets that open, as chips (`PlanNodeWire.urls`). */

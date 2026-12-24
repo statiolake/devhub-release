@@ -18,6 +18,7 @@
 import {
 	newPendingId,
 	standsHeld,
+	underReview,
 	waitsFor,
 	WAITING,
 	type PendingMessage,
@@ -269,7 +270,5 @@ export function undeliveredOf(held: readonly PendingMessage[]): {
 export function nextOfDevhubs(
 	held: readonly PendingMessage[],
 ): PendingMessage | undefined {
-	return held.find(
-		(each) => each.devhub !== undefined && each.state.kind !== "review",
-	);
+	return held.find((each) => each.devhub !== undefined && !underReview(each));
 }

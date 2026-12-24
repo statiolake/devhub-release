@@ -1,3 +1,5 @@
+import { cutTo } from "../../model/cutText.js";
+import { shortId } from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
 import { limitStopOf, type AgentStop } from "../../model/agentReading.js";
 import type { Ledger } from "./ledger.js";
@@ -13,22 +15,19 @@ import {
 	readUsageLimitMarks,
 	usageLimitMarks,
 } from "../../model/condition.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import {
 	agentWorks,
 	SILENT_TURN_MS,
 	silentTooLong,
 } from "../../model/memberState.js";
-import type { ModeSwitch } from "./modeSwitch.js";
 import type { Troubles, TroubleRequest } from "./troubles.js";
 import type { TaskTelling } from "./taskTelling.js";
 import type { MemberWords } from "./memberWords.js";
 import { turnReadable } from "../../model/turns.js";
-import { limitResumeMessage } from "./memberMessages.js";
 import { dateTime } from "../../model/clockTime.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import type { Agent } from "../../model/agent.js";
-import { limitOverAt } from "../../model/conversationReadings.js";
 import { TITLE_LIMIT } from "../../model/escalationChecks.js";
 import { LIMIT_WAIT, LIMIT_REOPEN } from "../../model/escalationKinds.js";
 import type { Task } from "../../model/tasks.js";
@@ -41,11 +40,11 @@ import {
 import { MemberRuns } from "./runBackground.js";
 import { NetworkWatch } from "./networkWatch.js";
 import { TROUBLE_BUTTONS, troubleOpen } from "../../model/troubles.js";
-import { limitResetAt } from "../../model/conversationReadings.js";
 import { signInCommand } from "../../model/providerWords.js";
 import type { TaskStore } from "./taskStore.js";
-import { shortId, clockAt } from "./eventWords.js";
+import { clockAt } from "./eventWords.js";
 import { injected } from "../../model/injectedTexts.js";
+import { systemNotice } from "./memberMessages.js";
 import { reasonIn } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { agentOf, type KindReadings } from "./conditions.js";
@@ -64,8 +63,9 @@ export interface MemberStopsPorts {
 		OrchestratorServicePorts,
 		| "log"
 		| "retryAgent"
-		| "limitResumeWhenTold"
-		| "setTimer"
+		| "agent"
+		| "limitResumeWords"
+		| "membersAre"
 		| "agents"
 		| "closeAgent"
 	>;
@@ -86,7 +86,6 @@ export interface MemberStopsPorts {
 	/** `run_background` for members' runs (`runBackground.ts`). */
 	readonly runs: MemberRuns;
 	readonly ledger: () => Ledger;
-	readonly modes: ModeSwitch;
 	readonly troubles: () => Troubles;
 	readonly telling: () => TaskTelling;
 	readonly memberWords: () => MemberWords;
@@ -96,8 +95,8 @@ export interface MemberStopsPorts {
  * A member stopped — by its CLI's usage limit, for want of a network, by a
  * failure, or silent on DevHub's words — and when it goes on. A stop is read
  * off the roster each pass; kept here is only what is under way: the agents
- * being got going again, those that wait for the network, the timer of the
- * next reset, and the CLIs a reopened member left at their limit.
+ * being got going again, those that wait for the network, and the CLIs a
+ * reopened member left at their limit.
  */
 export class MemberStops {
 	constructor(private readonly ports: MemberStopsPorts) {}
@@ -160,21 +159,20 @@ export class MemberStops {
 					blocking: true,
 					origin: "devhub",
 					condition: memberCondition("words_untaken", task.id, agent.id),
-					title:
-						`メンバー ${agent.name} が、DevHub の書いた語を ${String(SILENT_TURN_MS / 60_000)} 分取らない`.slice(
-							0,
-							TITLE_LIMIT,
-						),
+					title: cutTo(
+						`メンバー ${agent.name} が、DevHub の書いた語を ${String(SILENT_TURN_MS / 60_000)} 分取らない`,
+						TITLE_LIMIT,
+					),
 					markdown: [
 						`DevHub がメンバー ${agent.name} の CLI に書いた語が、${String(SILENT_TURN_MS / 60_000)} 分取られていない。メンバーは何も言っていない。`,
 						`- 書いて黙り始めた時刻: ${dateTime(since)} / 状態: ${agent.workStatus}`,
 					].join("\n"),
 				});
-				if (raised === undefined) continue;
+				if (raised.kind !== "raised") continue;
 				this.ports
 					.telling()
 					.attachTranscript(agent.id, `words_untaken ${agent.id}`, (text) => {
-						this.ports.store.setTrouble(raised.id, (was) => ({
+						this.ports.store.setTrouble(raised.trouble.id, (was) => ({
 							...was,
 							markdown: `${was.markdown}\n\n${text}`,
 						}));
@@ -263,12 +261,12 @@ export class MemberStops {
 			const raised = this.ports
 				.troubles()
 				.raiseByDevhub(this.#stopReport(task, agent, stop));
-			if (raised !== undefined) {
+			if (raised.kind === "raised") {
 				// The words it stopped on are over now (`started`): released
 				// before the next pass reads the member as busy.
 				this.ports.runs.settle();
 				this.ports.host.log(
-					`[stop] %${String(task.id)}: ${shortId(agent.id)} stopped (${stop.kind}): ${troubleRef(raised.id)}; the task holds no slot`,
+					`[stop] ${taskMark(task.id)}: ${shortId(agent.id)} stopped (${stop.kind}): ${troubleRef(raised.trouble.id)}; the task holds no slot`,
 				);
 			}
 		}
@@ -311,7 +309,7 @@ export class MemberStops {
 		this.#networkStops.delete(id);
 		this.#networkRestarts.set(id, backAt);
 		void this.retryStop(
-			`%${String(task.id)}: stopped for want of a network, which is back`,
+			`${taskMark(task.id)}: stopped for want of a network, which is back`,
 			id,
 		);
 		return true;
@@ -337,13 +335,12 @@ export class MemberStops {
 			origin: "devhub",
 			condition: memberCondition("member_stopped", task.id, agent.id),
 			reason: stop.reason,
-			title:
-				`${stop.kind === "sign_in" ? `${cli} のサインイン切れ` : stop.kind === "failed" ? `${cli} の失敗` : "DevHub の不具合"}: %${String(task.id)} のメンバー ${agent.name} が止まった`.slice(
-					0,
-					TITLE_LIMIT,
-				),
+			title: cutTo(
+				`${stop.kind === "sign_in" ? `${cli} のサインイン切れ` : stop.kind === "failed" ? `${cli} の失敗` : "DevHub の不具合"}: ${taskMark(task.id)} のメンバー ${agent.name} が止まった`,
+				TITLE_LIMIT,
+			),
 			markdown: [
-				`**${agent.name}**（%${String(task.id)}）は ${what}ため止まっています。止まったターンは失われていません。`,
+				`**${agent.name}**（${taskMark(task.id)}）は ${what}ため止まっています。止まったターンは失われていません。`,
 				...(said === "" ? [] : ["", `> ${said}`]),
 				"",
 				stop.kind === "sign_in"
@@ -382,8 +379,9 @@ export class MemberStops {
 	 * read off the CLI's own failure: `limitStop`, `usageLimitSaid`): its
 	 * task waits on the reset (a `usage_limit` row for each stop, kept across
 	 * a restart; with more than one, until the last: `Ledger.limitOf`),
-	 * holding no slot; when it goes on is left to it (`limitResumeWhenTold`: DevHub resumes
-	 * it through `max_running`); and DevHub raises a `usage_limit` on the
+	 * holding no slot; when the limit resets and whether it is over is the
+	 * conversation's to know (`LimitResumer`, `AgentLimitStop`), and the row
+	 * keeps its word for when the agent is closed meanwhile; and DevHub raises a `usage_limit` on the
 	 * task — the CLI, the reset, the task — whose buttons are
 	 * 「上限回復まで待つ」 and 「閉じて開き直す」. A stop already waited on
 	 * changes nothing but its reset, when it is said later. A member that
@@ -409,7 +407,7 @@ export class MemberStops {
 					continue;
 				this.#limitsOver(task.id, [wait]);
 				this.ports.host.log(
-					`[usage] %${String(task.id)}: ${shortId(on.agentId)} moved on: the wait on ${on.cli}'s reset is over`,
+					`[usage] ${taskMark(task.id)}: ${shortId(on.agentId)} moved on: the wait on ${on.cli}'s reset is over`,
 				);
 			}
 			for (const agent of own) {
@@ -428,13 +426,9 @@ export class MemberStops {
 					.ledger()
 					.limits(task.id)
 					.find((one) => sameCondition(one, condition));
-				const resetsAt = limitResetAt(
-					stop,
-					this.ports.modes.usage.clis.find((one) => one.cli === cli)?.windows,
-					same?.at ?? now,
-				);
+				const { resetsAt } = stop;
 				if (same !== undefined) {
-					if (same.until === undefined && resetsAt !== undefined)
+					if (resetsAt !== undefined && same.until !== resetsAt)
 						this.ports
 							.ledger()
 							.setLimits(task.id, (rows) =>
@@ -458,24 +452,22 @@ export class MemberStops {
 						...(resetsAt === undefined ? {} : { until: resetsAt }),
 					},
 				]);
-				this.ports.host.limitResumeWhenTold(agent.id);
 				// The start or words it stopped on are over now (`started`):
 				// released before the raise reads the member as busy.
 				this.ports.runs.settle();
 				this.ports.host.log(
-					`[usage] %${String(task.id)}: ${shortId(agent.id)} stopped at ${cli}'s usage limit (resets ${resetsAt === undefined ? "?" : new Date(resetsAt).toISOString()}): the task waits on the reset, holding no slot`,
+					`[usage] ${taskMark(task.id)}: ${shortId(agent.id)} stopped at ${cli}'s usage limit (resets ${resetsAt === undefined ? "?" : new Date(resetsAt).toISOString()}): the task waits on the reset, holding no slot`,
 				);
 				this.ports.telling().raiseDevhub({
 					taskId: task.id,
 					condition,
 					agentId: agent.id,
-					title:
-						`${cli} の使用上限: %${String(task.id)} のメンバー ${agent.name} が止まった`.slice(
-							0,
-							TITLE_LIMIT,
-						),
+					title: cutTo(
+						`${cli} の使用上限: ${taskMark(task.id)} のメンバー ${agent.name} が止まった`,
+						TITLE_LIMIT,
+					),
 					markdown: [
-						`**${agent.name}**（%${String(task.id)}）が ${cli} の使用上限で止まりました（リセット: ${resetsAt === undefined ? "不明" : clockAt(resetsAt, now)}）。`,
+						`**${agent.name}**（${taskMark(task.id)}）が ${cli} の使用上限で止まりました（リセット: ${resetsAt === undefined ? "不明" : clockAt(resetsAt, now)}）。`,
 						...(stop.detail === undefined
 							? []
 							: [`> ${stop.detail.split("\n")[0] ?? ""}`]),
@@ -493,6 +485,23 @@ export class MemberStops {
 				});
 			}
 		}
+	}
+
+	/**
+	 * Whose agents DevHub sends on after a usage limit, through `max_running`:
+	 * every member of an open task, as `resumeAfterReset` goes through them. The
+	 * others go on by the clock.
+	 */
+	sayMembers(agents: readonly Agent[]): void {
+		const tasks = this.ports.store.tasks();
+		const taken = agentsByTask(tasks, agents);
+		this.ports.host.membersAre(
+			new Set(
+				tasks
+					.filter((task) => task.done === undefined && task.tracking !== true)
+					.flatMap((task) => (taken.get(task.id) ?? []).map(({ id }) => id)),
+			),
+		);
 	}
 
 	/** The waits `over` of task `id` have ended. */
@@ -514,21 +523,15 @@ export class MemberStops {
 	 * wait is cleared once the words were taken; the `usage_limit` still
 	 * open is withdrawn then by the member running ("An escalation and a
 	 * running member"). With no member to resume the wait just ends: the
-	 * loop asks the leader for one. A timer brings the pass at the reset.
+	 * loop asks the leader for one. The conversation says that its limit is
+	 * over, which brings the pass; of an agent closed meanwhile the sweep does.
 	 */
 	resumeAfterReset(agents: readonly Agent[]): void {
 		const store = this.ports.store;
-		let next: number | undefined;
 		for (const task of store.tasks()) {
 			const wait = this.ports.ledger().limitOf(task.id);
 			if (wait === undefined) continue;
-			if (this.ports.members.waitsOnReset(task.id)) {
-				if (wait.until !== undefined) {
-					const due = limitOverAt(wait.until);
-					if (next === undefined || due < next) next = due;
-				}
-				continue;
-			}
+			if (this.ports.members.waitsOnReset(task.id)) continue;
 			if (this.ports.runs.fields(task.id).has("resume")) continue;
 			if (this.ports.runs.inFlightStart(task.id) !== undefined) continue;
 			const holder = this.ports.members.holderOf(task, agents);
@@ -557,7 +560,7 @@ export class MemberStops {
 			const agentId = toMember ? member : stop.agentId;
 			const { cli } = stop;
 			this.ports.host.log(
-				`[usage] %${String(task.id)}: ${cli}'s limit has reset: ${shortId(agentId)} resumed`,
+				`[usage] ${taskMark(task.id)}: ${cli}'s limit has reset: ${shortId(agentId)} resumed`,
 			);
 			this.ports
 				.memberWords()
@@ -566,30 +569,12 @@ export class MemberStops {
 					agentId,
 					toMember && holder.kind === "resumable" ? "resume" : "send",
 					"resume",
-					limitResumeMessage(task, cli),
+					systemNotice(this.ports.host.limitResumeWords()),
 					() => {
 						this.#limitsOver(task.id, over);
 					},
 				);
 		}
-		this.#armLimitReset(next);
-	}
-
-	/** The pass at the next usage reset (`resumeAfterReset`); none: no timer. */
-	#armLimitReset(at: number | undefined): void {
-		if (at === this.#limitResetAt) return;
-		this.#limitResetTimer?.cancel();
-		this.#limitResetTimer = undefined;
-		this.#limitResetAt = at;
-		if (at === undefined) return;
-		this.#limitResetTimer = this.ports.host.setTimer(
-			Math.max(1_000, at - this.ports.now()),
-			() => {
-				this.#limitResetTimer = undefined;
-				this.#limitResetAt = undefined;
-				this.ports.observe();
-			},
-		);
 	}
 
 	/**
@@ -610,10 +595,6 @@ export class MemberStops {
 			...this.ports.ledger().rows("usage_limit").flatMap(cliStopped),
 		];
 	}
-
-	#limitResetTimer: { cancel(): void } | undefined;
-
-	#limitResetAt: number | undefined;
 
 	/**
 	 * 「閉じて開き直す」 on a `usage_limit` (docs/orchestrator.md, "Usage
@@ -653,7 +634,7 @@ export class MemberStops {
 			return;
 		}
 		const record = task.agents.find((one) => one.agentId === agentId);
-		const live = this.ports.host.agents().find((one) => one.id === agentId);
+		const live = this.ports.host.agent(agentId);
 		// The wait stands until its agent is on its way out: cleared before,
 		// the next pass reads the stop still standing as a new one and
 		// raises a second usage_limit over the answered one.
@@ -667,7 +648,7 @@ export class MemberStops {
 					(words) => `止まったエージェントを閉じられませんでした: ${words}`,
 				);
 				this.ports.host.log(
-					`[usage] %${String(task.id)}: ${LIMIT_REOPEN}: ${why.message}`,
+					`[usage] ${taskMark(task.id)}: ${LIMIT_REOPEN}: ${why.message}`,
 				);
 				this.ports.ledger().startFailed(task.id, "reopen", why);
 				this.ports.observe();
@@ -691,7 +672,7 @@ export class MemberStops {
 			}),
 		);
 		this.ports.host.log(
-			`[usage] %${String(task.id)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed and taken off; the leader chooses the next member's profile`,
+			`[usage] ${taskMark(task.id)}: ${LIMIT_REOPEN}: ${shortId(agentId)} closed and taken off; the leader chooses the next member's profile`,
 		);
 		this.ports.observe();
 	}

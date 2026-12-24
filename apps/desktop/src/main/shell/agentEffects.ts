@@ -16,7 +16,9 @@ import {
 	failureStack,
 	failureLine,
 	NamedFailure,
+	reasonOf,
 } from "../../model/failure.js";
+import type { MachineId } from "../../model/machineId.js";
 import { ConversationStopped } from "../agent/conversation/failures.js";
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
@@ -39,6 +41,7 @@ import type { RecentlyClosed } from "./recentlyClosed.js";
 import type { SecretsWiring } from "./secretsWiring.js";
 import { machineOfAgent } from "./workspaceMachines.js";
 import type { WorkspaceOpenings } from "./workspaceOpenings.js";
+import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { bothRead } from "../../model/refusal.js";
 
 export interface AgentEffectsPorts {
@@ -116,8 +119,8 @@ export class AgentEffects {
 			? {
 					kind: "failed",
 					code: "workspace_unavailable",
-					reason: bothRead(
-						"このエージェントが属するワークスペースはもう開いていません。",
+					reason: reasonOf(
+						new WorkspaceNotOpen(workspaceId, { of: "このエージェント" }),
 					),
 				}
 			: await adapter.launch(
@@ -268,21 +271,24 @@ export class AgentEffects {
 		// machine's round says which in the effect. Neither is a search: an
 		// Agent whose Workspace has gone has no machine, and it has no session
 		// to ask about either, so the round is over before it starts.
-		const asked =
-			effect.kind === "reconcile_agents"
-				? effect.machine
-				: machineOfAgent(this.#ports.coordinator.model, effect.agentId);
-		if (asked === undefined) {
-			this.#failOperation(
-				token,
-				agentSubject(agentId, {
-					code: "agent_runtime_unavailable",
-					reason: bothRead(
-						"このエージェントが属するワークスペースはもう開いていないため、問い合わせるマシンがありません。",
-					),
-				}),
+		let asked: MachineId;
+		if (effect.kind === "reconcile_agents") asked = effect.machine;
+		else {
+			const machine = machineOfAgent(
+				this.#ports.coordinator.model,
+				effect.agentId,
 			);
-			return;
+			if (machine === undefined) {
+				this.#failOperation(
+					token,
+					agentSubject(effect.agentId, {
+						code: "agent_runtime_unavailable",
+						reason: reasonOf(new AgentNotOpen(effect.agentId)),
+					}),
+				);
+				return;
+			}
+			asked = machine;
 		}
 		let reconciliation: AgentReconciliation;
 		try {

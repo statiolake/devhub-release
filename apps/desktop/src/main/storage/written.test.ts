@@ -103,11 +103,11 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		"state-",
 		"state.json",
 		async (path) => {
-			const { state, metadata } = await new JsonStateStore(path).loadState();
+			const { metadata, ...value } = await new JsonStateStore(path).loadState();
 			const { mended, setAside, corruptionDetail } = metadata;
 			return {
 				refused: mended ?? corruptionDetail ?? setAside[0],
-				value: state,
+				value,
 			};
 		},
 	],
@@ -454,7 +454,10 @@ const LEFT: Readonly<Record<string, readonly string[]>> = {
 	"hot-exit-": [".key", ".length", ".savedAt"],
 };
 
-/** What `value` says: each with its key, and that key under which. Text that is JSON, by what it says. */
+/**
+ * What `value` says: each with its key, and that key under which. Text that is
+ * JSON, by what it says; a reference to a secret, by its text, as a file has it.
+ */
 function said(
 	value: unknown,
 	key = "",
@@ -463,7 +466,9 @@ function said(
 	if (Array.isArray(value))
 		return value.flatMap((one) => said(one, key, under));
 	if (typeof value === "object" && value !== null)
-		return Object.entries(value).flatMap(([next, one]) => said(one, next, key));
+		return "scheme" in value && "uri" in value
+			? said(value.uri, key, under)
+			: Object.entries(value).flatMap(([next, one]) => said(one, next, key));
 	if (typeof value === "string" && value.startsWith("{"))
 		return said(JSON.parse(value), key, under);
 	return value === undefined

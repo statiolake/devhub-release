@@ -18,13 +18,24 @@ import {
 import { Refusal } from "../../model/refusal.js";
 import { failureText } from "../../model/failure.js";
 
+/** An exception thrown in the page, as Chromium tells of one. */
+export interface ExceptionDetails {
+	readonly text?: string;
+	readonly exception?: { readonly description?: string };
+}
+
+/** What an exception said, in the page's own words: scrubbed (`programSaid`) by whoever puts them in a sentence. */
+export function thrownWords(
+	{ exception, text }: ExceptionDetails = {},
+	unsaid = "例外",
+): string {
+	return exception?.description ?? text ?? unsaid;
+}
+
 /** What Chromium answers an evaluation with. */
 export interface EvaluateResult {
 	readonly result: { readonly value?: unknown };
-	readonly exceptionDetails?: {
-		readonly text?: string;
-		readonly exception?: { readonly description?: string };
-	};
+	readonly exceptionDetails?: ExceptionDetails;
 }
 
 /**
@@ -202,6 +213,17 @@ export async function pressKey(client: MuxClient, spec: string): Promise<void> {
 		windowsVirtualKeyCode: key.keyCode,
 		modifiers,
 	});
+}
+
+/** `text` typed into an element a key at a time, as a person does: a page that listens for keys hears each. */
+export async function typeKeys(
+	client: MuxClient,
+	node: number,
+	text: string,
+): Promise<void> {
+	await client.send("DOM.focus", { backendNodeId: node });
+	for (const char of text)
+		await pressKey(client, char === "\n" ? "Enter" : char);
 }
 
 /**

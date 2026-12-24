@@ -154,6 +154,20 @@ export function canonicalPath(path: string): string {
 	return posix.resolve("/", path);
 }
 
+/**
+ * `text` of a definition with the variables that name the folder on the
+ * machine standing for `folder`.
+ */
+export function withFolder(text: string, folder: string): string {
+	return text
+		.replaceAll("${localWorkspaceFolderBasename}", () => posix.basename(folder))
+		.replaceAll("${localWorkspaceFolder}", () => folder);
+}
+
+/** Where the CLI puts a folder whose definition does not say: by its name. */
+const defaultWorkspaceFolder = (folder: string): string =>
+	posix.join("/workspaces", posix.basename(folder));
+
 /** The fields of a `--mount`-style string, each as written: a comma in quotes parts none. */
 const mountParts = (mount: string): readonly string[] =>
 	mount.match(/(?:[^,"]|"[^"]*")+/gu) ?? [];
@@ -200,11 +214,7 @@ export function containerLayout(
 	const host = canonicalPath(hostFolder);
 	const stated = configuration["workspaceMount"];
 	if (typeof stated === "string" && stated.trim().length > 0) {
-		const { source, target } = mountFields(
-			stated
-				.replaceAll("${localWorkspaceFolderBasename}", posix.basename(host))
-				.replaceAll("${localWorkspaceFolder}", host),
-		);
+		const { source, target } = mountFields(withFolder(stated, host));
 		if (source?.startsWith("/") === true && target?.startsWith("/") === true) {
 			const from = canonicalPath(source);
 			if (isWithin(toplevel, from)) {
@@ -229,7 +239,7 @@ export function containerLayout(
 	}
 	return {
 		kind: "single",
-		containerToplevel: posix.join("/workspaces", posix.basename(toplevel)),
+		containerToplevel: defaultWorkspaceFolder(toplevel),
 	};
 }
 
@@ -352,6 +362,15 @@ function quoted(path: string): string {
 	return path.includes(",") ? `"${path}"` : path;
 }
 
+/** The `--mount` value that binds `source` at `target`, `options` as it writes them. */
+const bind = (source: string, target: string, ...options: string[]): string =>
+	[
+		"type=bind",
+		`source=${quoted(source)}`,
+		`target=${quoted(target)}`,
+		...options,
+	].join(",");
+
 /** What `make` makes, or why it cannot: a path of it cannot be in a mount. */
 function mountable<T extends object>(
 	make: () => T,
@@ -377,9 +396,9 @@ export function upArguments(mount: WorktreeMount): readonly string[] {
 	return [
 		...(mount.workspace?.mounts ?? []).flatMap((one) => ["--mount", one]),
 		"--mount",
-		`type=bind,source=${quoted(mount.commonDir)},target=${quoted(mount.containerCommonDir)}`,
+		bind(mount.commonDir, mount.containerCommonDir),
 		"--mount",
-		`type=bind,source=${quoted(mount.dotGitFile)},target=${quoted(mount.containerDotGit)},readonly`,
+		bind(mount.dotGitFile, mount.containerDotGit, "readonly"),
 	];
 }
 
@@ -537,10 +556,7 @@ function workspacePlan(
 		return { unsupported: `${hostFolder} is not inside ${toplevel}.` };
 	}
 	const mainFolder = posix.join(main, sub);
-	const asMain = (text: string): string =>
-		text
-			.replaceAll("${localWorkspaceFolderBasename}", posix.basename(mainFolder))
-			.replaceAll("${localWorkspaceFolder}", mainFolder);
+	const asMain = (text: string): string => withFolder(text, mainFolder);
 	const stated = raw["workspaceMount"];
 	const folder = raw["workspaceFolder"];
 	let workspaceMount: string;
@@ -548,8 +564,8 @@ function workspacePlan(
 	let mounts: string[] = [];
 	if (stated === undefined || stated === null || stated === "") {
 		// The CLI's default: the git root at /workspaces/<its name>.
-		containerToplevel = posix.join("/workspaces", posix.basename(main));
-		workspaceMount = `type=bind,source=${quoted(toplevel)},target=${quoted(containerToplevel)},consistency=cached`;
+		containerToplevel = defaultWorkspaceFolder(main);
+		workspaceMount = bind(toplevel, containerToplevel, "consistency=cached");
 	} else if (typeof stated === "string") {
 		// Its variables put the main checkout's path in the mount's text.
 		quoted(mainFolder);
@@ -578,9 +594,7 @@ function workspacePlan(
 			workspaceMount = withSource(resolved, toplevel);
 		} else {
 			workspaceMount = resolved;
-			mounts = [
-				`type=bind,source=${quoted(toplevel)},target=${quoted(containerToplevel)}`,
-			];
+			mounts = [bind(toplevel, containerToplevel)];
 		}
 	} else {
 		return { unsupported: "its workspaceMount is not a string." };

@@ -30,7 +30,7 @@ import { MonacoBuffer, createModel } from "../monaco/buffer";
 import { monacoUnderJsdom } from "../monaco/jsdom.testKit";
 import { monaco } from "../monaco/load";
 import { PageHosts, type HostDocument } from "./hosts";
-import { HOVER_SEPARATOR } from "./hostAnswers";
+import { hoverSections } from "../../model/languageRequests";
 import { serversUnsaid, type HostsStatus } from "./hostStanding";
 import type { Notice } from "../../model/notice";
 
@@ -583,7 +583,7 @@ describe("features", () => {
         await hosts.request(1, "hover", { pos: { lineNumber: 1, column: 1 } })
           .settled
       )?.markdown,
-    ).toBe(`one${HOVER_SEPARATOR}two`);
+    ).toBe(hoverSections(["one", "two"]));
     // Formatting asks only the first.
     toolchain.answer = () => [];
     const format = hosts.request(1, "formatting", {

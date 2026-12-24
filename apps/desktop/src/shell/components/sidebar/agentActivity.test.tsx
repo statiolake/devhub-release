@@ -291,16 +291,14 @@ describe("what a row leads with when somebody named the Agent", () => {
   it("leads the tooltip with the name, and what it is doing after it", () => {
     mountGivenName("Investigator", "Reading the reconciler");
     expect(agentTooltip()).toEqual([
-      { icon: "statusWorking", text: "Investigator", tone: "working" },
+      { status: "working", text: "Investigator" },
       { text: "Reading the reconciler", style: "muted" },
     ]);
   });
 
   it("is the name alone in the tooltip while the Agent has said nothing", () => {
     mountGivenName("Investigator", undefined, "idle");
-    expect(agentTooltip()).toEqual([
-      { icon: "statusIdle", text: "Investigator", tone: "idle" },
-    ]);
+    expect(agentTooltip()).toEqual([{ status: "idle", text: "Investigator" }]);
   });
 });
 
@@ -325,24 +323,20 @@ describe("what an Agent's tooltip says", () => {
   it("is the row's mark and name, and what it is doing", () => {
     mount("Reading the reconciler");
     expect(agentTooltip()).toEqual([
-      { icon: "statusWorking", text: "Claude 1", tone: "working" },
+      { status: "working", text: "Claude 1" },
       { text: "Reading the reconciler", style: "muted" },
     ]);
   });
 
   it("falls back to the Agent's name the way the row does", () => {
     mountNamed("Claude 1", undefined, "idle");
-    expect(agentTooltip()).toEqual([
-      { icon: "statusIdle", text: "Claude 1", tone: "idle" },
-    ]);
+    expect(agentTooltip()).toEqual([{ status: "idle", text: "Claude 1" }]);
   });
 
   /** The unread mark is the row's mark, so it is the tooltip's mark too. */
   it("wears the unread mark and its colour when the row does", () => {
     mountIdle("waiting");
-    expect(agentTooltip()).toEqual([
-      { icon: "statusUnread", text: "Claude 1", tone: "waiting" },
-    ]);
+    expect(agentTooltip()).toEqual([{ status: "unread", text: "Claude 1" }]);
   });
 
   /**
@@ -490,7 +484,7 @@ describe("an Agent that would not stop", () => {
       screen.getByRole("button", { name: /^「.*」を閉じる$/ }),
     ).not.toHaveAttribute("data-tooltip");
     expect(tip()).toContainEqual({
-      icon: "statusError",
+      icon: "warning",
       text: `閉じる処理を再試行: エージェントを閉じる途中で閉じる処理が止まりました。${closeDiagnosticLabel("close_agents_unknown")}`,
       style: "danger",
     });

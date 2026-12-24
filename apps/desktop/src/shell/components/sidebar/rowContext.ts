@@ -41,7 +41,7 @@ export interface RowContextValue {
   readonly openWorkspaceMenu: (
     workspace: WorkspaceWire,
     at: Point,
-    menu: { readonly deletesWorktree: boolean; readonly fixed: boolean },
+    menu: { readonly deletesWorktree: boolean },
   ) => void;
   readonly reportFailure: (error: unknown) => void;
   /** The Orchestrator board (a Sidebar with no board: the empty one). */

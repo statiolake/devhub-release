@@ -33,6 +33,7 @@
  *   the record, and a message that is not JSON-RPC, carry their `anomaly`.
  */
 
+import { cutTo } from "../../model/cutText.js";
 import { failureText } from "../../model/failure.js";
 import { setCapped } from "./capped.js";
 import { REDACTED, scrubSecrets } from "../../model/secretShapes.js";
@@ -279,8 +280,7 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 function firstLine(text: string, max = 160): string {
-  const line = text.split("\n", 1)[0] ?? "";
-  return line.length > max ? `${line.slice(0, max)}…` : line;
+  return cutTo(text.split("\n", 1)[0] ?? "", max);
 }
 
 const SEVERITY = ["", "error", "warning", "info", "log", "debug"];
@@ -719,6 +719,12 @@ export class TraceRing implements TraceSink {
     });
   }
 
+  /** The server's process started, and what is said of it. */
+  started(text: string): void {
+    this.flushStderr();
+    this.#system("devhub", text, { started: true });
+  }
+
   /** A line of what happened around the conversation: always kept. */
   system(source: "stderr" | "devhub" | "anomaly", text: string): void {
     if (source === "stderr") {
@@ -788,14 +794,26 @@ export class TraceRing implements TraceSink {
     };
   }
 
-  #system(source: "stderr" | "devhub" | "anomaly", text: string): void {
+  #system(
+    source: "stderr" | "devhub" | "anomaly",
+    text: string,
+    more: Pick<LspTraceEntry, "started"> = {},
+  ): void {
     const at = Date.now();
     const kept = keptText(text, false, this.#owner.known).text;
     if (source === "anomaly") {
       const seq = this.#anomalies.get(kept);
       if (seq !== undefined && this.#again(seq, at)) return;
     }
-    this.#push({ seq: 0, at, kind: "system", source, summary: "", text: kept });
+    this.#push({
+      seq: 0,
+      at,
+      kind: "system",
+      source,
+      summary: "",
+      text: kept,
+      ...more,
+    });
     if (source === "anomaly") this.#anomalies.set(kept, this.#seq);
   }
 

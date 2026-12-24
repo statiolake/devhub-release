@@ -13,7 +13,7 @@ import {
   type ApiMemberName,
 } from "../../model/extensions/apiMembers.js";
 import { PART_CALL_TIMEOUT_MS } from "../../ipc/extensionBroker.js";
-import { refused } from "./access.js";
+import { refused } from "../../ipc/extensionAccess.js";
 
 /**
  * A subscription's key: a part's ids are its own, so the same extension's

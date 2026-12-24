@@ -21,7 +21,6 @@ import {
 	type RequestedLocation,
 } from "../../model/location.js";
 import type { ProfileLeft } from "../../model/profileChoices.js";
-import { workspaceGone } from "./agentConversations.js";
 import type { MachineId } from "../../model/machineId.js";
 import { openAgent } from "./openNamed.js";
 import type { AgentProfileResolution } from "../../model/intents.js";
@@ -53,7 +52,13 @@ import {
 	untilSignInStands,
 } from "../runtime/tailscaleCheck.js";
 import { toDomainProfile } from "./domainProfile.js";
-import { orchestratorLaunchProfile } from "../../model/orchestratorLaunch.js";
+import {
+	launchProfile,
+	noSuchProfileWords,
+	settingsProfile,
+	switchChoices,
+	switchProblem,
+} from "../../model/configuredProfiles.js";
 import { type Purpose, PURPOSES } from "../../model/orchestratorPurposes.js";
 import {
 	modelKindProblem,
@@ -123,9 +128,7 @@ export interface ProfileSaid {
 
 /** No profile of the settings has the id. */
 export function noSuchProfile(profileId: string): Refusal {
-	return new Refusal(
-		`'${profileId}' というエージェントのプロファイルはありません。`,
-	);
+	return new Refusal(noSuchProfileWords(profileId));
 }
 
 export class AgentProfiles {
@@ -201,12 +204,12 @@ export class AgentProfiles {
 	 * disagree about a profile's default mode.
 	 */
 	listed(): readonly TellProfile[] {
-		const { agent_profiles, orchestrator } = this.#ports.config();
+		const config = this.#ports.config();
 		return this.wire(true).profiles.map((profile) => {
 			const { description, hidden, bare } =
-				agent_profiles.find((one) => one.id === profile.id) ?? {};
+				settingsProfile(config, profile.id) ?? {};
 			const purposes = PURPOSES.filter((purpose) =>
-				(orchestrator.purposes[purpose] ?? []).includes(profile.id),
+				(config.orchestrator.purposes[purpose] ?? []).includes(profile.id),
 			);
 			return {
 				...profile,
@@ -240,20 +243,9 @@ export class AgentProfiles {
 				);
 	}
 
-	/**
-	 * A profile by id, as a launch reads it: one of the settings', or the
-	 * orchestrator's own (`ORCHESTRATOR_LAUNCH_ID`), made from `[orchestrator]
-	 * model`, `effort` and `env` (`orchestratorLaunchProfile`).
-	 */
+	/** A profile by id, as a launch reads it (`launchProfile`). */
 	configured(profileId: string): ConfiguredAgentProfile | undefined {
-		if (profileId === ORCHESTRATOR_LAUNCH_ID)
-			return orchestratorLaunchProfile(
-				this.#ports.config().orchestrator,
-				this.#ports.config().agent_profiles,
-			);
-		return this.#ports
-			.config()
-			.agent_profiles.find((profile) => profile.id === profileId);
+		return launchProfile(this.#ports.config(), profileId);
 	}
 
 	/**
@@ -277,9 +269,7 @@ export class AgentProfiles {
 			return {
 				kind: "failed",
 				code: "agent_profile_unavailable",
-				reason: bothRead(
-					`「${profileId}」というエージェントプロファイルはありません。`,
-				),
+				reason: bothRead(noSuchProfileWords(profileId)),
 			};
 		}
 		if (resume !== undefined && !isFollowedKind(configured.kind)) {
@@ -480,8 +470,8 @@ export class AgentProfiles {
 	}
 
 	/**
-	 * The profiles Agent `agentId` can be switched to: every configured
-	 * profile of its CLI, its own first marked current, each with what it is
+	 * The profiles offered for a switch of Agent `agentId`
+	 * (`switchChoices`), its own marked current, each with what it is
 	 * for and what its CLI's plan has left as last read (`profileLeft`, as
 	 * `profile list` says it; nothing is asked for this). Another CLI's are
 	 * not offered: a session goes on only under the CLI that keeps it.
@@ -490,26 +480,17 @@ export class AgentProfiles {
 		const agent = openAgent(this.#ports.model(), agentId);
 		// The Orchestrator runs from `[orchestrator]`, not from a profile.
 		if (agent.profile.id === ORCHESTRATOR_LAUNCH_ID) return [];
-		const kind = agent.profile.kind;
-		return this.#ports
-			.config()
-			.agent_profiles.filter(
-				(profile) =>
-					profile.kind === kind &&
-					(profile.bare === true) === agent.profile.bare &&
-					(profile.hidden !== true || profile.id === agent.profile.id),
-			)
-			.map((profile) => {
-				return {
-					id: profile.id,
-					label: profile.display_name,
-					current: profile.id === agent.profile.id,
-					...(profile.description === undefined
-						? {}
-						: { description: profile.description }),
-					left: this.#ports.left(profile.id, profile.kind),
-				};
-			});
+		return switchChoices(this.#ports.config(), agent.profile).map((profile) => {
+			return {
+				id: profile.id,
+				label: profile.display_name,
+				current: profile.id === agent.profile.id,
+				...(profile.description === undefined
+					? {}
+					: { description: profile.description }),
+				left: this.#ports.left(profile.id, profile.kind),
+			};
+		});
 	}
 
 	/**
@@ -534,13 +515,14 @@ export class AgentProfiles {
 				"agent_profile_unavailable",
 				"Orchestrator はプロファイルではなく、設定の Orchestrator にあるモデル・Effort・環境で動くため、プロファイルは切り替えられません。",
 			);
-		const configured = this.configured(profileId);
-		if (configured === undefined || profileId === ORCHESTRATOR_LAUNCH_ID)
+		const configured = settingsProfile(this.#ports.config(), profileId);
+		if (configured === undefined)
 			throw namedFailureAt(
 				"agent_profile_unavailable",
-				`「${profileId}」というエージェントプロファイルはありません。`,
+				noSuchProfileWords(profileId),
 			);
-		if (configured.kind !== agent.profile.kind)
+		const problem = switchProblem(agent.profile, configured);
+		if (problem === "cli")
 			throw namedFailureAt(
 				"agent_profile_unavailable",
 				obstacleSaid({
@@ -550,7 +532,7 @@ export class AgentProfiles {
 					runs: configured.kind,
 				}),
 			);
-		if ((configured.bare === true) !== agent.profile.bare)
+		if (problem === "tools")
 			throw namedFailureAt(
 				"agent_profile_unavailable",
 				configured.bare === true
@@ -558,7 +540,7 @@ export class AgentProfiles {
 					: `「${name}」はツールのない素のセッションで、「${configured.display_name}」はツールを使うプロファイルのため切り替えられません。新しいエージェントを始めてください。`,
 			);
 		const workspace = this.#ports.model().workspaceForAgent(agent.id);
-		if (workspace === undefined) throw workspaceGone(name);
+		if (workspace === undefined) throw new AgentNotOpen(agent.id);
 		// The session its conversation is in. None yet: it starts afresh.
 		const session = isFollowedKind(agent.profile.kind)
 			? await this.#ports.session(agent.id)

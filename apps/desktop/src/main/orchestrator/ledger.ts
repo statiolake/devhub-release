@@ -1,9 +1,10 @@
 import { type AgentId } from "../../model/ids.js";
 import type { Reason } from "../../model/refusal.js";
 import { raisedRef } from "../../model/raised.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import {
 	type Condition,
+	agentCondition,
 	taskCondition,
 	type RowKind,
 	sameCondition,
@@ -76,7 +77,7 @@ export class Ledger {
 			...rows.filter((one) => !(one.kind === kind && !told(one))),
 			{ ...taskCondition(kind, id, String(at)), text, at },
 		]);
-		this.ports.host.log(`[notice] %${String(id)}: ${kind} recorded`);
+		this.ports.host.log(`[notice] ${taskMark(id)}: ${kind} recorded`);
 	}
 
 	/**
@@ -261,7 +262,7 @@ export class Ledger {
 		store.unmute(task.id, (one) => ended.includes(one));
 		for (const one of ended)
 			this.ports.host.log(
-				`[suppress] %${String(task.id)}: the mute of ${one.event}${one.subject === "" ? "" : ` on ${one.subject}`} is over: its condition was read false (muted by ${raisedRef(one.by)})`,
+				`[suppress] ${taskMark(task.id)}: the mute of ${one.event}${one.subject === "" ? "" : ` on ${one.subject}`} is over: its condition was read false (muted by ${raisedRef(one.by)})`,
 			);
 	}
 
@@ -312,12 +313,54 @@ export class Ledger {
 		);
 	}
 
-	/** Agent `agentId`'s wait it must not make (`illegal_wait`), told to it; undefined: over. */
-	setIllegalWait(agentId: AgentId, row: Row | undefined): void {
+	/** The wait it must not make that agent `agentId` was told of (`waitFound`), until it is over. */
+	waitTold(agentId: AgentId): Row | undefined {
+		const subject = subjectKey({ kind: "agent", id: agentId });
+		return this.rows("illegal_wait").find((one) => one.subject === subject);
+	}
+
+	/**
+	 * Agent `agentId`, a member or a leader, found waiting as it must not:
+	 * told so once (`tell`), and each time it is found so again DevHub's
+	 * 困りごと says how (`report`; one open at a time). Its work is never
+	 * stopped for it. How a wait is seen, and when it is looked at again, is
+	 * each watch's (`WaitChecks`, `BackgroundWaitWatch`); that it was told is
+	 * the `illegal_wait` row here, so a restart tells nobody twice. The row's
+	 * `count` is how often it was found.
+	 */
+	waitFound(
+		agentId: AgentId,
+		found: {
+			readonly to: Addressee;
+			readonly marks: string;
+			readonly text: string;
+			/** Since when it waits. */
+			readonly since: number;
+		},
+		act: { readonly tell: () => void; readonly report: () => void },
+	): void {
+		const { to, marks, text, since } = found;
+		const was = this.waitTold(agentId);
+		const row = {
+			...agentCondition("illegal_wait", agentId, marks),
+			at: was?.at ?? since,
+			count: (was?.count ?? (was === undefined ? 0 : 1)) + 1,
+		};
+		this.#setRow(row.subject, "illegal_wait", () =>
+			was === undefined
+				? withRung({ ...row, text }, to, this.ports.now(), text)
+				: withRungs({ ...row, text: `${text} again` }, was.rungs ?? []),
+		);
+		if (was === undefined) act.tell();
+		else act.report();
+	}
+
+	/** Agent `agentId` no longer waits as it must not: found so again, it is told afresh. */
+	waitOver(agentId: AgentId): void {
 		this.#setRow(
 			subjectKey({ kind: "agent", id: agentId }),
 			"illegal_wait",
-			() => row,
+			() => undefined,
 		);
 	}
 

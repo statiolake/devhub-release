@@ -1,4 +1,4 @@
-import { aPageId } from "../../model/ids.testKit.js";
+import { aPageId, anAgentId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import { describe, expect, it, vi } from "vitest";
 import { errorWire } from "../../model/failure.js";
@@ -337,7 +337,7 @@ describe("what is refused, saying why", () => {
 	it("an Agent whose Workspace DevHub does not know, with no --workspace: none is taken for it", async () => {
 		const { service } = setup();
 		const unknown: PaneCaller = {
-			actor: { kind: "agent", agentId: "a-gone" },
+			actor: { kind: "agent", agentId: anAgentId("a-gone") },
 			machine: THIS_MACHINE,
 		};
 		await expect(service.runWords("pane", ["list"], unknown)).rejects.toThrow(

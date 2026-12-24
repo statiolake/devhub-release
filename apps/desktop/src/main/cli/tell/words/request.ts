@@ -3,14 +3,17 @@
  * the answer `agent answer` makes of a line's words.
  */
 
+import { openAgent } from "../agents.js";
 import type {
 	PendingRequest,
 	Question,
 	RequestAnswer,
+	RequestSubject,
 } from "../../../../model/conversation.js";
+import { isPermission } from "../../../../model/conversationReadings.js";
 import type { AnswerPart } from "../command.js";
 import type { TellCaller } from "../caller.js";
-import type { TellWorkspace } from "../ports.js";
+import type { TellPorts } from "../ports.js";
 import { clip } from "./conversation.js";
 import {
 	questionsAnswer,
@@ -18,21 +21,26 @@ import {
 } from "../../../../model/questionAnswer.js";
 import { Refusal } from "../../../../model/refusal.js";
 
-export function requestKind(request: PendingRequest): string {
-	switch (request.subject.kind) {
-		case "question":
-			return "質問";
-		case "elicitation":
-			return `MCP サーバーの依頼 (${request.subject.server})`;
-		default:
-			return "許可の確認";
-	}
+/** What kind of request it is, in words. */
+export function requestKind(asked: {
+	readonly kind: RequestSubject["kind"];
+}): string {
+	if (isPermission(asked)) return "許可の確認";
+	return asked.kind === "question" ? "質問" : "MCP サーバーの依頼";
+}
+
+/** A request as a line names it: `質問 req-1`. */
+export function requestName(request: {
+	readonly id: string;
+	readonly kind: RequestSubject["kind"];
+}): string {
+	return `${requestKind(request)} ${request.id}`;
 }
 
 /** A request as `agent requests` shows it. Permission prompts are listed, not offered. */
 export function requestView(request: PendingRequest): {
 	readonly id: string;
-	readonly kind: string;
+	readonly kind: RequestSubject["kind"];
 	readonly answerable: boolean;
 	readonly questions?: readonly {
 		/** 1-based: what `--q` takes, as does `id` and `header`. */
@@ -66,8 +74,8 @@ export function requestView(request: PendingRequest): {
 			answerable: false,
 			text:
 				subject.kind === "elicitation"
-					? `${request.id}  ${requestKind(request)}: ${clip(what)}\n  (DevHub で答えるもの)`
-					: `${request.id}  ${requestKind(request)}: ${clip(what)}\n  choices: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join("  ")}\n  (マスターが答えるもの: そのエスカレーションに答えがあれば、リーダーが --option <n> で渡します)`,
+					? `${request.id}  ${requestKind(subject)} (${subject.server}): ${clip(what)}\n  (DevHub で答えるもの)`
+					: `${request.id}  ${requestKind(subject)}: ${clip(what)}\n  choices: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join("  ")}\n  (マスターが答えるもの: そのエスカレーションに答えがあれば、リーダーが --option <n> で渡します)`,
 		};
 	}
 	const questions = subject.questions.map((question, index) => ({
@@ -89,7 +97,7 @@ export function requestView(request: PendingRequest): {
 		answerable: true,
 		questions,
 		text: [
-			`${request.id}  質問${questions.length > 1 ? ` (${String(questions.length)} 件、1 回でまとめて答える。--q のない質問は未回答として伝わる)` : ""}`,
+			`${request.id}  ${requestKind(subject)}${questions.length > 1 ? ` (${String(questions.length)} 件、1 回でまとめて答える。--q のない質問は未回答として伝わる)` : ""}`,
 			...questions.flatMap((question) => [
 				`  --q ${String(question.index)}  ${question.header}: ${question.text}  [${question.multiSelect ? "multiSelect: --option を複数" : "答えは 1 つ"}${question.allowsOther ? "、または --text" : ""}]`,
 				...question.options.map(
@@ -214,22 +222,20 @@ export function questionAnswer(
  */
 export function answeredBy(
 	caller: TellCaller | undefined,
-	workspaces: readonly TellWorkspace[],
+	ports: Pick<TellPorts, "workspaces">,
 ): string {
-	return `devhub CLI で ${tellerName(caller, workspaces)} が回答`;
+	return `devhub CLI で ${tellerName(caller, ports)} が回答`;
 }
 
 /** Who a command line is from, by name; the person when it is no Agent. */
 export function tellerName(
 	caller: TellCaller | undefined,
-	workspaces: readonly TellWorkspace[],
+	ports: Pick<TellPorts, "workspaces">,
 ): string {
 	const agent =
 		caller?.agentId === undefined
 			? undefined
-			: workspaces
-					.flatMap((workspace) => workspace.agents)
-					.find((each) => each.id === caller.agentId);
+			: openAgent(ports, caller.agentId);
 	return agent !== undefined
 		? `${agent.name} (${agent.id})`
 		: (caller?.agentId ?? "エージェント外のターミナル");

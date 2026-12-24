@@ -14,6 +14,7 @@
  * Not here: `:sb` and `:ball`, and `:bunload`.
  */
 
+import { countArgument } from "../dispatch";
 import { vimError } from "../../../../model/vimErrors";
 import {
   deleteBuffers,
@@ -59,24 +60,13 @@ export const buffer = defineEx({
   },
 });
 
-/** The count `:bn [N]` takes: absent is 1. */
-function stepCount(ctx: ExContext, arg: string): number | undefined {
-  const a = arg.trim();
-  if (a === "") return 1;
-  if (!/^\d+$/u.test(a)) {
-    ctx.error(vimError.trailing(a));
-    return undefined;
-  }
-  if (Number(a) === 0) {
-    ctx.error(vimError.count);
-    return undefined;
-  }
-  return Number(a);
-}
-
 function step(ctx: ExContext, sign: 1 | -1, arg: string): void {
-  const count = stepCount(ctx, arg);
-  if (count === undefined) return;
+  const count = countArgument(ctx, arg) ?? 1;
+  if (count === "refused") return;
+  if (count === 0) {
+    ctx.error(vimError.count);
+    return;
+  }
   editFound(ctx, stepBuffer(ctx.session.state, sign * count));
 }
 

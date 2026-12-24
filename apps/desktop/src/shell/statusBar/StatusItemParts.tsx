@@ -44,53 +44,6 @@ export function StatusWords({
   );
 }
 
-/**
- * A set of choices, the chosen one pressed. In the bar no choice is a stop
- * of the keyboard's (`inBar`): the bar's own keys walk it.
- */
-export function StatusChoices({
-  choices: { options, chosen, choose },
-  tooltip,
-  className,
-  inBar = false,
-  id,
-}: {
-  readonly choices: NonNullable<StatusItem["choices"]>;
-  readonly tooltip: string;
-  readonly className: string;
-  readonly inBar?: boolean;
-  readonly id?: string;
-}): ReactNode {
-  return (
-    <span
-      className={`mac-segmented ${className}`}
-      role="radiogroup"
-      title={inBar ? tooltip : undefined}
-      aria-label={tooltip}
-      data-item={id}
-    >
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          tabIndex={inBar ? -1 : undefined}
-          className="mac-button"
-          data-size={inBar ? "small" : undefined}
-          role="radio"
-          aria-checked={option.id === chosen}
-          title={option.tooltip}
-          data-choice={option.id}
-          onClick={() => {
-            if (option.id !== chosen) choose(option.id);
-          }}
-        >
-          {option.label}
-        </button>
-      ))}
-    </span>
-  );
-}
-
 /** Whether a press on the item does anything: else it is only read. */
 export function isPressable(item: StatusItem): boolean {
   return (

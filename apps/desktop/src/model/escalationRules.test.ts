@@ -30,6 +30,8 @@ import {
 } from "./escalationKinds.js";
 import {
   answerInFile,
+  choiceAnswered,
+  promptAnswered,
   amendedWords,
   editDraft,
   fillOwnHead,
@@ -766,5 +768,55 @@ describe("the two slots: what a raise does beside what the task holds", () => {
       answerEscalation(raised, CREDENTIAL_DECLINE, 30, CREDENTIAL_DECLINE)
         .answer,
     ).toMatchObject({ option: CREDENTIAL_DECLINE });
+  });
+});
+
+describe("the person's answer to a CLI's prompt", () => {
+  const asked = (marks: string, kind: ConditionKind = "permission") =>
+    raiseByDevhub(
+      fileWith(1),
+      {
+        taskId: taskId(1),
+        condition: { subject: "task 1", kind, marks },
+        title: "許可の確認",
+        markdown: "ツールを実行してよいか",
+        options: ["許可", "拒否"],
+      },
+      taskId(1),
+      20,
+    ).raised.escalation;
+
+  it("is the latest they gave to that very prompt, never one a leader's turn gave, nor one still open", () => {
+    const early = answerEscalation(asked("a1 r1"), "拒否", 30, "拒否");
+    const late = answerEscalation(asked("a1 r1"), "許可", 40, "許可");
+    expect(promptAnswered([late, early], "a1 r1")).toBe(late);
+    expect(promptAnswered([late, early], "a1 r2")).toBeUndefined();
+    expect(promptAnswered([asked("a1 r1")], "a1 r1")).toBeUndefined();
+    const byTurn: Escalation = {
+      ...late,
+      answer: {
+        ...late.answer!,
+        by: { agentId: anAgentId("a9"), reason: "前の答えのとおり" },
+      },
+    };
+    expect(promptAnswered([byTurn], "a1 r1")).toBeUndefined();
+    expect(promptAnswered([byTurn, early], "a1 r1")).toBe(early);
+    const other = answerEscalation(asked("a1 r1", "usage_limit"), "許可", 50);
+    expect(promptAnswered([other], "a1 r1")).toBeUndefined();
+  });
+
+  it("is a choice of the CLI's by its button or in its very words; other words are to be read", () => {
+    const choices = [{ label: "許可" }, { label: "拒否" }];
+    const answer = (markdown: string, option?: string) => ({
+      markdown,
+      at: 1,
+      ...(option === undefined ? {} : { option }),
+    });
+    expect(choiceAnswered(answer("", "拒否"), choices)).toBe(choices[1]);
+    expect(choiceAnswered(answer(" 許可\n"), choices)).toBe(choices[0]);
+    expect(
+      choiceAnswered(answer("許可するが次は聞いて"), choices),
+    ).toBeUndefined();
+    expect(choiceAnswered(undefined, choices)).toBeUndefined();
   });
 });

@@ -6,6 +6,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FindHears } from "./engine";
 import { FindBar } from "./FindBar";
+import { quietBridge } from "../bridge.testKit";
 
 /** The page, and the bar in it: at its top right, 50 high. */
 const PAGE = new DOMRect(100, 40, 600, 400);
@@ -14,6 +15,8 @@ const BAR = { left: 300, top: 10, width: 290, height: 50 };
 let hears: FindHears;
 
 beforeEach(() => {
+  // The keys its buttons name are read from the window's bridge.
+  window.devhub = quietBridge();
   const page = document.createElement("div");
   page.getBoundingClientRect = () => PAGE;
   const box = (name: string, value: unknown) =>

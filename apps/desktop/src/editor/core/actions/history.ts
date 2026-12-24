@@ -7,37 +7,15 @@
  * outside insert mode and Monaco's undo inside it.
  */
 
-import {
-  MODIFIABLE_OFF,
-  type ChangeContext,
-  type InsertContext,
-} from "../context";
 import { offMac, onMac } from "../entryKeys";
 import { defineAction, defineInsertAction } from "../registry";
-
-function undo(ctx: ChangeContext | InsertContext, count: number): void {
-  if (!ctx.modifiable) {
-    ctx.error(MODIFIABLE_OFF);
-    return;
-  }
-  // Nothing older: the key does nothing (and fails, for a macro).
-  if (ctx.undo(count) === 0) ctx.fail();
-}
-
-function redo(ctx: ChangeContext | InsertContext, count: number): void {
-  if (!ctx.modifiable) {
-    ctx.error(MODIFIABLE_OFF);
-    return;
-  }
-  if (ctx.redo(count) === 0) ctx.fail();
-}
 
 export const undoAction = defineAction({
   id: "undo",
   title: "元に戻す",
   english: "Undo",
   keys: ["u", onMac("<D-z>"), offMac("<C-z>")],
-  run: (ctx, count) => undo(ctx, count),
+  run: (ctx, count) => ctx.undo(count),
 });
 
 export const redoAction = defineAction({
@@ -45,7 +23,7 @@ export const redoAction = defineAction({
   title: "やり直す",
   english: "Redo",
   keys: ["<C-r>", onMac("<D-S-z>"), offMac("<C-S-z>")],
-  run: (ctx, count) => redo(ctx, count),
+  run: (ctx, count) => ctx.redo(count),
 });
 
 export const repeatChange = defineAction({
@@ -61,11 +39,11 @@ export const repeatChange = defineAction({
 export const undoInInsert = defineInsertAction({
   id: "undoInInsert",
   keys: [onMac("<D-z>"), offMac("<C-z>")],
-  run: (ctx) => undo(ctx, 1),
+  run: (ctx) => ctx.undo(1),
 });
 
 export const redoInInsert = defineInsertAction({
   id: "redoInInsert",
   keys: [onMac("<D-S-z>"), offMac("<C-S-z>")],
-  run: (ctx) => redo(ctx, 1),
+  run: (ctx) => ctx.redo(1),
 });

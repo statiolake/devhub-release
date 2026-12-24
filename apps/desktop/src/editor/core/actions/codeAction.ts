@@ -22,36 +22,20 @@ import type { CodeAction } from "../../../model/languageRequests";
 import { noLanguageServer, type PromptRow } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
+import { endOf, primarySelection, startOf } from "../targets";
 import type { Range } from "../types";
 
-/** The range to ask about: the cursor's position, or the selection. */
+/**
+ * The range to ask about: the cursor's position, or the selection. A server
+ * is asked about one range, so a block is asked about from its first line's
+ * part to its last one's.
+ */
 function rangeOf(ctx: ChangeContext): Range {
-  const cursor = ctx.cursors.cursors[ctx.cursors.primary];
-  const forward =
-    cursor.anchor.lineNumber < cursor.head.lineNumber ||
-    (cursor.anchor.lineNumber === cursor.head.lineNumber &&
-      cursor.anchor.column <= cursor.head.column);
-  const start = forward ? cursor.anchor : cursor.head;
-  const end = forward ? cursor.head : cursor.anchor;
-  if (ctx.mode === "visualLine") {
-    return {
-      startLineNumber: start.lineNumber,
-      startColumn: 1,
-      endLineNumber: end.lineNumber,
-      endColumn: ctx.buffer.getLineMaxColumn(end.lineNumber),
-    };
-  }
-  if (ctx.mode === "visual" || ctx.mode === "visualBlock") {
-    // The selection covers the character under its end.
-    const max = ctx.buffer.getLineMaxColumn(end.lineNumber);
-    return {
-      startLineNumber: start.lineNumber,
-      startColumn: start.column,
-      endLineNumber: end.lineNumber,
-      endColumn: Math.min(max, end.column + 1),
-    };
-  }
-  return range(start, start);
+  const selection = primarySelection(ctx);
+  if (selection !== undefined)
+    return range(startOf(selection), endOf(ctx.buffer, selection));
+  const { head } = ctx.cursors.cursors[ctx.cursors.primary];
+  return range(head, head);
 }
 
 function rowOf(action: CodeAction): PromptRow {

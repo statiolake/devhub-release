@@ -33,6 +33,9 @@ import { SCRATCH_ID, scratchWorkspace } from "./scratch.fixture";
 import { isPhoneCommand } from "../../../model/phoneCommands";
 import { fakeOf } from "../../../model/fake.testKit";
 
+/** No Workspace of DevHub's own is asked about. */
+const ORDINARY = { scratchWorkspaceId: "scratch" };
+
 let answer: string | undefined;
 const showContextMenu = vi.fn((_request: ContextMenu) =>
   Promise.resolve(answer),
@@ -342,7 +345,7 @@ describe("Copy Link", () => {
       close: vi.fn(),
       dispatch: vi.fn(),
       deletesWorktree: false,
-      fixed: false,
+      places: ORDINARY,
       copyLink,
       attachContainer: vi.fn(),
       openGroup: vi.fn(),
@@ -362,7 +365,7 @@ describe("Copy Link", () => {
         close: vi.fn(),
         dispatch: vi.fn(),
         deletesWorktree: false,
-        fixed: true,
+        places: { scratchWorkspaceId: local.id },
         copyLink,
         attachContainer: vi.fn(),
         openGroup: vi.fn(),
@@ -376,7 +379,7 @@ describe("what a right-click on a Workspace offers", () => {
     close: vi.fn(),
     dispatch: vi.fn(),
     deletesWorktree: false,
-    fixed: false,
+    places: ORDINARY,
     attachContainer: vi.fn(),
     openGroup: vi.fn(),
     ...over,
@@ -457,7 +460,12 @@ describe("what a right-click on a Workspace offers", () => {
 
   it("offers Scratch no close", () => {
     const local = workspace();
-    expect(workspaceMenuItems(local, actions({ fixed: true }))).toEqual([]);
+    expect(
+      workspaceMenuItems(
+        local,
+        actions({ places: { scratchWorkspaceId: local.id } }),
+      ),
+    ).toEqual([]);
   });
 });
 

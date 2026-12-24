@@ -4,7 +4,6 @@ import {
   completeNames,
   completionTarget,
   expandFileName,
-  fileLines,
   insertLines,
   rangeText,
   resolveFileName,
@@ -88,12 +87,6 @@ describe("file names", () => {
 });
 
 describe("the text of the file commands", () => {
-  it("a final line end ends the last line", () => {
-    expect(fileLines("x\ny\n")).toEqual(["x", "y"]);
-    expect(fileLines("x\r\ny")).toEqual(["x", "y"]);
-    expect(fileLines("")).toEqual([]);
-  });
-
   it(":%w writes the bytes :w does; a part is lines each ended", () => {
     // A file `a\nb\nc\n` is the lines a, b, c; `:w` writes them ended.
     const lines = ["a", "b", "c"];
@@ -129,8 +122,7 @@ describe("the text of the file commands", () => {
   });
 
   it(":r inserts the file's lines (not one more) below each line", () => {
-    const file = fileLines("x\ny\n");
-    expect(file).toHaveLength(2);
+    const file = ["x", "y"];
     expect(insertLines(["a", "b"], [1], file)).toEqual({
       lines: ["a", "x", "y", "b"],
       first: [2],

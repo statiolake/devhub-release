@@ -34,7 +34,8 @@ export function sameLastTurn(
     a?.stopped?.kind === b?.stopped?.kind &&
     credits[0] === credits[1] &&
     limits[0]?.entry === limits[1]?.entry &&
-    limits[0]?.resetsAt === limits[1]?.resetsAt
+    limits[0]?.resetsAt === limits[1]?.resetsAt &&
+    limits[0]?.over === limits[1]?.over
   );
 }
 
@@ -51,11 +52,13 @@ export function limitStopOf({
 /**
  * A GUI Agent's conversation standing stopped at a usage limit
  * (`limitStop` in `conversationReadings.ts`): the stop's turn end, when the limit
- * resets as its CLI reports it (`limitReset`), and the failure's words.
+ * resets, if anything says, whether it is over, as the conversation knows it
+ * (`LimitResumer.limit`), and the failure's words.
  */
 export interface AgentLimitStop {
   readonly entry: string;
   readonly resetsAt: number | undefined;
+  readonly over: boolean;
   readonly detail?: string;
 }
 

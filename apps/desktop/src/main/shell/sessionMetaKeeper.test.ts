@@ -56,6 +56,7 @@ function keeper(sessions: Record<string, SessionId> = {}) {
 	let agents: Agent[] = [];
 	const restored: [string, AgentMeta][] = [];
 	const managed: string[] = [];
+	const renamed: [string, string][] = [];
 	const asked: string[] = [];
 	const runs = (agentId: string, session: SessionId) => {
 		agents.find((one) => one.id === agentId)?.setSession(session);
@@ -67,7 +68,8 @@ function keeper(sessions: Record<string, SessionId> = {}) {
 			asked.push(agentId);
 			return Promise.resolve(sessions[agentId]);
 		},
-		restore: (agentId, meta, isManaged) => {
+		giveBack: (agentId, { name, meta, managed: isManaged }) => {
+			if (name !== undefined) renamed.push([agentId, name]);
 			restored.push([agentId, meta]);
 			if (isManaged) managed.push(agentId);
 			const one = agents.find((each) => each.id === agentId);
@@ -79,6 +81,7 @@ function keeper(sessions: Record<string, SessionId> = {}) {
 		keeper: made,
 		restored,
 		managed,
+		renamed,
 		asked,
 		/** The session Agent `agentId` runs. */
 		session: (agentId: string) =>
@@ -105,7 +108,7 @@ describe("SessionMetaKeeper", () => {
 			sessionOf: () => {
 				throw new Error("a GUI agent's session is told, not asked");
 			},
-			restore: () => undefined,
+			giveBack: () => undefined,
 			profileArgs: () => ["--model", "opus"],
 		});
 		let agents: Agent[] = [
@@ -157,6 +160,7 @@ describe("SessionMetaKeeper", () => {
 		kept.sweep();
 		named("a1", sessionId("c-1"));
 		expect(kept.known("claude").get("c-1")).toEqual({
+			name: "Fixer",
 			meta: { parent: "orch" },
 			liveAgentId: "a1",
 		});
@@ -175,6 +179,7 @@ describe("SessionMetaKeeper", () => {
 		set([]);
 		kept.sweep();
 		expect(kept.known("claude").get("c-1")).toEqual({
+			name: "Fixer",
 			meta: { parent: "orch", state: "done" },
 		});
 		// And after a restart of DevHub.
@@ -197,10 +202,8 @@ describe("SessionMetaKeeper", () => {
 		set([agent(anAgentId("a2"), {}, { args: ["--resume", "c-1"] })]);
 		kept.sweep();
 		expect(managed).toEqual(["a2"]);
-		expect(kept.resumedIn(agent(anAgentId("a3")), sessionId("c-1"))).toEqual({
-			meta: {},
-			managed: true,
-		});
+		kept.resumedIn(agent(anAgentId("a3")), sessionId("c-1"));
+		expect(managed).toEqual(["a2", "a3"]);
 	});
 
 	it("gives the pairs back to an agent started on the session, not to one already there", async () => {
@@ -229,13 +232,12 @@ describe("SessionMetaKeeper", () => {
 		other.keeper.sweep();
 		expect(other.restored).toEqual([]);
 		// `/resume` inside a GUI agent with no pairs of its own.
-		expect(kept.resumedIn(agent(anAgentId("a4")), sessionId("c-1"))).toEqual({
-			meta: { parent: "orch" },
-			managed: false,
-		});
-		expect(
-			kept.resumedIn(agent(anAgentId("a5"), { k: "v" }), sessionId("c-1")),
-		).toBeUndefined();
+		kept.resumedIn(agent(anAgentId("a4")), sessionId("c-1"));
+		kept.resumedIn(agent(anAgentId("a5"), { k: "v" }), sessionId("c-1"));
+		expect(restored).toEqual([
+			["a2", { parent: "orch" }],
+			["a4", { parent: "orch" }],
+		]);
 	});
 
 	it("does not give back the mark of a session DevHub ran for itself", () => {
@@ -247,12 +249,11 @@ describe("SessionMetaKeeper", () => {
 		kept.closed(own, sessionId("c-1"));
 		set([agent(anAgentId("a2"), {}, { args: ["--resume", "c-1"] })]);
 		kept.sweep();
-		expect(restored).toEqual([["a2", { parent: "orch" }]]);
-		expect(
-			kept.resumedIn(agent(anAgentId("a3")), sessionId("c-1"))?.meta,
-		).toEqual({
-			parent: "orch",
-		});
+		kept.resumedIn(agent(anAgentId("a3")), sessionId("c-1"));
+		expect(restored).toEqual([
+			["a2", { parent: "orch" }],
+			["a3", { parent: "orch" }],
+		]);
 	});
 
 	it("asks no agent's session from the save path: its CLI's naming writes it, once", () => {
@@ -302,13 +303,9 @@ describe("SessionMetaKeeper", () => {
 		const { keeper: kept, set } = keeper({ live: sessionId("c-live") });
 		set([agent(anAgentId("live"))]);
 		await expect(
-			kept.set("claude", sessionId("c-old"), "role", "reviewer", "Old"),
+			kept.set("claude", sessionId("c-old"), "role", "reviewer"),
 		).resolves.toEqual({
 			role: "reviewer",
-		});
-		expect(kept.index.of("claude", sessionId("c-old"))).toMatchObject({
-			name: "Old",
-			named: true,
 		});
 		await expect(
 			kept.set("claude", sessionId("c-old"), "role", undefined),
@@ -323,5 +320,98 @@ describe("SessionMetaKeeper", () => {
 		await expect(kept.set("shell", sessionId("s"), "k", "v")).rejects.toThrow(
 			/no metadata/,
 		);
+	});
+
+	it("writes a person's name down for the session, on the save and again once renamed, and none for a label", () => {
+		const { keeper: kept, set, named } = keeper();
+		const resumed = { args: ["--resume", "c-1"] };
+		set([
+			agent(anAgentId("a1"), {}, { ...resumed, name: "review", named: true }),
+			agent(anAgentId("a2")),
+		]);
+		kept.sweep();
+		named("a2", sessionId("c-2"));
+		const of = (session: string) => kept.index.of("claude", sessionId(session));
+		expect(of("c-1")).toMatchObject({ name: "review", named: true });
+		expect(of("c-2")).toBeUndefined();
+		set([
+			agent(anAgentId("a1"), {}, { ...resumed, name: "release", named: true }),
+		]);
+		kept.sweep();
+		expect(of("c-1")).toMatchObject({ name: "release", named: true });
+	});
+
+	it("gives a name back to an agent started since, whatever pairs it has, and never writes a label over it", () => {
+		const { keeper: kept, set, renamed, restored, named } = keeper();
+		const reviewed = agent(
+			anAgentId("a1"),
+			{},
+			{ name: "review", named: true },
+		);
+		kept.closed(reviewed, sessionId("c-1"));
+		kept.closed(reviewed, sessionId("c-2"));
+		kept.closed(reviewed, sessionId("c-3"));
+		// One DevHub started with, on a session a person named and unnamed.
+		const seeded = agent(
+			anAgentId("a2"),
+			{ k: "v" },
+			{ args: ["--resume", "c-1"] },
+		);
+		kept.seed(["a2"]);
+		const since = agent(
+			anAgentId("a3"),
+			{ k: "v" },
+			{ args: ["--resume", "c-2"] },
+		);
+		const mine = agent(anAgentId("a4"), {}, { name: "mine", named: true });
+		set([seeded, since, mine]);
+		kept.sweep();
+		kept.sweep();
+		expect(renamed).toEqual([["a3", "review"]]);
+		expect(restored).toEqual([["a3", {}]]);
+		const name = (session: string) =>
+			kept.index.of("claude", sessionId(session))?.name;
+		expect([name("c-1"), name("c-2")]).toEqual(["review", "review"]);
+		// `/resume` in one a person named: its own name goes with the session.
+		named("a4", sessionId("c-9"));
+		named("a4", sessionId("c-3"));
+		kept.resumedIn(mine, sessionId("c-3"));
+		expect(renamed).toHaveLength(1);
+		expect(name("c-3")).toBe("mine");
+	});
+
+	it("gives an agent back what `/resume` went on with, though its CLI named the session first", () => {
+		const { keeper: kept, set, renamed, restored, named } = keeper();
+		kept.closed(
+			agent(anAgentId("a1"), { role: "x" }, { name: "review", named: true }),
+			sessionId("c-1"),
+		);
+		const other = agent(anAgentId("a2"));
+		set([other]);
+		kept.sweep();
+		named("a2", sessionId("c-2"));
+		named("a2", sessionId("c-1"));
+		kept.resumedIn(other, sessionId("c-1"));
+		expect(renamed.at(0)).toEqual(["a2", "review"]);
+		expect(restored.at(0)).toEqual(["a2", { role: "x" }]);
+		expect(kept.index.of("claude", sessionId("c-1"))).toMatchObject({
+			meta: { role: "x" },
+			name: "review",
+		});
+	});
+
+	it("keeps a stopped session's name when its last pair is taken away", async () => {
+		const { keeper: kept } = keeper();
+		const reviewed = agent(
+			anAgentId("a1"),
+			{ role: "x" },
+			{ name: "review", named: true },
+		);
+		kept.closed(reviewed, sessionId("c-1"));
+		await kept.set("claude", sessionId("c-1"), "role", undefined);
+		expect(kept.known("claude").get("c-1")).toEqual({
+			name: "review",
+			meta: {},
+		});
 	});
 });

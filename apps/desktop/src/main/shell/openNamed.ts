@@ -4,6 +4,7 @@
  * refusal in words when none is open.
  */
 
+import { workspaceAt } from "../../model/location.js";
 import type { MachineId } from "../../model/machineId.js";
 import {
 	agentId as parseAgentId,
@@ -35,9 +36,7 @@ export function openWorkspaceAt(
 	root: string,
 	machine: MachineId,
 ): Workspace {
-	const workspace = model.workspaces.find(
-		(candidate) => candidate.root === root && candidate.machine === machine,
-	);
+	const workspace = workspaceAt(model.workspaces, machine, root);
 	if (!workspace) {
 		throw new Refusal(`${root} をルートとするワークスペースはありません`);
 	}

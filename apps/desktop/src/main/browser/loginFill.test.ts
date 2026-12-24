@@ -1,12 +1,17 @@
 /** A fill where an Agent touched the site before: who is asked, and what is told. */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeOf } from "../../model/fake.testKit.js";
 import type { Credentials, FillRequest } from "../secrets/credentials.js";
 import { SecretValue } from "../secrets/secretValue.js";
 import { DocumentGuard, SiteTouches } from "./documentGuard.js";
 import { fillLogin, type FillContext } from "./loginFill.js";
 import type { BrowserTab } from "./types.js";
+
+// The clipboard of an app that does not run here (`clipboardKept.test.ts`).
+vi.mock("./clipboardKept.js", () => ({
+	keepClipboard: () => Promise.resolve(),
+}));
 
 const TOUCH = { what: "Runtime.evaluate", at: 0 };
 const ANSWERS: Record<string, unknown> = {

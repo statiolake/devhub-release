@@ -247,7 +247,12 @@ export function setup(
 		home: options.home ?? "/home/user",
 		knownHostsFiles: () => [knownHosts],
 		keepLogin: (namespace, origin, user, password) => {
-			fake.kept.push({ namespace, origin, user, password });
+			fake.kept.push({
+				namespace,
+				origin,
+				user,
+				password: password.reveal("ssh"),
+			});
 			return Promise.resolve(`devhub://${namespace}/kept`);
 		},
 		...(options.remembers === true ? { passphrases } : {}),

@@ -1,11 +1,11 @@
 /**
  * A limit an Agent is told is the one DevHub holds to: the charter's, the
  * verbs' and the `/devhub` skill's words take it from its constant (`timeLength(…)`,
- * `everyWords(…)`), so a changed constant cannot leave its words behind.
+ * `formatInterval(…)`), so a changed constant cannot leave its words behind.
  *
  * Read from the source: a length of time, a size or a count of ten or more
  * typed out in one of these files' texts is found, whatever it means. One
- * that is no limit of DevHub's (an example of what may be typed, the form of an id) is named in
+ * that is no limit of DevHub's (an example of what may be typed) is named in
  * `EXAMPLES`.
  */
 
@@ -28,11 +28,12 @@ const WORDS = [
   "model/verbCards.ts",
 ];
 
+/** Every file of the browser is one too: its verbs' answers and refusals are written where each is decided. */
+const BROWSER = "main/browser/";
+
 /** What stands typed out and is no limit of DevHub's: where, and in what words. */
 const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   "main/agent/devhubSkill.ts": [
-    "4 文字以上の一意な先頭",
-    "英数字 8 文字",
     "--every 30m",
     "同じ指示を 30 分ごとに送る",
     "--every 45m --times 1",
@@ -90,10 +91,16 @@ function typedNumbers(source: Source): string[] {
 }
 
 describe("the numbers an Agent is told", () => {
-  const sources = shippedSources().filter(({ path }) => WORDS.includes(path));
+  const sources = shippedSources().filter(
+    ({ path }) => WORDS.includes(path) || path.startsWith(BROWSER),
+  );
 
   it("come from their constants", () => {
-    expect(sources.map(({ path }) => path).sort()).toEqual(WORDS);
+    const paths = sources.map(({ path }) => path);
+    expect(paths.filter((path) => !path.startsWith(BROWSER)).sort()).toEqual(
+      WORDS,
+    );
+    expect(paths.some((path) => path.startsWith(BROWSER))).toBe(true);
     expect(sources.flatMap(typedNumbers)).toEqual([]);
   });
 

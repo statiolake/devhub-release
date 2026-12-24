@@ -14,7 +14,8 @@ import {
   troubleId,
 } from "../orchestrationIds.js";
 import { closedKept, closedKey, type Closed } from "../archive.js";
-import type { Escalation } from "../escalations.js";
+import { isEscalationState, type Escalation } from "../escalations.js";
+import { isTroubleHandling } from "../troubles.js";
 import type { Task } from "../tasks.js";
 import { isRecord } from "../escalationChecks.js";
 import { escalationFrom } from "./current/escalation.js";
@@ -99,7 +100,7 @@ function closedFrom(line: string): Closed | undefined {
           }
         : undefined;
     case "escalation":
-      return isNumbered(on) && typeof state === "string"
+      return isNumbered(on) && isEscalationState(state)
         ? {
             kind,
             id: escalationId(id),
@@ -113,7 +114,7 @@ function closedFrom(line: string): Closed | undefined {
           }
         : undefined;
     case "trouble":
-      return (on === 0 || isNumbered(on)) && typeof handled === "string"
+      return (on === 0 || isNumbered(on)) && isTroubleHandling(handled)
         ? {
             kind,
             id: troubleId(id),

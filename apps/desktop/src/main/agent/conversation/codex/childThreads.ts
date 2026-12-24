@@ -219,7 +219,7 @@ export class ChildThreads {
 				? [
 						{
 							id: entry.id,
-							kind: "subagent",
+							kind: "subagent" as const,
 							title: entry.spawns.label,
 							call: entry.id,
 							// Stopped by interrupting its threads' turns, once one is known.

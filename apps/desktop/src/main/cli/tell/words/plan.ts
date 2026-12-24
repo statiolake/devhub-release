@@ -1,9 +1,19 @@
-import type { TaskId } from "../../../../model/orchestrationIds.js";
+import {
+	taskMark,
+	gateMark,
+	taskTag,
+	type TaskId,
+} from "../../../../model/orchestrationIds.js";
 /**
  * The plan in an answer: what waits on what, and the gates between.
  */
 
-import { type NodeRef, refWords, taskRef } from "../../../../model/plan.js";
+import {
+	type NodeRef,
+	type PlanRisk,
+	refWords,
+	taskRef,
+} from "../../../../model/plan.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import { priorityWords } from "../../../../model/priority.js";
 import {
@@ -33,7 +43,7 @@ export function countsWords(board: OrchestratorBoardWire): string {
 	return [
 		...(board.plan.run === undefined ? [] : [runWords(board.plan.run)]),
 		...(filed.length === 0
-			? ["開いているタスクはありません"]
+			? [board.off ?? "開いているタスクはありません"]
 			: filed.map(
 					({ state, tasks }) =>
 						`${TASK_STATE_WORDS[state]} ${String(tasks.length)}`,
@@ -56,9 +66,7 @@ function runWords(
 	].join(" · ");
 }
 
-const RISK_WORDS: Readonly<
-	Record<NonNullable<TaskWire["plan"]["risk"]>, string>
-> = {
+const RISK_WORDS: Readonly<Record<PlanRisk, string>> = {
 	overdue: "期限超過",
 	late: "間に合わない",
 	behind: "遅れ気味",
@@ -109,7 +117,7 @@ export function planLines(task: TaskWire, now: number): string[] {
 		task.state.kind === "done"
 			? []
 			: [
-					`latest finish: ${whenWords(plan.latestFinish.at, now)} (%${String(plan.latestFinish.from)} の期限から)`,
+					`latest finish: ${whenWords(plan.latestFinish.at, now)} (${taskMark(plan.latestFinish.from)} の期限から)`,
 				]),
 		...(plan.risk === undefined
 			? []
@@ -130,7 +138,7 @@ export function gateLine(gate: GateWire): string {
 					` — ${one.short} は ${dateTime(one.unmet.at)} に満たされていません: ${one.unmet.words}`,
 				],
 	);
-	return `gate=${String(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${unmet.join("")}${gate.stalled === true ? " — 予定超過" : ""}`;
+	return `${gateMark(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${unmet.join("")}${gate.stalled === true ? " — 予定超過" : ""}`;
 }
 
 /**
@@ -185,12 +193,12 @@ export function planText(
 						: "";
 			const risk =
 				task.plan.risk === undefined ? "" : ` ⚠ ${RISK_WORDS[task.plan.risk]}`;
-			return `${mark} %${String(task.id)} ${taskStateWords(task.state)} 「${task.title}」${task.plan.priority === undefined ? "" : ` 優先度 ${priorityWords(task.plan.priority)}`}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.pinned === true ? " · ピン留め" : ""}`;
+			return `${mark} ${taskMark(task.id)} ${taskStateWords(task.state)} 「${task.title}」${task.plan.priority === undefined ? "" : ` 優先度 ${priorityWords(task.plan.priority)}`}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.pinned === true ? " · ピン留め" : ""}`;
 		}
 		const gate = gates.get(ref);
 		if (gate === undefined) return `◇ ${ref}`;
 		const urls = gate.conditions.flatMap((one) => one.urls ?? []);
-		return `◇ gate=${String(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.last === undefined ? "まだ" : whenWords(gate.check.last.at, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 予定超過" : ""}`;
+		return `◇ ${gateMark(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.last === undefined ? "まだ" : whenWords(gate.check.last.at, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 予定超過" : ""}`;
 	};
 	const walk = (ref: NodeRef, depth: number) => {
 		const indent = "  ".repeat(depth);
@@ -220,10 +228,10 @@ export function planText(
 			? []
 			: ["", head, ...items.map((one) => `  ${one.line}`)];
 	const task = (id: TaskId) => byRef.get(taskRef(id));
-	const risky = (risk: string) =>
+	const risky = (risk: PlanRisk) =>
 		open
 			.filter((one) => one.plan.risk === risk)
-			.map((one) => ({ line: `%${String(one.id)}「${one.title}」` }));
+			.map((one) => ({ line: taskTag(one) }));
 	const run = board.plan.run;
 	return [
 		...(run === undefined
@@ -234,11 +242,11 @@ export function planText(
 							([word, ids]) =>
 								ids === undefined || ids.length === 0
 									? []
-									: [`${word} ${ids.map((id) => `%${String(id)}`).join(", ")}`],
+									: [`${word} ${ids.map(taskMark).join(", ")}`],
 						);
 						return lists.length === 0 ? "" : ` (${lists.join("; ")})`;
 					})()}`,
-					`優先度順: ${run.order.length === 0 ? "なし" : run.order.map((id) => `%${String(id)}${task(id)?.plan.priority === undefined ? "" : ` (${priorityWords(task(id)!.plan.priority!)})`}`).join(" → ")}`,
+					`優先度順: ${run.order.length === 0 ? "なし" : run.order.map((id) => `${taskMark(id)}${task(id)?.plan.priority === undefined ? "" : ` (${priorityWords(task(id)!.plan.priority!)})`}`).join(" → ")}`,
 					"",
 				]),
 		...(lines.length === 0

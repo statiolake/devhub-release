@@ -2,7 +2,7 @@
  * This month's API spend, as DevHub tracks it (`docs/claude-billing.md`).
  *
  * The figure is DevHub's own: the requests its Claude Agents ran on the API
- * (Agent SDK) backend this month — each request of a session at a time a
+ * key this month — each request of a session at a time a
  * period in `api-periods.json` ran that session on API (`claudeBilling.ts`
  * `billedAt`), and each side question answered on it (`apiAsides.ts`) —
  * priced at list price (`model/tokenPrices.ts`). Each sum reads
@@ -19,6 +19,8 @@
 
 import type { ApiCreditWire } from "../../ipc/tokenUsage.js";
 import { Refusal } from "../../model/refusal.js";
+import { formatCost } from "../../model/tokenFigures.js";
+import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
 import { countedAtDearest } from "../../model/tokenPrices.js";
 import {
 	startOfMonthUtc,
@@ -34,12 +36,6 @@ export const UNREAD_KEPT_MS = 1_000;
 export const SPEND_READ_MS = 20_000;
 
 type Summed = BilledCost & { readonly unread?: SpendUnread };
-
-/**
- * How long "no credit left" holds before one trial is allowed: the next
- * choice of the API tries again, and a refusal sets it again.
- */
-export const CREDIT_RECHECK_MS = 6 * 60 * 60 * 1000;
 
 export interface SpendOptions {
 	/** `[claude] api_monthly_limit_usd`. */
@@ -207,7 +203,7 @@ export function apiAllowance(
 			),
 		};
 	if (credit.countedUsd >= limit) {
-		const reached = `DevHub が数えた今月の API の支出が、月間の上限 $${limit.toFixed(2)} に達しました`;
+		const reached = `DevHub が数えた今月の API の支出が、月間の上限 ${formatCost(limit)} に達しました`;
 		return {
 			allowed: false,
 			why: "reached",

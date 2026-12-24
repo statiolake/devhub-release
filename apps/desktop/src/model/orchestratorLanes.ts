@@ -25,13 +25,11 @@
  *    trouble on it);
  * 2. In progress — one is moving or due to (`stateLane`), or one of its Agents is at work (`working`,
  *    `background`, `waiting` on a prompt, `unknown` while it is read);
- * 3. Waiting — one is Waiting, or one of its Agents needs action with no task
- *    (stopped, bound to nothing: the △ says so);
- * 4. done (`closed`) — nothing about it is open: its tasks are done, or it
- *    has none. Not a lane of its own (the person: 「完了タスクは消して」):
- *    DevHub closes such a Workspace when nothing would be lost
+ * 3. Waiting — everything else: a task that waits, an Agent that needs action
+ *    with no task (the △ says so), and a Workspace nothing about is open in,
+ *    which DevHub closes when nothing would be lost
  *    (`main/orchestrator/autoClose.ts`); until then, or when it is not safe,
- *    it is drawn in Waiting with 要整理 and the reason (`board.tidy`).
+ *    it stands here with 要整理 and the reason (`board.tidy`).
  *
  * Needing action (要対応) is not a place: it is the △ on the row
  * (`agentStates.needsAction`), wherever the row stands.
@@ -51,7 +49,7 @@ import {
 import { TASK_STATE_DISPLAY_WORDS, type TaskStateKind } from "./taskState.js";
 import type { OrchestratorBoardWire } from "../ipc/orchestratorBoard.js";
 
-export type LaneId = "ask" | "progress" | "waiting" | "closed";
+export type LaneId = "ask" | "progress" | "waiting";
 
 export interface LaneSpec {
   readonly id: LaneId;
@@ -61,7 +59,7 @@ export interface LaneSpec {
   readonly hint: string;
 }
 
-/** In the board's order: the lanes drawn (done is drawn in Waiting). */
+/** In the board's order. */
 export const LANES: readonly LaneSpec[] = [
   {
     id: "ask",
@@ -139,16 +137,7 @@ export function laneOf(
     )
   )
     return "progress";
-  if (
-    lanes.has("waiting") ||
-    agents.some(
-      (agent) =>
-        states[agent.id]?.needsAction !== undefined ||
-        states[agent.id]?.notManaged !== undefined,
-    )
-  )
-    return "waiting";
-  return "closed";
+  return "waiting";
 }
 
 /**
@@ -162,14 +151,13 @@ function stateLane(state: TaskStateKind): LaneId {
       return "ask";
     case "waiting":
     case "unread":
+    case "done":
       return "waiting";
     case "processing":
     case "direct":
     case "checking":
     case "neglected":
       return "progress";
-    case "done":
-      return "closed";
   }
 }
 
@@ -243,11 +231,6 @@ export function groupByLane<T>(
 ): readonly LaneGroup<T>[] {
   return LANES.map((lane) => ({
     lane,
-    items: items.filter((item) => shownLane(laneOfItem(item)) === lane.id),
+    items: items.filter((item) => laneOfItem(item) === lane.id),
   })).filter((group) => group.items.length > 0);
-}
-
-/** The lane an item is drawn in: done (`closed`) is drawn in Waiting, 要整理. */
-export function shownLane(lane: LaneId): LaneId {
-  return lane === "closed" ? "waiting" : lane;
 }

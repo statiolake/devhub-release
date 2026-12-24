@@ -17,6 +17,7 @@ import {
 	subagentState,
 	toolCallStatus,
 } from "./itemWords.js";
+import { rawEntry } from "./entryIds.js";
 import type { CodexFileChange, Item } from "./items.js";
 import type {
 	PatchUpdated,
@@ -138,7 +139,7 @@ export class DrawnItems {
 					},
 					threadId,
 				);
-				const rawId = entryId(`${id}#raw`);
+				const rawId = rawEntry(id);
 				if (item.content.length > 0 || this.writer.entry(rawId) !== undefined) {
 					this.put(
 						{
@@ -470,7 +471,7 @@ export class DrawnItems {
 				id,
 				parent,
 				item.tool,
-				titled(COLLAB_TITLES[item.tool]!, firstLine(item.prompt)),
+				titled(COLLAB_TITLES[item.tool], firstLine(item.prompt)),
 				{
 					prompt: item.prompt,
 					model: item.model,
@@ -523,7 +524,7 @@ export class DrawnItems {
 						id,
 						parent,
 						"spawnAgent",
-						`${COLLAB_TITLES["spawnAgent"]!}: ${item.agentPath}`,
+						`${COLLAB_TITLES.spawnAgent}: ${item.agentPath}`,
 						input,
 						"succeeded",
 						undefined,
@@ -550,7 +551,7 @@ export class DrawnItems {
 						id,
 						parent,
 						tool,
-						`${COLLAB_TITLES[tool]!}: ${item.agentPath}`,
+						`${COLLAB_TITLES[tool]}: ${item.agentPath}`,
 						input,
 						"succeeded",
 						undefined,
@@ -607,7 +608,7 @@ export class DrawnItems {
 	) {
 		if (!this.children.placed(threadId)) return undefined;
 		const base = itemEntryId(threadId, itemId);
-		const id = raw ? entryId(`${base}#raw`) : base;
+		const id = raw ? rawEntry(base) : base;
 		if (raw && this.writer.entry(id) === undefined) {
 			const summary = this.streamingEntry(threadId, itemId);
 			if (summary === undefined) return undefined;

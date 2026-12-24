@@ -19,7 +19,6 @@ import {
 import type { Usage } from "../../../model/usage.js";
 import { Refusal } from "../../../model/refusal.js";
 import {
-	CHECK_TIMEOUT_MS,
 	GoalKeeper,
 	RETRIES_MS,
 	SILENT_CHECKS,
@@ -402,7 +401,6 @@ describe("a check that gives no verdict", () => {
 	it.each([
 		["fails", broken],
 		["cannot be read", (w: W) => w.answer("たぶん")],
-		["never comes", (w: W) => wait(w, CHECK_TIMEOUT_MS)],
 	] as const)(
 		"%s: it is asked for again after a while, the Agent sent nothing, and in the end the goal stops",
 		async (_name, go) => {

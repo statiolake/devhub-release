@@ -37,19 +37,21 @@ it("says the last verdict on how a task's member waits, where there is one", () 
 });
 
 it("names a task's step, or says that it is in none or not decided yet, with why", () => {
-	const project = "acme/1";
+	const named = (name: string) => ({ name, when: [] });
 	const unread = (on: UnreadWait) =>
-		stepWords({ project, status: "unread", unread: on });
-	expect(stepWords({ project, status: "matched", name: "Review" })).toBe(
-		"Review",
-	);
-	expect(stepWords({ project, status: "unmatched" })).toBe(
-		`ステップ未確定（${workflowStepWords({ kind: "unmatched" }, "message")}）`,
+		stepWords({ reading: { kind: "notRead" }, unread: on });
+	expect(
+		stepWords({ reading: { kind: "matched", state: named("Review") } }),
+	).toBe("Review");
+	expect(stepWords({ reading: { kind: "unmatched" } })).toBe(
+		`ステップ未確定（${workflowStepWords({ kind: "unmatched" }, { kind: "github" }, "message")}）`,
 	);
 	expect(
-		stepWords({ project, status: "ambiguous", candidates: ["A", "B"] }),
+		stepWords({
+			reading: { kind: "ambiguous", candidates: [named("A"), named("B")] },
+		}),
 	).toContain("複数の工程に当てはまる (A / B)");
-	expect(stepWords({ project, status: "unread" })).toBe(
+	expect(stepWords({ reading: { kind: "notRead" } })).toBe(
 		"ステップ未確定（GitHub から読み込み中。読めれば決まるので待つ）",
 	);
 	const retry: UnreadWait = {
@@ -64,7 +66,7 @@ it("names a task's step, or says that it is in none or not decided yet, with why
 		},
 	};
 	expect(unread(retry)).toBe(
-		`ステップ未確定（${workflowStepWords({ kind: "unread", on: retry }, "message")}）`,
+		`ステップ未確定（${workflowStepWords({ kind: "notRead" }, retry, "message")}）`,
 	);
 	expect(unread(retry)).toContain("GitHub から読めない: Bad credentials");
 	expect(unread({ kind: "rate_limit", words: "rate limit" })).toBe(

@@ -168,7 +168,7 @@ export function settledCaller(
 			if (claimed.agentId === connected.agentId)
 				return { ...claimed, ...opened };
 			const workspaceId = claimed.workspaceId ?? workspaceOf(connected.agentId);
-			// Another's session context and `--as` label are not this Agent's.
+			// Another's `--as` label is not this Agent's.
 			return {
 				machine: THIS_MACHINE,
 				agentId: connected.agentId,

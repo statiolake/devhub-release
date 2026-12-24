@@ -26,7 +26,10 @@ import {
 import type { Workspace } from "../../model/workspace.js";
 import type { Config } from "../../model/config.js";
 import { gitHubRemote } from "../../model/remoteIdentity.js";
-import type { RepositoryReference } from "../../model/github.js";
+import {
+	type RepositoryReference,
+	repositoryName,
+} from "../../model/github.js";
 import { baseName } from "../../model/pathNames.js";
 import type {
 	FoundClones,
@@ -181,7 +184,7 @@ export function cloneForAssignment(
 	open: readonly Workspace[],
 	named: string | undefined,
 ): RequestedLocation {
-	const name = `${repository.owner}/${repository.repository}`;
+	const name = repositoryName(repository);
 	const how =
 		"Name one with --workspace <id>; for a clone with no open Workspace, 'devhub --tell workspace open <path>' opens one first and --workspace then picks it.";
 	const describe = (clone: IssueRepository): string => {

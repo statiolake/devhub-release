@@ -25,6 +25,7 @@
 import { typedOf } from "../../../model/keySequence";
 import { beginsRowKey, countOf, countTyped, rowStep } from "../rowKeys";
 import { parseKeys } from "../../core/keys";
+import { draftOf, rendered, said, typed, unsaid, type Draft } from "./draft";
 import {
   EMPTY_FORM,
   askOptions,
@@ -32,6 +33,7 @@ import {
   diffForm,
   formKey,
   leaveField,
+  tellField,
   typeInto,
   type FormState,
 } from "./formModel";
@@ -45,6 +47,7 @@ import {
 } from "./tableModel";
 import type {
   ActionItem,
+  DiffViewNode,
   EmptyNode,
   ListNode,
   ListRow,
@@ -104,13 +107,23 @@ export interface ListState {
   readonly partFocus: string | undefined;
 }
 
+/** A diff's comment being written. */
+export interface ComposerState {
+  readonly id: string;
+  /** The part's `value` as last rendered. */
+  readonly value: string;
+  readonly draft: Draft;
+}
+
 export interface ExtensionPageState {
   readonly regions: readonly PageNode[];
   /** The region with the keys. */
   readonly region: string | undefined;
   readonly lists: ReadonlyMap<string, ListState>;
-  /** Each form's focused field, the field being typed in and its draft. */
+  /** Each form's focused field and what is being typed in it. */
   readonly forms: ReadonlyMap<string, FormState>;
+  /** The comment being written in each diff that has one. */
+  readonly composers: ReadonlyMap<string, ComposerState>;
   /** Each table's focused row, column and sort. */
   readonly tables: ReadonlyMap<string, TableState>;
   /** The focused item of each toolbar and `empty` region's buttons. */
@@ -134,7 +147,7 @@ export type PageEffect =
     }
   /** The filter's field takes the keys. */
   | { readonly type: "filter" }
-  /** A form field's input takes the keys (the field is `editing`). */
+  /** A form field's input takes the keys (the form has a `draft`). */
   | { readonly type: "field" }
   /** A question in the quick pick (a row's menu, `g?`, a select's options). */
   | { readonly type: "ask"; readonly question: QuickPickQuestion }
@@ -182,6 +195,7 @@ export function initialPage(): ExtensionPageState {
     lists: new Map(),
     strips: new Map(),
     forms: new Map(),
+    composers: new Map(),
     tables: new Map(),
     count: "",
     pending: [],
@@ -384,6 +398,7 @@ export function renderPage(
   );
   const lists = new Map<string, ListState>();
   const forms = new Map<string, FormState>();
+  const composers = new Map<string, ComposerState>();
   const tables = new Map<string, TableState>();
   for (const { key, node } of leaves(regions)) {
     const before = previous.get(key);
@@ -397,7 +412,25 @@ export function renderPage(
         ),
       );
     } else if (node.type === "form") {
-      forms.set(key, diffForm(node, state.forms.get(key)));
+      forms.set(
+        key,
+        diffForm(
+          node,
+          state.forms.get(key),
+          before?.type === "form" ? before : undefined,
+        ),
+      );
+    } else if (node.type === "diffView" && node.composer !== undefined) {
+      const { id, value } = node.composer;
+      const was = state.composers.get(key);
+      composers.set(key, {
+        id,
+        value,
+        draft:
+          was?.id === id
+            ? rendered(was.draft, was.value, value)
+            : draftOf(value),
+      });
     } else if (node.type === "table") {
       tables.set(
         key,
@@ -438,6 +471,7 @@ export function renderPage(
     lists,
     strips,
     forms,
+    composers,
     tables,
     region,
     filtering: state.filtering && region === state.region,
@@ -989,17 +1023,137 @@ export function typeIntoField(
   return { ...state, forms };
 }
 
-/** `<Esc>` or `<CR>` in the form's input: leave it, a change reported. */
-export function endField(state: ExtensionPageState): PageStep {
-  const region = focusedRegion(state);
-  if (region?.node.type !== "form") return beep(state);
-  const out = leaveField(
-    region.node,
-    state.forms.get(region.key) ?? EMPTY_FORM,
-  );
-  const forms = withEntry(state.forms, region.key, out.form);
-  const next = { ...state, forms };
-  return out.beep === true ? beep(next) : step(next, out.effects);
+/** Whether the form's field pressed is the one being typed in. */
+export function typingIn(
+  state: ExtensionPageState,
+  region: string,
+  index: number,
+): boolean {
+  const form = state.forms.get(region);
+  return form?.draft !== undefined && form.focus === index;
+}
+
+/** Whether a form's field is being typed in. */
+export function typing(state: ExtensionPageState): boolean {
+  return [...state.forms.values()].some((form) => form.draft !== undefined);
+}
+
+/**
+ * What the person wrote on the page told to its part: every form field
+ * being typed in, every comment. `leave`: the forms' fields are left too.
+ * Every way of leaving a field is this, before what the person does next.
+ */
+export function tellWritten(
+  state: ExtensionPageState,
+  leave: boolean,
+): PageStep {
+  let { forms, composers } = state;
+  const effects: PageEffect[] = [];
+  let beeped = false;
+  for (const { key, node } of leaves(state.regions)) {
+    if (node.type === "form") {
+      const form = forms.get(key);
+      if (form?.draft === undefined) continue;
+      const out = (leave ? leaveField : tellField)(node, form);
+      forms = withEntry(forms, key, out.form);
+      effects.push(...out.effects);
+      beeped ||= out.beep === true;
+    } else if (node.type === "diffView" && node.composer !== undefined) {
+      const written = composers.get(key);
+      if (written === undefined || !unsaid(written.draft)) continue;
+      composers = withEntry(composers, key, {
+        ...written,
+        draft: said(written.draft),
+      });
+      effects.push(
+        composerEffect(node, node.composer.change, written.draft.text),
+      );
+    }
+  }
+  const next = { ...state, forms, composers };
+  return beeped ? { ...beep(next), effects } : step(next, effects);
+}
+
+/** The changes of what was being written in `before` and has no field in `after`. */
+export function writtenAndGone(
+  before: ExtensionPageState,
+  after: ExtensionPageState,
+): readonly PageEffect[] {
+  return tellWritten(
+    {
+      ...before,
+      forms: new Map(
+        [...before.forms].filter(
+          ([key]) => after.forms.get(key)?.draft === undefined,
+        ),
+      ),
+      composers: new Map(
+        [...before.composers].filter(
+          ([key, { id }]) => after.composers.get(key)?.id !== id,
+        ),
+      ),
+    },
+    false,
+  ).effects;
+}
+
+/** An action of a diff's comment: its change, its submit or its cancel, with the text. */
+function composerEffect(
+  node: DiffViewNode,
+  name: string,
+  value: string,
+): PageEffect {
+  return {
+    type: "action",
+    name,
+    item: { node: node.id, field: { id: node.composer?.id ?? "", value } },
+  };
+}
+
+/** The comment being written typed in (live). */
+export function typeIntoComposer(
+  state: ExtensionPageState,
+  region: string,
+  text: string,
+): ExtensionPageState {
+  const written = state.composers.get(region);
+  if (written === undefined) return state;
+  const composers = withEntry(state.composers, region, {
+    ...written,
+    draft: typed(written.draft, text),
+  });
+  return { ...state, composers };
+}
+
+/**
+ * A comment submitted (its text told first, as on leaving it) or cancelled:
+ * a text given up is no change to tell.
+ */
+export function endComposer(
+  state: ExtensionPageState,
+  region: string,
+  how: "submit" | "cancel",
+): PageStep {
+  const node = nodeOf(state, region);
+  const written = state.composers.get(region);
+  if (
+    node?.type !== "diffView" ||
+    node.composer === undefined ||
+    written === undefined
+  )
+    return beep(state);
+  const { composer } = node;
+  const { text } = written.draft;
+  const composers = withEntry(state.composers, region, {
+    ...written,
+    draft: said(written.draft),
+  });
+  return step({ ...state, composers }, [
+    ...(how === "submit" && unsaid(written.draft)
+      ? [composerEffect(node, composer.change, text)]
+      : []),
+    composerEffect(node, composer[how].name, text),
+  ]);
 }
 
 /** A press in a code or diff view: that view has the keys. */

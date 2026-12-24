@@ -24,11 +24,15 @@ import type {
 	PaneSize,
 } from "../../model/layoutPlaces.js";
 import type { EditorFileAt } from "../../model/editorFileAt.js";
-import type { FixWord, MoveTo, PanePlace } from "../../model/layoutTree.js";
+import type { MoveTo, PanePlace } from "../../model/layoutTree.js";
 import type { PageKind, PageLook } from "../../model/pageKinds.js";
 import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
 import type { Rendering } from "../../model/layoutRenderings.js";
-import type { WorkspaceLayout } from "../../model/layoutShape.js";
+import type {
+	SwitchWord,
+	TabStep,
+	WorkspaceLayout,
+} from "../../model/layoutShape.js";
 import type { AgentStart } from "../../model/paneCommands.js";
 import {
 	closeLines,
@@ -517,9 +521,9 @@ export interface PaneLayout {
 		},
 	): Promise<string>;
 	/** Show a tab: by pane (1 first), or the next or previous one. */
-	selectTab(workspaceId: string, tab: number | "next" | "prev"): Promise<void>;
+	selectTab(workspaceId: string, tab: number | TabStep): Promise<void>;
 	/** Move the tab on screen to pane `to`, or one pane on or back (round). */
-	moveTab(workspaceId: string, to: number | "next" | "prev"): Promise<void>;
+	moveTab(workspaceId: string, to: number | TabStep): Promise<void>;
 	/** Name the tab on screen; empty: its focused pane's label again. */
 	renameTab(workspaceId: string, name: string): Promise<void>;
 	/**
@@ -529,7 +533,7 @@ export interface PaneLayout {
 	broadcast(
 		workspaceId: string,
 		tab: number | undefined,
-		to: "on" | "off" | "toggle",
+		to: SwitchWord,
 	): Promise<boolean>;
 	/**
 	 * Show the pane's tab and give it the keyboard; a dimmed placeholder
@@ -564,7 +568,7 @@ export interface PaneLayout {
 	 * Fix the pane's size, or free it (`model/layoutTree.ts` `fixSize`):
 	 * whether it is fixed now.
 	 */
-	fix(workspaceId: string, pane: string, to: FixWord): Promise<boolean>;
+	fix(workspaceId: string, pane: string, to: SwitchWord): Promise<boolean>;
 	/** Fill the tab with the pane, or put it back. */
 	zoom(workspaceId: string, pane: string): Promise<void>;
 	/**

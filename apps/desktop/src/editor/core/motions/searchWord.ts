@@ -22,9 +22,15 @@
 
 import { vimError } from "../../../model/vimErrors";
 import type { CommandContext, MotionContext, MotionResult } from "../context";
-import { ignorecase, wrapscan } from "../options/search";
+import { wrapscan } from "../options/search";
 import { defineMotion } from "../registry";
-import { findMatch, sayMissed, searchForText } from "../search";
+import {
+  compiled,
+  findMatch,
+  matchCaseFor,
+  sayMissed,
+  searchForText,
+} from "../search";
 import { keywordAt, wordPattern } from "../text";
 import type { Pos } from "../types";
 
@@ -60,7 +66,7 @@ export function nthMatch(
     const found = findMatch(
       ctx.buffer,
       pattern,
-      !ctx.option(ignorecase),
+      matchCaseFor(ctx, { pattern, noSmartcase: true }),
       at,
       backwards,
       wrap,
@@ -175,7 +181,11 @@ function defineDeclaration(
       }
       const pattern = wordPattern(word.text, true);
       searchForText(ctx, pattern, false);
-      const regex = new RegExp(pattern, ctx.option(ignorecase) ? "iu" : "u");
+      const regex = compiled(
+        pattern,
+        matchCaseFor(ctx, { pattern, noSmartcase: true }),
+        "first",
+      );
       const last = cursor.head.lineNumber;
       for (let l = declarationStart(ctx, last, local); l <= last; l++) {
         const m = regex.exec(ctx.buffer.getLineContent(l));

@@ -6,7 +6,11 @@
  */
 
 import type { AdoptedTab } from "../pty/ptyServer.js";
-import { PTY_SESSION, PTY_OPTION } from "../pty/tmux/names.js";
+import {
+	PTY_OPTION,
+	PTY_SESSION,
+	PTY_SESSION_TARGET,
+} from "../pty/tmux/names.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { FIELD_SEPARATOR, parseCapture } from "./command.js";
 import type { StateNames } from "./ports.js";
@@ -64,7 +68,7 @@ function breakOut(pane: string, id: string): string[] {
 		"break-pane",
 		"-d",
 		...["-s", pane],
-		...["-t", `=${PTY_SESSION}:`],
+		...["-t", PTY_SESSION_TARGET],
 		...["-n", id],
 	];
 }
@@ -229,7 +233,7 @@ export class OlderSessions {
 							";",
 							"rename-window",
 							"-t",
-							`=${PTY_SESSION}:`,
+							PTY_SESSION_TARGET,
 							id,
 							...ptySessionSetup(this.o.home),
 							...marks,

@@ -18,6 +18,7 @@ import type {
   Disposable,
   IndentOptions,
   TextBuffer,
+  Eol,
 } from "./buffer";
 import { checkPlaces, checkRange } from "./buffer";
 import { rangesAfter } from "./cursors";
@@ -73,7 +74,7 @@ function compareRangesUsingEnds(a: Range, b: Range): number {
 }
 
 /** Monaco's rule: CRLF when most of the line breaks have a CR, else LF; LF with none. */
-function detectEOL(text: string, fallback: "\n" | "\r\n"): "\n" | "\r\n" {
+function detectEOL(text: string, fallback: Eol): Eol {
   const breaks = text.match(LINE_BREAK)?.length ?? 0;
   if (breaks === 0) return fallback;
   const returns = text.match(/\r/gu)?.length ?? 0;
@@ -83,14 +84,14 @@ function detectEOL(text: string, fallback: "\n" | "\r\n"): "\n" | "\r\n" {
 export interface StringBufferOptions {
   readonly id?: BufferId;
   /** The line end of a text with none in it (Monaco's `defaultEOL`). */
-  readonly defaultEOL?: "\n" | "\r\n";
+  readonly defaultEOL?: Eol;
   readonly options?: Partial<IndentOptions>;
 }
 
 export class StringBuffer implements TextBuffer {
   readonly id: BufferId;
   private lines: string[];
-  private readonly eol: "\n" | "\r\n";
+  private readonly eol: Eol;
   private options: IndentOptions;
   /** Monaco's `indentSize: "tabSize"`: the indent size follows the tab size until it is set. */
   private indentSizeIsTabSize = true;
@@ -148,7 +149,7 @@ export class StringBuffer implements TextBuffer {
     return this.lines.join(this.eol);
   }
 
-  getEOL(): "\n" | "\r\n" {
+  getEOL(): Eol {
     return this.eol;
   }
 

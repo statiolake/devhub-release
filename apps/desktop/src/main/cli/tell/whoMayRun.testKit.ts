@@ -7,6 +7,7 @@
  * then does is tested beside it (`verbs/`).
  */
 
+import { ownSessionMeta } from "../../../model/ownSessions.js";
 import { aWorkspaceId, anAgentId } from "../../../model/ids.testKit.js";
 import { workspaceRoot } from "../../../model/location.js";
 import {
@@ -38,6 +39,7 @@ const OWN = anAgentId("0000aaaa-0000");
 const FORK = "ffff6666-0000";
 const SCREENER = "ffff7777-0000";
 const CHECKER = "ffff8888-0000";
+const OVER = "gone-0000";
 const FAR = anAgentId("99990000-0000");
 
 /** The person's Agent the lines are about: nobody's below but the person's. */
@@ -80,10 +82,7 @@ export const CALLERS: Readonly<Record<string, TellCaller | undefined>> = {
 	fork: from(FORK),
 	"screening fork": from(SCREENER),
 	"gate-check fork": from(CHECKER),
-	"fork that is over": {
-		...from("gone-0000"),
-		context: { role: "handler", task: taskId(1), delivery: "fork-9" },
-	},
+	"fork that is over": from(OVER),
 	"host's terminal": {
 		...tellCaller("ssh:box\th1\tnone", machineOfHost("box")),
 		proof: NOT_KNOWN,
@@ -268,6 +267,11 @@ async function world(given: { readonly grants: readonly string[] }) {
 				...Object.keys(FORKS).map((id) =>
 					agent({ id: anAgentId(id), name: `Fork ${id[4]!}` }),
 				),
+				agent({
+					id: anAgentId(OVER),
+					name: OVER,
+					meta: ownSessionMeta("delivery", ORCHESTRATOR),
+				}),
 			],
 		}),
 		workspace({

@@ -29,7 +29,12 @@ export const SESSION_SAVE_DEBOUNCE_MS = 1_000;
 
 const SESSIONS = recordForm(1, "sessions");
 
-/** Which session a Workspace has: its folder, on its machine. */
+/**
+ * Which session a Workspace has: its folder, on its machine. The spelling is
+ * the files' own (`folderKey` is what DevHub compares places by): the
+ * directory of its unsaved text is named by a hash of it (`hotExit.ts`), so
+ * another one would lose what is kept there.
+ */
 export function sessionKey(machine: MachineId, root: string): string {
 	return `${machine}\n${root}`;
 }

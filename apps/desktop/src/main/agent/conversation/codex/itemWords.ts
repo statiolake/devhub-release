@@ -5,7 +5,7 @@
 
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
-import type { Item } from "./items.js";
+import type { CollabTool, Item } from "./items.js";
 import type {
 	StartedWorkState,
 	ToolOutput,
@@ -13,7 +13,7 @@ import type {
 	ToolStatus,
 } from "../../../../model/conversation.js";
 
-export const COLLAB_TITLES: Readonly<Record<string, string>> = {
+export const COLLAB_TITLES: Readonly<Record<CollabTool, string>> = {
 	spawnAgent: "サブエージェントを始める",
 	sendInput: "サブエージェントにメッセージを送る",
 	resumeAgent: "サブエージェントを再開する",
@@ -31,7 +31,7 @@ export const COLLAB_TITLES: Readonly<Record<string, string>> = {
  * has ended, ended without saying it succeeded.
  */
 export function commandStatus(
-	status: "inProgress" | "completed" | "failed" | "declined" | null,
+	status: Extract<Item, { type: "commandExecution" }>["status"],
 	streaming: boolean,
 ): ToolStatus {
 	switch (status) {
@@ -49,14 +49,14 @@ export function commandStatus(
 }
 
 export function toolCallStatus(
-	status: "inProgress" | "completed" | "failed" | null,
+	status: Extract<Item, { type: "mcpToolCall" }>["status"],
 	streaming: boolean,
 ): ToolStatus {
 	return commandStatus(status, streaming);
 }
 
 export function collabStatus(
-	status: "inProgress" | "completed" | "failed" | "interrupted" | null,
+	status: Extract<Item, { type: "collabAgentToolCall" }>["status"],
 	streaming: boolean,
 ): ToolStatus {
 	return status === "interrupted"

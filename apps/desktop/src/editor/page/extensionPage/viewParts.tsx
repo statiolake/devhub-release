@@ -18,7 +18,6 @@
 
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,20 +36,13 @@ import type { EditorThemeWire } from "../../../ipc/editor";
 import { readKey } from "../../monaco/keys";
 import { usePageNotices } from "../../../shell/pageNotices/registry";
 import { monaco } from "../../monaco/load";
-import {
-  editorOptions,
-  fontOptions,
-  SCROLLBAR_SIZE,
-} from "../../monaco/options";
-import {
-  subscribeEditorTheme,
-  THEME_NAME,
-  wornEditorTheme,
-} from "../../monaco/theme";
+import { readingOptions } from "../../monaco/options";
+import { subscribeEditorTheme, wornEditorTheme } from "../../monaco/theme";
 import { actionTitle } from "./actionTitle";
 import { MarkdownView } from "./Display";
 import { submitsField } from "../personKeymap";
 import { PAGE_INPUT } from "./List";
+import { windowBlurred } from "./windowBlurred";
 import type { ExtensionPage } from "./surface";
 import type { ViewKeys } from "./viewKeys";
 import { CommandLine } from "../CommandLine";
@@ -87,31 +79,26 @@ export function viewOptions(
   marks: boolean,
 ): monaco.editor.IEditorOptions & monaco.editor.IGlobalEditorOptions {
   return {
-    ...editorOptions(null),
-    readOnly: true,
-    domReadOnly: true,
+    ...readingOptions(theme),
     readOnlyMessage: { value: "" },
-    theme: THEME_NAME,
-    ...fontOptions(theme),
     folding: false,
-    wordWrap: "off",
     lineNumbers,
     glyphMargin: marks,
     lineDecorationsWidth: 6,
-    renderLineHighlight: "none",
-    scrollBeyondLastLine: false,
-    // A page's view scrolls as VS Code's editors do.
-    scrollbar: {
-      vertical: "auto",
-      horizontal: "auto",
-      verticalScrollbarSize: SCROLLBAR_SIZE,
-      horizontalScrollbarSize: SCROLLBAR_SIZE,
-      useShadows: false,
-    },
   };
 }
 
 // ---- the mark column ----------------------------------------------------------------
+
+/** `line` where `model` has it, for a mark. */
+export function lineIn(
+  model: monaco.editor.ITextModel | null,
+  line: number,
+): number | undefined {
+  return model !== null && line >= 1 && line <= model.getLineCount()
+    ? line
+    : undefined;
+}
 
 /** Each mark's look (glyph and tone) is a class of its own in one style element. */
 const markClasses = new Map<string, string>();
@@ -362,6 +349,10 @@ function ActionButton({
       className="mac-button"
       data-kind={primary === true ? "primary" : undefined}
       title={actionTitle(action)}
+      onPointerDown={(event) => {
+        // The keys stay where they are; the press is the page's.
+        event.preventDefault();
+      }}
       onClick={onPress}
     >
       {action.label}
@@ -434,55 +425,31 @@ export function revealZone(
 }
 
 /**
- * The comment being written. Its text is the person's until they leave it
- * (`<Esc>`, a click elsewhere, another tab in its place): then the change is
- * reported, as a form field's is. The `field` place's `field:submit` (`model/pagePlaces.ts`:
+ * The comment being written, its text the page's (`ExtensionPage.writeComment`):
+ * told as a form field's is, by whatever the person does next. The `field`
+ * place's `field:submit` (`model/pagePlaces.ts`:
  * `<D-CR>` on the Mac, `<C-CR>` on Windows and Linux) and the submit's key
  * submit; the cancel's key cancels.
  */
 export function ComposerView({
   page,
-  node,
+  region,
   composer,
   focusRef,
 }: {
   readonly page: ExtensionPage;
-  readonly node: string;
+  readonly region: string;
   readonly composer: Composer;
   /** Where the view finds the field, to give it the keys. */
   readonly focusRef: ComposerField;
 }) {
-  const [draft, setDraft] = useState(composer.value);
-  const told = useRef(composer.value);
-  // The part's word on the text wins.
-  useEffect(() => {
-    told.current = composer.value;
-    setDraft(composer.value);
-  }, [composer.value]);
-  const field = useRef<HTMLTextAreaElement | null>(null);
-  const latest = useRef({ draft, composer });
-  latest.current = { draft, composer };
-
-  const report = (value: string) => {
-    if (value === told.current) return;
-    told.current = value;
-    page.act(composer.change, {
-      node,
-      field: { id: composer.id, value },
-    });
-  };
-
-  // A field that goes away with the keys in it is not blurred, as when its
-  // tab gives way to another. A layout effect's cleanup, since the page's
-  // surface is closed in an effect's, which runs after.
-  const reportNow = useRef(report);
-  reportNow.current = report;
-  useLayoutEffect(
-    () => () => {
-      reportNow.current(latest.current.draft);
-    },
-    [],
+  const draft = useSyncExternalStore(
+    (listener) => page.subscribe(listener),
+    () => page.state.composers.get(region)?.draft.text ?? composer.value,
   );
+  const field = useRef<HTMLTextAreaElement | null>(null);
+  const latest = useRef(composer);
+  latest.current = composer;
 
   // Keys by a native listener: Monaco's own, on the editor's element, never
   // hear the field's.
@@ -493,21 +460,16 @@ export function ComposerView({
       event.stopPropagation();
       const read = readKey(event, false);
       if (read.kind !== "key") return;
-      const { draft: value, composer: now } = latest.current;
+      const now = latest.current;
       const submit =
         submitsField(event) ||
         (now.submit.key !== undefined && read.key === now.submit.key);
       if (submit) {
         event.preventDefault();
-        report(value);
-        page.act(now.submit.name, {
-          node,
-          field: { id: now.id, value },
-        });
+        page.endComment(region, "submit");
       } else if (now.cancel.key !== undefined && read.key === now.cancel.key) {
         event.preventDefault();
-        told.current = value;
-        page.act(now.cancel.name, { node, field: { id: now.id, value } });
+        page.endComment(region, "cancel");
       } else if (read.key === "<Esc>") {
         event.preventDefault();
         leave(element);
@@ -517,8 +479,7 @@ export function ComposerView({
     return () => {
       element.removeEventListener("keydown", onKey);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads `latest`
-  }, [page, node]);
+  }, [page, region]);
 
   return (
     <div className="devhub-view-composer" data-composer={composer.id}>
@@ -539,10 +500,10 @@ export function ComposerView({
         aria-label={composer.placeholder ?? composer.submit.label}
         rows={3}
         onChange={(event) => {
-          setDraft(event.target.value);
+          page.writeComment(region, event.target.value);
         }}
-        onBlur={() => {
-          report(latest.current.draft);
+        onBlur={(event) => {
+          page.fieldBlurred(windowBlurred(event.currentTarget));
         }}
       />
       <div className="devhub-view-actions">
@@ -550,20 +511,13 @@ export function ComposerView({
           action={composer.submit}
           primary
           onPress={() => {
-            report(draft);
-            page.act(composer.submit.name, {
-              node,
-              field: { id: composer.id, value: draft },
-            });
+            page.endComment(region, "submit");
           }}
         />
         <ActionButton
           action={composer.cancel}
           onPress={() => {
-            page.act(composer.cancel.name, {
-              node,
-              field: { id: composer.id, value: draft },
-            });
+            page.endComment(region, "cancel");
           }}
         />
       </div>

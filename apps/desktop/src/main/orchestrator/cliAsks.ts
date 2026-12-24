@@ -4,9 +4,15 @@
  * question about a secret.
  */
 
+import { choiceAnswered } from "../../model/escalationRules.js";
+import { shortId } from "../../model/idNames.js";
 import { type TaskStates } from "./taskStates.js";
 import { requestsDue } from "../../model/taskMoment.js";
-import type { EscalationId, TaskId } from "../../model/orchestrationIds.js";
+import {
+	taskMark,
+	type EscalationId,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
 import type { AgentId } from "../../model/ids.js";
 import { troubleRef, escalationRef } from "../../model/raised.js";
 import type { CredentialQuestion } from "../secrets/credentials.js";
@@ -31,6 +37,7 @@ import {
 	TITLE_LIMIT,
 	OPTIONS_MAX,
 } from "../../model/escalationChecks.js";
+import { cutTo } from "../../model/cutText.js";
 import {
 	BROWSER_DECLINE,
 	CREDENTIAL_DECLINE,
@@ -44,7 +51,6 @@ import { formatDevhubLink } from "../../model/devhubLink.js";
 import { fenced, type QuestionAsk } from "../../model/conversationReadings.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
-import { shortId } from "./eventWords.js";
 import { QUESTION_EVENT } from "./events.js";
 import { injected } from "../../model/injectedTexts.js";
 import { bothRead, type Reason } from "../../model/refusal.js";
@@ -66,6 +72,7 @@ export interface CliAsksPorts {
 		| "credentialQuestions"
 		| "answerPermission"
 		| "log"
+		| "agent"
 		| "agents"
 		| "declineBrowserAsk"
 		| "declineCredentialQuestion"
@@ -236,9 +243,9 @@ export class CliAsks {
 					taskId: task.id,
 					condition,
 					agentId: agent.id,
-					title: `権限の確認: ${agent.name}`.slice(0, TITLE_LIMIT),
+					title: cutTo(`権限の確認: ${agent.name}`, TITLE_LIMIT),
 					markdown: [
-						`**${agent.name}** (%${String(task.id)}) が許可を待って止まっています。ボタンで答えてください (会話で直接答えてもよい)。`,
+						`**${agent.name}** (${taskMark(task.id)}) が許可を待って止まっています。ボタンで答えてください (会話で直接答えてもよい)。`,
 						...(unpassed === undefined ? [] : [unpassed]),
 						ask.what,
 					].join("\n\n"),
@@ -291,17 +298,17 @@ export class CliAsks {
 		const { answer, condition, agentId } = escalation;
 		if (answer === undefined || condition?.kind !== "permission")
 			return undefined;
-		const ask = this.ports.host
-			.agents()
-			.find((one) => one.id === agentId)?.permission;
+		const ask =
+			agentId === undefined
+				? undefined
+				: this.ports.host.agent(agentId)?.permission;
 		if (
 			agentId === undefined ||
 			ask === undefined ||
 			permissionMarks(agentId, ask.request) !== condition.marks
 		)
 			return undefined;
-		const pressed = answer.option ?? answer.markdown.trim();
-		const choice = ask.choices.find((one) => one.label === pressed);
+		const choice = choiceAnswered(answer, ask.choices);
 		return choice === undefined
 			? undefined
 			: { agentId, request: ask.request, choice };
@@ -421,11 +428,10 @@ export class CliAsks {
 				{
 					condition: agentCondition("question_untasked", agent.id, ask.request),
 					agentId: agent.id,
-					title:
-						`管理下のエージェント ${agent.name} がタスクなしで質問して待っている`.slice(
-							0,
-							TITLE_LIMIT,
-						),
+					title: cutTo(
+						`管理下のエージェント ${agent.name} がタスクなしで質問して待っている`,
+						TITLE_LIMIT,
+					),
 					markdown: [
 						`- 質問: ${ask.questions[0]?.header ?? "質問"}`,
 						"",
@@ -542,13 +548,12 @@ export class CliAsks {
 			),
 			agentId: agent.id,
 			...(leader ? { origin: "leader" as const } : {}),
-			title:
-				`${agent.name} の質問: ${ask.questions[0]?.header ?? "質問"}`.slice(
-					0,
-					TITLE_LIMIT,
-				),
+			title: cutTo(
+				`${agent.name} の質問: ${ask.questions[0]?.header ?? "質問"}`,
+				TITLE_LIMIT,
+			),
 			markdown: [
-				`**${agent.name}** (%${String(task.id)}) の質問です${leader ? ` (リーダーから: ${why})` : ""}。`,
+				`**${agent.name}** (${taskMark(task.id)}) の質問です${leader ? ` (リーダーから: ${why})` : ""}。`,
 				questionWords(ask),
 			].join("\n\n"),
 			...(options.length === 0 ? {} : { options }),
@@ -567,7 +572,7 @@ export class CliAsks {
 		// Not a level rule's: held only by a trouble on its task.
 		if (raised === undefined)
 			this.ports.host.log(
-				`[escalation] %${String(task.id)}: ${shortId(agent.id)}'s question not raised: a trouble stands on the task`,
+				`[escalation] ${taskMark(task.id)}: ${shortId(agent.id)}'s question not raised: a trouble stands on the task`,
 			);
 		return raised?.escalation;
 	}
@@ -582,7 +587,7 @@ export class CliAsks {
 		request: string,
 		note: string | undefined,
 	): Escalation {
-		const agent = this.ports.host.agents().find((one) => one.id === agentId);
+		const agent = this.ports.host.agent(agentId);
 		const ask = agent?.question;
 		if (agent === undefined || ask?.request !== request)
 			throw new EscalationError(
@@ -607,7 +612,7 @@ export class CliAsks {
 				task.id,
 			);
 			throw new EscalationError(
-				`%${String(task.id)} には開いている困りごと${trouble === undefined ? "" : ` (${troubleRef(trouble.id)})`}があります。マスターがそれを扱うまで、このタスクについてほかのものはマスターに上がりません。`,
+				`${taskMark(task.id)} には開いている困りごと${trouble === undefined ? "" : ` (${troubleRef(trouble.id)})`}があります。マスターがそれを扱うまで、このタスクについてほかのものはマスターに上がりません。`,
 			);
 		}
 		return raised;
@@ -648,13 +653,12 @@ export class CliAsks {
 					browserHandoverMarks(agent.id, ask.since),
 				),
 				agentId: agent.id,
-				title:
-					`ブラウザの操作依頼: %${String(task.id)} のメンバー ${agent.name}`.slice(
-						0,
-						TITLE_LIMIT,
-					),
+				title: cutTo(
+					`ブラウザの操作依頼: ${taskMark(task.id)} のメンバー ${agent.name}`,
+					TITLE_LIMIT,
+				),
 				markdown: [
-					`**${agent.name}** (%${String(task.id)}) がブラウザの操作を頼んでいます。「ブラウザを開く」で操作し、**Hand back** (\`Cmd+Q Cmd+T\`) で返してください。`,
+					`**${agent.name}** (${taskMark(task.id)}) がブラウザの操作を頼んでいます。「ブラウザを開く」で操作し、**Hand back** (\`Cmd+Q Cmd+T\`) で返してください。`,
 					`- ページ: ${page}`,
 					...ask.text.split("\n").map((line) => `> ${line}`),
 				].join("\n"),
@@ -696,8 +700,8 @@ export class CliAsks {
 	 * (`CredentialCards.asks`), each raised by DevHub as one
 	 * `credential_question` on the task (docs/orchestrator.md, "A question
 	 * about a secret"), as a `browser ask` is: who asks and what for, with a
-	 * link that opens the card in the agent's conversation, where it is
-	 * answered. Shown although the member is in a turn, which is the wait;
+	 * link that opens the card in the agent's conversation. The board draws
+	 * the question itself too, answered by the same call. Shown although the member is in a turn, which is the wait;
 	 * closed with every other condition read false (`ShownEscalations.closeGone`) once the
 	 * question is answered or gone, telling no one: the agent has its answer.
 	 * No value is ever in it, and it takes no words (`KindCard.buttonsOnly`).
@@ -714,13 +718,12 @@ export class CliAsks {
 						secretMarks(agent, asked),
 					),
 					agentId: agent.id,
-					title:
-						`シークレットの確認: %${String(task.id)} のメンバー ${agent.name}`.slice(
-							0,
-							TITLE_LIMIT,
-						),
+					title: cutTo(
+						`シークレットの確認: ${taskMark(task.id)} のメンバー ${agent.name}`,
+						TITLE_LIMIT,
+					),
 					markdown: [
-						`**${agent.name}** (%${String(task.id)}) がシークレットを使おうとして、あなたの答えを待っています。「カードを開く」で会話を開き、出ているカードで答えてください。パスワードなどの値を入力するのもカードだけです。`,
+						`**${agent.name}** (${taskMark(task.id)}) がシークレットを使おうとして、あなたの答えを待っています。下のフォームか、エージェントの会話のカードで答えてください (「カードを開く」)。入力した値はリーダーにもエージェントにも渡りません。`,
 						`- 用件: ${asked.title}`,
 						// The Agent's own words may be in it (a command line).
 						fenced(asked.what),
@@ -820,7 +823,7 @@ export function memberQuestionMessage(
 	ask: QuestionAsk,
 ): string {
 	return [
-		`[member.question] %${String(task.id)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.request} --option <番号>…`,
+		`[member.question] ${taskMark(task.id)} のメンバー ${agent.name} の質問に答えてください: devhub --tell agent answer ${agent.id} ${ask.request} --option <番号>…`,
 		questionWords(ask),
 	].join("\n\n");
 }

@@ -17,13 +17,14 @@ import {
 } from "./hostFailure.js";
 import type {
 	HostArgv,
+	HostLink,
 	JournalLine,
 	SentRecord,
 	LastActivity,
 	RestartedCli,
 } from "./hostLink.js";
 import type { HostOver } from "./hostOver.js";
-import { SLEEP_LINE } from "./hostScript.js";
+import { devhubLine } from "./devhubLines.js";
 
 /** What a conversation needs of its host. `HostLink` is the real one. */
 export interface ConversationHost {
@@ -56,7 +57,7 @@ export interface ConversationHost {
 }
 
 /** The line the host puts in the journal where it stopped the CLI to sleep. */
-export const SLEEP_MARK = `${SLEEP_LINE}}`;
+export const SLEEP_MARK = devhubLine({ type: "devhub_sleep" });
 
 /**
  * Why a host is started in the place of one that could start its CLI again
@@ -69,23 +70,55 @@ export const FRESH_HOST_WHY =
 /** What the host runs while the CLI sleeps: reads nothing, waits to be stopped. */
 const SLEEPER: HostArgv = { file: "sleep", args: ["2147483647"] };
 
-/** What a conversation's host is made of: `HostLink`, whose restart takes the CLI whole. */
-export interface HostOnLink {
-	/** `following`: called once the stream follows the journal (`HostLink.lines`). */
-	lines(
-		fromOffset: number,
-		cancel: CancellationToken,
-		following?: () => void,
-	): AsyncIterable<JournalLine>;
-	write(line: string, afterOffset: number, at: number): Promise<void>;
-	keep(line: string, afterOffset: number, at: number): Promise<void>;
-	restart(cli: HostArgv, mark: readonly string[]): Promise<void>;
-	sentLog(): Promise<readonly SentRecord[]>;
-	journalSize(): Promise<number>;
-	lastActivity(): Promise<LastActivity | undefined>;
-	markIdle(offset: number, agoSeconds: number): Promise<void>;
-	over(again: boolean): Promise<HostOver>;
+/** The host's operations that are the link's as they are. */
+const AS_THE_LINK = [
+	"write",
+	"keep",
+	"sentLog",
+	"journalSize",
+	"lastActivity",
+	"markIdle",
+	"over",
+] as const;
+
+/** Every operation of a host but its journal, which is followed and not asked for. */
+export const HOST_METHODS = [...AS_THE_LINK, "restart", "sleep"] as const;
+
+export type HostMethod = (typeof HOST_METHODS)[number];
+
+/**
+ * `methods` of a host that is elsewhere, each handed on as it is called. A
+ * host made with one left out does not compile.
+ */
+export function handedOn<M extends HostMethod>(
+	methods: readonly M[],
+	to: (method: M, args: readonly unknown[]) => Promise<unknown>,
+): Pick<ConversationHost, M> {
+	return Object.fromEntries(
+		methods.map((method) => [
+			method,
+			(...args: readonly unknown[]) => to(method, args),
+		]),
+	) as unknown as Pick<ConversationHost, M>;
 }
+
+/** `method` of `host`, called with `args`. */
+export function callOn<M extends HostMethod>(
+	host: Pick<ConversationHost, M>,
+	method: M,
+	args: readonly unknown[],
+): Promise<unknown> {
+	return (host as Record<M, (...args: readonly unknown[]) => Promise<unknown>>)[
+		method
+	](...args);
+}
+
+/** What a conversation's host is made of: `HostLink`, whose restart takes the CLI whole. */
+export type HostOnLink = Pick<
+	ConversationHost,
+	"lines" | (typeof AS_THE_LINK)[number]
+> &
+	Pick<HostLink, "restart">;
 
 /**
  * Start a host of this DevHub's in the place of one that cannot start its
@@ -155,8 +188,7 @@ export function hostOn(
 	return {
 		lines: (fromOffset, cancel, following) =>
 			link.lines(fromOffset, cancel, following),
-		write: (line, afterOffset, at) => link.write(line, afterOffset, at),
-		keep: (line, afterOffset, at) => link.keep(line, afterOffset, at),
+		...handedOn(AS_THE_LINK, (method, args) => callOn(link, method, args)),
 		restart: async (session, mark) => {
 			const cli = await cliNow(session);
 			// Another environment (another profile's, account's or DevHub's):
@@ -177,11 +209,6 @@ export function hostOn(
 				async () => ({ ...(await cliNow([])), ...SLEEPER }),
 				["not_in_place"],
 			),
-		sentLog: () => link.sentLog(),
-		journalSize: () => link.journalSize(),
-		lastActivity: () => link.lastActivity(),
-		markIdle: (offset, agoSeconds) => link.markIdle(offset, agoSeconds),
-		over: (again) => link.over(again),
 	};
 }
 
@@ -209,17 +236,8 @@ export function openedLater(
 		async *lines(fromOffset, cancel, following) {
 			yield* (await host()).lines(fromOffset, cancel, following);
 		},
-		write: async (line, afterOffset, at) =>
-			(await host()).write(line, afterOffset, at),
-		keep: async (line, afterOffset, at) =>
-			(await host()).keep(line, afterOffset, at),
-		restart: async (args, mark) => (await host()).restart(args, mark),
-		sleep: async (mark) => (await host()).sleep(mark),
-		sentLog: async () => (await host()).sentLog(),
-		journalSize: async () => (await host()).journalSize(),
-		lastActivity: async () => (await host()).lastActivity(),
-		markIdle: async (offset, agoSeconds) =>
-			(await host()).markIdle(offset, agoSeconds),
-		over: async (again) => (await host()).over(again),
+		...handedOn(HOST_METHODS, async (method, args) =>
+			callOn(await host(), method, args),
+		),
 	};
 }

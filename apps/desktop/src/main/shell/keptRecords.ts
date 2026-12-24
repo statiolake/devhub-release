@@ -5,12 +5,11 @@
  * kept for as long as the state has a record of whom it is for.
  */
 
+import type { AgentId } from "../../model/ids.js";
 import { type PendingMessage } from "../../model/conversation.js";
 import { join } from "node:path";
 import type { AppModel } from "../../model/appModel.js";
 import { locationKey } from "../../model/location.js";
-import { heldAgentIds } from "../../model/snapshotKeys.js";
-import type { PersistedAppState } from "../../model/stateRecord.js";
 import {
 	AgentRecords,
 	keptIds,
@@ -28,7 +27,8 @@ export interface KeptRecordsPorts {
 	readonly stateFolder: string;
 	/** This run began from the last state saved (`LoadMetadata.setAside`). */
 	readonly stateWhole: boolean;
-	readonly state: () => Readonly<PersistedAppState>;
+	/** The Agents a start held (`heldSnapshot`), by id. */
+	readonly heldAgents: () => readonly string[];
 	readonly model: () => AppModel;
 	/** The CLI session an Agent runs, or ran. */
 	readonly sessionOf: (agentId: string) => CliSession | undefined;
@@ -54,9 +54,9 @@ export class KeptRecords {
 	 * there is a record of: a draft goes when what it is for does.
 	 */
 	constructor(ports: KeptRecordsPorts) {
-		const { stateFolder, stateWhole, state, model, notices } = ports;
+		const { stateFolder, stateWhole, heldAgents, model, notices } = ports;
 		this.agentIds = keptIds(
-			() => new Set([...openAgentIds(model()), ...heldAgentIds(state())]),
+			() => new Set([...openAgentIds(model()), ...heldAgents()]),
 			stateWhole,
 		);
 		this.workspaceIds = keptIds(() => openWorkspaceIds(model()), stateWhole);
@@ -104,7 +104,7 @@ export class KeptRecords {
 }
 
 /** Every Agent the model has, by id. */
-export function openAgentIds(model: AppModel): ReadonlySet<string> {
+export function openAgentIds(model: AppModel): ReadonlySet<AgentId> {
 	return new Set(model.agents.map((agent) => agent.id));
 }
 

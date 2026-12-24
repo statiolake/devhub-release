@@ -28,6 +28,7 @@
  * they have to be told.
  */
 
+import { readTreeItem } from "./treeItem";
 import { listedAgents, sidebarWorkspaces } from "../../../model/sidebarOrder";
 import {
   type AppSnapshotWire,
@@ -254,7 +255,7 @@ export function dropIntent(
 }
 
 /**
- * A row from the id the tree walks it by. `workspace:<id>` or `agent:<id>`.
+ * A row from the id the tree walks it by (`treeItem.ts`).
  *
  * The Sidebar's roving tab stop already identifies a row this way, and reusing
  * it is what lets `Alt+↑` act on the row the keyboard is *on* rather than on
@@ -265,14 +266,9 @@ export function sourceOfTreeItem(
   snapshot: AppSnapshotWire,
   treeItemId: string,
 ): DragSource | undefined {
-  const [kind, id] = [
-    treeItemId.slice(0, treeItemId.indexOf(":")),
-    treeItemId.slice(treeItemId.indexOf(":") + 1),
-  ];
-  // `own:` is a managed Workspace's row among the person's (`WorkspaceRow`'s
-  // `side`): the same Workspace.
-  if (kind === "workspace" || kind === "own") return { kind: "workspace", id };
-  if (kind !== "agent") return undefined;
+  const item = readTreeItem(treeItemId);
+  if (item?.kind !== "agent") return item && { kind: item.kind, id: item.id };
+  const { id } = item;
   const owner = snapshot.workspaces.find((workspace) =>
     workspace.agents.some((agent) => agent.id === id),
   );

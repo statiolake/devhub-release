@@ -153,6 +153,19 @@ describe("a draft's pictures", () => {
 		expect(files()).toHaveLength(3);
 	});
 
+	it("are kept, moved aside, when the file that names them does not read", () => {
+		const drafts = started();
+		drafts.addPicture(one, given("a"));
+		const [file] = files();
+		writeFileSync(join(folder, "unsent.json"), "{ not json");
+		// That start, and the ones after it.
+		for (let n = 0; n < 2; n += 1) {
+			started();
+			expect(files()).toEqual([]);
+			expect(readdirSync(join(folder, `${pictures}.corrupt`))).toEqual([file]);
+		}
+	});
+
 	it("are removed with a conversation that is gone, and with a draft past the closed ones kept", () => {
 		const drafts = started();
 		drafts.follow();

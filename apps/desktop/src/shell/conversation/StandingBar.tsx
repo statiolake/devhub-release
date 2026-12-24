@@ -22,6 +22,7 @@ import {
   loopWhy,
   type ShownLoop,
 } from "../../model/agentLoop";
+import { RETRY_LABEL } from "../../model/noticeWords";
 import type { Transcript } from "../../model/conversation";
 import type { AgentGoal } from "../../model/goal";
 import {
@@ -40,7 +41,7 @@ import {
 const ACTION_WORDS = {
   pause: "一時停止",
   resume: "再開",
-  retry: "再試行",
+  retry: RETRY_LABEL,
   clear: "外す",
   stop: "止める",
   dismiss: "閉じる",

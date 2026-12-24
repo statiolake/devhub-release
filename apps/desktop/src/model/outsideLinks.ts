@@ -21,6 +21,7 @@
  *   program printed, so it starts no other app: refused (`printedLink`).
  */
 
+import { cutTo } from "./cutText.js";
 import { PAGE_SCHEME } from "../ipc/origins.js";
 import type { BrowserContainer } from "./browserContainer.js";
 import { isHtmlFile } from "./fileOpeners.js";
@@ -53,8 +54,7 @@ const REFUSED: Record<string, string> = {
  * what is shaped as a credential.
  */
 export function quotedUrl(url: string): string {
-  const one = scrubSecrets(url.trim());
-  return one.length <= 200 ? one : `${one.slice(0, 200)}…`;
+  return cutTo(scrubSecrets(url.trim()), 200);
 }
 
 /** Whether a URL is the web's (`http`, `https`). */

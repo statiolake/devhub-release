@@ -14,6 +14,7 @@
  * nothing. Pure, so what the person is asked is tested without a window.
  */
 
+import { type TaskId, taskTag } from "../../model/orchestrationIds.js";
 import type { QuestionRow } from "../questions/questions.js";
 import {
 	countedWords,
@@ -23,7 +24,7 @@ import {
 import { CHANGES, UNPUSHED, type WorktreeLeftovers } from "./taskWorktrees.js";
 
 export interface DeletionAsk {
-	readonly task: { readonly id: number; readonly title: string };
+	readonly task: { readonly id: TaskId; readonly title: string };
 	/** The task's agents open now: stopped first. */
 	readonly agents: readonly string[];
 	/** Its worktrees: removed with it, each as read now (「タスクとワークツリーを削除」), or kept, by their roots. */
@@ -72,7 +73,7 @@ function worktreeLine(worktree: WorktreeLeftovers): string {
 
 /** The confirm for `ask`. */
 export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
-	const name = `%${String(ask.task.id)}「${ask.task.title}」`;
+	const name = taskTag(ask.task);
 	const message =
 		"removed" in ask.worktrees
 			? `${name}とワークツリーを削除しますか？`
@@ -99,7 +100,7 @@ export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 		"",
 		"ブランチは削除しません。Issue や PR も GitHub にそのまま残ります。",
 	);
-	const held = removed.filter((one) => one.lines.length > 0);
+	const held = removed.filter((one) => one.left.length > 0);
 	if (held.length > 0) {
 		const changed = held.reduce((sum, one) => sum + one.changed, 0);
 		const ahead = held.reduce((sum, one) => sum + one.ahead, 0);

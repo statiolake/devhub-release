@@ -30,9 +30,9 @@ describe("the handle is asked for from the gap, never from the page", () => {
   });
 
   it("stays while the pointer is in the corner, and goes once it is on the page below", () => {
-    expect(keepsHandle(LEFT, { x: 380, y: 50 })).toBe(true);
+    expect(keepsHandle(LEFT, { x: 380, y: 40 })).toBe(true);
     expect(keepsHandle(LEFT, { x: 380, y: 30 })).toBe(true);
-    expect(keepsHandle(LEFT, { x: 380, y: 80 })).toBe(false);
-    expect(keepsHandle(LEFT, { x: 200, y: 50 })).toBe(false);
+    expect(keepsHandle(LEFT, { x: 380, y: 50 })).toBe(false);
+    expect(keepsHandle(LEFT, { x: 200, y: 40 })).toBe(false);
   });
 });

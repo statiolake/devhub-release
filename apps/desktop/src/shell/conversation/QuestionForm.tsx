@@ -41,6 +41,8 @@ function QuestionFields({
   pick,
   other,
   setOther,
+  requestId,
+  bringOther,
   keys,
   position,
 }: {
@@ -50,8 +52,17 @@ function QuestionFields({
   readonly pick: (label: string, on: boolean) => void;
   readonly other: string;
   readonly setOther: (text: string) => void;
+  readonly requestId: string;
+  /** What was kept of `other` comes ahead of what it holds, or `instead` of it; it picks nothing. */
+  readonly bringOther: (kept: string, instead: boolean) => void;
   readonly keys: MessageKeys<HTMLTextAreaElement>;
 }) {
+  // The words of the person's own are kept until the request is answered.
+  usePartDraft(
+    { kind: "answer", request: requestId, question: question.id },
+    other,
+    bringOther,
+  );
   const [focused, setFocused] = useState<string | undefined>(undefined);
   /** Where the keyboard comes to in the card: its first question's first row. */
   const first = position.index === 0;
@@ -140,22 +151,6 @@ export function QuestionForm({
 }) {
   const [picked, setPicked] = useState<Picked>({});
   const [other, setOther] = useState<Readonly<Record<string, string>>>({});
-  // The words of the person's own are kept until the questions are answered.
-  const written = Object.entries(other).filter(([, text]) => text !== "");
-  usePartDraft(
-    { kind: "request", request: requestId, part: "answers" },
-    written.length === 0 ? "" : JSON.stringify(Object.fromEntries(written)),
-    (kept, instead) => {
-      const were = JSON.parse(kept || "{}") as Readonly<Record<string, string>>;
-      setOther((typed) => {
-        const now = instead ? {} : typed;
-        const all = { ...now };
-        for (const [question, text] of Object.entries(were))
-          all[question] = draftOf([text, now[question] ?? ""]);
-        return all;
-      });
-    },
-  );
   const pick = (question: Question, label: string, on: boolean) => {
     setPicked((before) => {
       const current = before[question.id] ?? [];
@@ -209,7 +204,17 @@ export function QuestionForm({
           question={question}
           picked={picked[question.id] ?? []}
           pick={(label, on) => pick(question, label, on)}
+          requestId={requestId}
           other={other[question.id] ?? ""}
+          bringOther={(kept, instead) =>
+            setOther((now) => ({
+              ...now,
+              [question.id]: draftOf([
+                kept,
+                instead ? "" : (now[question.id] ?? ""),
+              ]),
+            }))
+          }
           setOther={(text) => {
             setOther((before) => ({ ...before, [question.id]: text }));
             if (!question.multiSelect && text.trim() !== "") {

@@ -18,6 +18,9 @@
  * A feature never reaches past these: no engine, no Monaco, no page.
  */
 
+import type { ResolvedOption } from "./optionStore";
+import type { FeedOptions } from "./engineCore";
+import type { LineSpan } from "./lineSpans";
 import type {
   ShellOutcome,
   ShellRequest,
@@ -26,13 +29,12 @@ import type {
 import type { LspStanding } from "../../model/languageServerStanding";
 import type { GitLines } from "./gitLines";
 import type { EditorSettingKey } from "../../model/editorSettings";
-import type { SettingSource } from "../../model/settingCommands";
 import type {
   SettingDeclaration,
   SettingScope,
   SettingValue,
 } from "../../model/settingLayers";
-import type { Lines } from "./buffer";
+import type { TextBuffer } from "./buffer";
 import type { FileRef } from "../../model/workspaceFile";
 import type { Diagnostic } from "../../model/languageRequests";
 import type {
@@ -79,17 +81,17 @@ export type ScreenView = Omit<
 >;
 
 /** The buffer as a command reads it: `TextBuffer`'s reading half. */
-export interface TextLines extends Lines {
-  readonly id: BufferId;
-  getLineCount(): number;
-  getLineContent(lineNumber: number): string;
-  /** The line's length plus one. */
-  getLineMaxColumn(lineNumber: number): number;
-  getValueInRange(range: Range): string;
-  getValue(): string;
-  getEOL(): "\n" | "\r\n";
-  getVersionId(): number;
-}
+export type TextLines = Pick<
+  TextBuffer,
+  | "id"
+  | "getLineCount"
+  | "getLineContent"
+  | "getLineMaxColumn"
+  | "getValueInRange"
+  | "getValue"
+  | "getEOL"
+  | "getVersionId"
+>;
 
 // ---- options and state -----------------------------------------------------------
 
@@ -117,11 +119,7 @@ export interface OptionsPort {
   /** Every setting, in definition order. */
   list(): readonly SettingDeclaration[];
   /** The value in effect, where it comes from, and the buffer's language for a language source. */
-  resolve(name: string): {
-    readonly value: OptionValue;
-    readonly source: SettingSource;
-    readonly language?: string;
-  };
+  resolve(name: string): ResolvedOption;
   /**
    * Set it at a scope it admits, or drop the value there (`undefined`):
    * why not, or `undefined`. A global value, and a value for the buffer's
@@ -322,9 +320,8 @@ export interface TextObjectContext extends MotionContext {
 /**
  * Where a cursor goes after the change: a position, or a head and an anchor
  * (with a curswant, or measured from where it lands), in the coordinates
- * before the change; or a line and a curswant x (`dd` keeps the column,
- * 'nostartofline'), the column found on the line's first row once the view
- * has the text after. A function of the text after (`Placement`) answers in
+ * before the change; or a line and where on it (`LineX`), the column found
+ * once the view has the text after. A function of the text after (`Placement`) answers in
  * the coordinates after.
  */
 export type AfterChange =
@@ -334,7 +331,9 @@ export type AfterChange =
       readonly anchor: Pos;
       readonly wantX?: number | "eol";
     }
-  | { readonly lineNumber: number; readonly x: number | "eol" };
+  | { readonly lineNumber: number; readonly x: LineX };
+/** Where on a line: at a curswant x of its first row, that row's end, or its first non-blank. */
+export type LineX = number | "eol" | "nonBlank";
 export type Placement = AfterChange | ((after: AfterEdits) => AfterChange);
 
 /** The text after the change, for placing cursors there. */
@@ -473,12 +472,14 @@ export interface ChangeContext extends MotionContext {
   /** Enter insert (or replace) mode at the cursors after the change. */
   startInsert(options?: InsertOptions): void;
   /**
-   * Undo `count` steps (`u`); how many there were. Each puts back the
-   * cursors its change started from. Not with edits of this command's own.
+   * Undo `count` steps (`u`), or as many as there are. Each puts back the
+   * cursors its change started from. With none the command fails; a buffer
+   * that is not `modifiable` refuses it (E21). Not with edits of this
+   * command's own.
    */
-  undo(count: number): number;
-  /** Redo `count` steps (`CTRL-R`); how many there were. */
-  redo(count: number): number;
+  undo(count: number): void;
+  /** Redo `count` steps (`CTRL-R`), as `undo`. */
+  redo(count: number): void;
   /**
    * `.`: the last change again at every cursor, with `count` in place of its
    * own when given. False when there is none, or it failed.
@@ -489,14 +490,7 @@ export interface ChangeContext extends MotionContext {
    * `:normal`): false when a command among them failed, where they stop.
    * `oneUndoStep` makes everything they change one undo step.
    */
-  feedKeys(
-    keys: readonly Key[],
-    options?: {
-      readonly oneUndoStep?: boolean;
-      /** Looked up in DevHub's defaults alone (`engine.ts` `FeedOptions`). */
-      readonly noremap?: boolean;
-    },
-  ): boolean;
+  feedKeys(keys: readonly Key[], options?: FeedOptions): boolean;
   /** The `feedKeys` and `runEx` in `f`, one undo step (a macro and its count). */
   oneUndoStep<T>(f: () => T): T;
   /** The register a macro is being recorded into (`q`), or `undefined`. */
@@ -553,11 +547,9 @@ export interface InsertContext extends CommandContext {
    * after `CTRL-O` (the GUI keys of insert mode: `<D-s>` is `<C-o><D-s>`).
    */
   oneNormalCommand(then?: readonly Key[]): void;
-  /** As `ChangeContext.modifiable`. */
-  readonly modifiable: boolean;
-  /** Monaco's undo inside insert mode (`<D-z>`): how many steps there were. */
-  undo(count: number): number;
-  redo(count: number): number;
+  /** Undo inside insert mode (`<D-z>`), as `ChangeContext.undo`. */
+  undo(count: number): void;
+  redo(count: number): void;
   /** What the last insert typed (`i_CTRL-A`, `".`), or `undefined` before any. */
   readonly lastInserted: string | undefined;
 
@@ -638,9 +630,7 @@ export interface ExCommand {
    * is a number (`ExSpec.range` `"number"`) they are the numbers typed, as
    * one span: `$` (and `%`'s end) is `Infinity`, `%` starts at 1, 0 stays.
    */
-  readonly spans:
-    | readonly { readonly start: number; readonly end: number }[]
-    | undefined;
+  readonly spans: readonly LineSpan[] | undefined;
   /** The register named after the name (`ExSpec.register`). */
   readonly register?: string;
   /** The count typed after the name (`ExSpec.count`). */

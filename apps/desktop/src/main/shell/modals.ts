@@ -28,6 +28,7 @@ import { IMPORT_HEADING } from "../../model/cookieSites.js";
 import { Quiet } from "../../model/quiet.js";
 import type { PersonsAct } from "../questions/personsAct.js";
 import { snippet } from "./agentNotifications.js";
+import { askPhone } from "./phoneAsks.js";
 import type { AwayWords } from "./systemNotifications.js";
 import { changed } from "../pageStates.js";
 
@@ -325,6 +326,8 @@ export class Modals {
 	openModal(request: Opened): string;
 	openModal(request: ModalRequest, act: PersonsAct | undefined): string;
 	openModal(request: ModalRequest, act?: PersonsAct): string {
+		// Asked by a phone's own act: drawn there, and closed there.
+		if (askPhone(request)) return randomUUID();
 		return this.put(
 			request,
 			act,

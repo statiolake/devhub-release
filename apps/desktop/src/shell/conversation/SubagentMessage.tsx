@@ -60,7 +60,12 @@ export function SubagentMessageBox({
   );
 }
 
-/** The field under what a subagent's pane draws, and its Send: the composer's own, side by side. */
+/**
+ * The field under what a subagent's pane draws, and its Send, side by side. Its
+ * keys and its draft are the composer's; the box is not (`MessageBox`), whose
+ * toolbar under the field a line at the foot of a narrow pane has no room for:
+ * what is sent here is words alone.
+ */
 export function MessageField({
   label,
   placeholder,

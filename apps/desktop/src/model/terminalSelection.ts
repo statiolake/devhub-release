@@ -131,13 +131,26 @@ export function wordAt(rows: Rows, at: Cell): { start: Cell; end: Cell } {
   return { start: head(rows, start), end: tail(rows, end) };
 }
 
-/** The line at row `y`: its rows from the first to the last of a soft wrap. */
-export function lineAt(rows: Rows, y: number): { start: Cell; end: Cell } {
+/** The first row of the line row `y` is in: a soft wrap goes on with the row above. */
+export function lineTop(rows: Rows, y: number): number {
   let top = y;
   while (top > 0 && rows.wrapped(top - 1)) top--;
+  return top;
+}
+
+/** The last row of the line row `y` is in. */
+export function lineBottom(rows: Rows, y: number): number {
   let bottom = y;
   while (bottom + 1 < rows.height && rows.wrapped(bottom)) bottom++;
-  return { start: { x: 0, y: top }, end: { x: rows.width - 1, y: bottom } };
+  return bottom;
+}
+
+/** The line at row `y`: its rows from the first to the last of a soft wrap. */
+export function lineAt(rows: Rows, y: number): { start: Cell; end: Cell } {
+  return {
+    start: { x: 0, y: lineTop(rows, y) },
+    end: { x: rows.width - 1, y: lineBottom(rows, y) },
+  };
 }
 
 /**

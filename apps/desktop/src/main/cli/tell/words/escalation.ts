@@ -20,19 +20,6 @@ export function checksWords(checks: readonly string[] | undefined): string {
 		: `\n上げましたが、次の点に気づきました (スクリーナーも確かめます):\n${checks.map((one) => `- ${one}`).join("\n")}`;
 }
 
-/**
- * The `devhub:` links a Markdown body makes: `[text](devhub:…)`,
- * `[text](<devhub:…>)` and `<devhub:…>`.
- */
-export function devhubLinksIn(markdown: string): readonly string[] {
-	const found: string[] = [];
-	for (const match of markdown.matchAll(
-		/\]\(\s*<?(devhub:[^\s)>]+)>?|<(devhub:[^\s>]+)>/giu,
-	))
-		found.push((match[1] ?? match[2])!);
-	return found;
-}
-
 /** Who raised it and as what: `origin: devhub (devhub_bug …)`, `origin: member (proceed, step publish)`. */
 function originWords(one: EscalationWire): string {
 	// A row's subject is the ledger's `<kind> <marks>`, its kind first: it

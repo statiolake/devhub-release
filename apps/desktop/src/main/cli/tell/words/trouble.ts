@@ -2,6 +2,7 @@
  * A trouble in an answer.
  */
 
+import { taskMark } from "../../../../model/orchestrationIds.js";
 import { troubleRef } from "../../../../model/raised.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import {
@@ -9,6 +10,7 @@ import {
 	troubleButtons,
 	troubleText,
 	TROUBLE_ENDED,
+	type Trouble,
 } from "../../../../model/troubles.js";
 import type {
 	PastTroubleWire,
@@ -16,7 +18,7 @@ import type {
 } from "../../../../ipc/orchestratorBoard.js";
 
 /** An open trouble's state: `seen`, the person knows of it and is told no more, until its cause is gone. */
-export function troubleStateWord(one: TroubleWire): "open" | "seen" {
+export function troubleStateWord(one: Pick<Trouble, "seen">): "open" | "seen" {
 	return one.seen === undefined ? "open" : "seen";
 }
 
@@ -32,10 +34,10 @@ export function troubleLines(one: TroubleWire): string[] {
 		one.blocking
 			? one.tasks === undefined || one.tasks.length < 2
 				? "blocking: タスクを止めている"
-				: `blocking: 同じ原因で ${one.tasks.map((id) => `%${String(id)}`).join(", ")} を止めている`
+				: `blocking: 同じ原因で ${one.tasks.map(taskMark).join(", ")} を止めている`
 			: one.about === undefined
 				? "separate"
-				: `separate, from %${String(one.about)}`,
+				: `separate, from ${taskMark(one.about)}`,
 	].filter((part) => part !== undefined);
 	const actions = troubleButtons(one).map((button) => TROUBLE_BUTTONS[button]);
 	return [

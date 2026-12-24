@@ -8,6 +8,7 @@ import { AgentBilling, type AgentBillingPorts } from "./agentBilling.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
 import { UsageLimits } from "./usageLimits.js";
+import type { Runtime } from "../runtime/runtime.js";
 
 /** A Claude profile whose `CLAUDE_CONFIG_DIR` is `configDir`, or its CLI's own. */
 /** The one Claude profile there is where a test says no others. */
@@ -47,6 +48,8 @@ export function billingIn(
 	};
 	const did: string[] = [];
 	const said: BoardNotice[] = [];
+	/** Each command run on the Agent's machine (a delivery file dropped). */
+	const ran: (readonly string[])[] = [];
 	const usageLimits = new UsageLimits();
 	const month = {
 		from: 0,
@@ -106,9 +109,15 @@ export function billingIn(
 			did.push(`register ${ref}`);
 		},
 		launchEnvironment: () => ({}),
-		userDataPath: folder,
+		machineRuntime: () =>
+			({
+				exec: async ({ argv }: { readonly argv: readonly string[] }) => {
+					ran.push(argv);
+					return { code: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+				},
+			}) as unknown as Runtime,
 		changed: () => undefined,
 		...ports,
 	});
-	return { billing, usageLimits, did, said };
+	return { billing, usageLimits, did, said, ran };
 }

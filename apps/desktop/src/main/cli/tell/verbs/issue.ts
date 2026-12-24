@@ -3,14 +3,15 @@
  * can be started with.
  */
 
-import { NAME_FROM_LEADER, checkGivenMeta } from "../words/agent.js";
+import { checkGivenMeta } from "../words/agent.js";
+import { mustName } from "../words/start.js";
+import { unnamed } from "../../../../model/startRules.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import { type TellProfile } from "../../../shell/agentProfiles.js";
 import { type IssueAssignRequest } from "../../../shell/issueAssignments.js";
 import type { VerbTable, TellCall } from "../call.js";
 import type { TellCommand } from "../command.js";
 import {
-	startsFromOrchestratorSide,
 	refuseSecondAgent,
 	background,
 	startInBackground,
@@ -24,8 +25,6 @@ import {
 	sameRepositoryName,
 	gitHubUrlKey,
 	repositoryUrl,
-	gitHubItemKey,
-	gitHubItemUrl,
 } from "../../../../model/github.js";
 import {
 	trackerBranchProblem,
@@ -42,13 +41,14 @@ import {
 	roleOf,
 	taskLine,
 } from "../words/task.js";
+import { taskMark, type TaskId } from "../../../../model/orchestrationIds.js";
+import { isCardOf } from "../../../../model/cardTree.js";
 import { ISSUE_LINK_KEY } from "../../../orchestrator/invariant.js";
 import { refuseMissing } from "../missing.js";
 import { turnReadable } from "../../../../model/turns.js";
 import {
 	requiredProfile,
-	requiredGui,
-	memberRefused,
+	startableProfile,
 	requiredManaged,
 	modelFits,
 	requiredFollowed,
@@ -60,6 +60,7 @@ type Ports = Pick<
 	| "prepareIssue"
 	| "assignIssue"
 	| "orchestrator"
+	| "taskStore"
 	| "manageAgent"
 	| "workspaces"
 	| "queueText"
@@ -104,9 +105,9 @@ async function assignIssue(
 	// from the first row is an argument, all checked before anything runs.
 	for (const pair of command.meta ?? []) checkGivenMeta(pair.key, pair.value);
 	const missing: string[] = [];
+	const side = call.startSide();
 	const managed =
-		!command.editorOnly &&
-		(command.managed === true || call.callerIsOrchestratorSide());
+		!command.editorOnly && (command.managed === true || side === "leader");
 	// The code repository: `--repo`, else the one of the task's Workspace
 	// (`--task`, never the caller's own filled in), else the Issue's own.
 	const item = parseGitHubItemUrl(command.url);
@@ -144,7 +145,12 @@ async function assignIssue(
 		repository !== undefined
 	)
 		trackerBranchProblem(command.branch, item, repository, missing);
-	if (command.branch === undefined && command.place !== "root")
+	// From the leader's side the branch is named either way (`unnamed`).
+	if (
+		side === "person" &&
+		command.branch === undefined &&
+		command.place !== "root"
+	)
 		missing.push(
 			"--branch <name> か --root を付けてください: --branch NAME は NAME の worktree (なければ作る) で、--root はクローンそのもので作業します (--branch があれば NAME に切り替え、なければそのまま)",
 		);
@@ -166,8 +172,7 @@ async function assignIssue(
 			);
 	} else {
 		profile = requiredProfile(ports, clock, call, command.profile, missing);
-		requiredGui(call, profile, missing);
-		memberRefused(ports, clock, call, profile, command.task, missing);
+		startableProfile(ports, clock, call, profile, command.task, missing);
 		requiredManaged(
 			call,
 			command.managed,
@@ -197,26 +202,25 @@ async function assignIssue(
 		].filter((flag) => flag !== undefined);
 		if (told.length > 0) requiredFollowed(profile, told.join(" と "), missing);
 	}
-	// A managed Issue start names the branch, the
-	// worktree's folder and the agent (docs/orchestrator.md, "Managed
-	// agents"). Nothing is derived from the Issue or the branch.
 	worktreeNameProblems(command.worktreeName, missing);
 	if (command.place === "root" && command.worktreeName !== undefined)
 		missing.push(
 			"--worktree-name は worktree の名前で、--root はクローンそのもので作業します。--worktree-name を外してください",
 		);
-	if (managed || (command.editorOnly && startsFromOrchestratorSide(call))) {
-		if (command.branch === undefined && command.place === "root")
-			missing.push(
-				"リーダーの側からは --root でも --branch <branch> を付けてください: クローンを切り替えるブランチで、あなたが決めます",
-			);
-		if (command.place !== "root" && command.worktreeName === undefined)
-			missing.push(
-				"リーダーの側からは --worktree-name <folder> を付けてください: クローンの隣に作る worktree のフォルダ名で、あなたが決めます (DevHub は Issue やブランチから決めません)",
-			);
-		if (!command.editorOnly && command.name === undefined)
-			missing.push(NAME_FROM_LEADER);
-	}
+	for (const one of unnamed(
+		side,
+		{
+			agent: !command.editorOnly,
+			branch: true,
+			worktree: command.place !== "root",
+		},
+		{
+			agent: command.name,
+			branch: command.branch,
+			worktree: command.worktreeName,
+		},
+	))
+		missing.push(mustName(one));
 	if (managed && command.task === undefined)
 		missing.push(
 			"管理下で Issue を始めるには --task <id> を付けてください: この Issue のために作ったタスクです (task new --issue)",
@@ -227,29 +231,30 @@ async function assignIssue(
 		);
 	const given =
 		command.task === undefined ? undefined : call.task(command.task);
-	if (given?.state.kind === "done")
-		missing.push(
-			`%${String(given.id)} は完了しています。新しい作業は開いているタスクに付けてください`,
-		);
 	// A task waiting in the plan is assigned all the same: its wait is said
 	// with the answer, never a refusal (as
 	// `agent resume`). Said when typed, once.
 	const waits =
-		given === undefined || call.background ? "" : waitingWords(given);
+		given === undefined || call.background
+			? ""
+			: waitingWords(ports.orchestrator.tasks.plan(), given);
 	if (given !== undefined) {
-		sameMemberProblem(given, command.name, missing);
+		sameMemberProblem(
+			given,
+			ports.orchestrator.members.agentsOf(given),
+			command.name,
+			missing,
+		);
 		// A task's Issue is set when it is made: assign only what it is
 		// for — its Issue, or one of that Issue's pull requests.
-		const key = gitHubUrlKey(command.url);
-		const own = [
-			...(given.issue === undefined ? [] : [given.issue]),
-			...(given.pulls ?? []),
-		];
-		if (key !== undefined && !own.some((item) => gitHubItemKey(item) === key))
+		if (
+			gitHubUrlKey(command.url) !== undefined &&
+			!isCardOf(given, command.url)
+		)
 			missing.push(
 				given.issue === undefined
-					? `%${String(given.id)} には Issue がありません。タスクの Issue は作るときにだけ決まります。${command.url} のタスクを作り (task new --title … --issue ${command.url})、そこで割り当ててください (作業は task bind で移せます)`
-					: `%${String(given.id)} は ${gitHubItemUrl(given.issue)} のタスクで、${command.url} はその Issue でもその pull request でもありません。タスクの Issue は変わりません。${command.url} の作業は別のタスクにしてください (task new --title … --issue <その Issue>)`,
+					? `${taskMark(given.id)} には Issue がありません。タスクの Issue は作るときにだけ決まります。${command.url} のタスクを作り (task new --title … --issue ${command.url})、そこで割り当ててください (作業は task bind で移せます)`
+					: `${taskMark(given.id)} は ${given.issue} のタスクで、${command.url} はその Issue でもその pull request でもありません。タスクの Issue は変わりません。${command.url} の作業は別のタスクにしてください (task new --title … --issue <その Issue>)`,
 			);
 	}
 	if (
@@ -312,7 +317,7 @@ async function assignIssue(
 		const task =
 			assigned.agentId === undefined || target === undefined
 				? undefined
-				: ports.orchestrator.board.taskWire(
+				: ports.orchestrator.board.taskRef(
 						ports.orchestrator.tasks.bindTask(
 							target.id,
 							[assigned.agentId],
@@ -380,12 +385,12 @@ async function assignIssue(
  * The code repository a task's work is in: the GitHub URL of the
  * repository Workspace its agents are in, when there is one.
  */
-function taskRepository(ports: Ports, id: number): string | undefined {
-	const task = ports.orchestrator.board
-		.taskWires()
-		.find((one) => one.id === id);
+function taskRepository(ports: Ports, id: TaskId): string | undefined {
+	const task = ports.taskStore.task(id);
 	if (task === undefined) return undefined;
-	const ids = new Set(task.agents.map((one) => one.agentId));
+	const ids = new Set(
+		ports.orchestrator.members.agentsOf(task).map((one) => one.id),
+	);
 	const space = ports
 		.workspaces()
 		.find(

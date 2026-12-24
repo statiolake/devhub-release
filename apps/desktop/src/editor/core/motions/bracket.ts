@@ -14,7 +14,8 @@
 import type { MotionContext, MotionResult } from "../context";
 import { defineMotion } from "../registry";
 import type { Pos } from "../types";
-import { firstNonBlankOf } from "../targets";
+import { toLine } from "../options/startofline";
+import { isEscaped } from "../text";
 
 const OPEN = "([{";
 const CLOSE = ")]}";
@@ -50,13 +51,6 @@ function quotedColumns(text: string): boolean[] {
     }
   }
   return quoted;
-}
-
-/** Is the character at 0-based `at` preceded by an odd number of backslashes. */
-function isEscaped(text: string, at: number): boolean {
-  let n = 0;
-  while (at - n - 1 >= 0 && text[at - n - 1] === "\\") n++;
-  return n % 2 === 1;
 }
 
 interface Scan {
@@ -154,7 +148,7 @@ export const matchPair = defineMotion({
         Math.max(1, Math.floor((count * lines + 99) / 100)),
       );
       return {
-        pos: firstNonBlankOf(ctx.buffer, lineNumber),
+        ...toLine(ctx, cursor, lineNumber),
         type: "linewise",
       };
     }

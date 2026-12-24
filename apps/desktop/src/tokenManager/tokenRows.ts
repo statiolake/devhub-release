@@ -8,11 +8,8 @@
 import { tokenCount } from "../model/amounts";
 import { reportText } from "../model/tokenReportWords";
 import { CACHE_WRITE_1H, CACHE_WRITE_5M } from "../model/tokenPrices";
-import type {
-  TokenRowWire,
-  TokenTotalsWire,
-  TokenView,
-} from "../ipc/tokenUsage";
+import type { TokenRowWire, TokenTotalsWire } from "../ipc/tokenUsage";
+import type { TokenView } from "../model/tokenGroupings";
 import { formatCost, formatRate, pricedFigure } from "../model/tokenFigures";
 
 export type TokenColumnKey =

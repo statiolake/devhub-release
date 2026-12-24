@@ -46,7 +46,7 @@ import { failureLine } from "../model/failure";
 import { failureWords } from "../shell/failure";
 import { runCommandLine } from "../shell/window/runCommandLine";
 import { Collection, type CollectionEntry, useSelection } from "./Collection";
-import { FailureNote, Group, Popup, Row } from "./controls";
+import { FailureNote, Group, Popup, Row, useLeave, useTyped } from "./controls";
 import { UnreadSurface } from "../shell/components/shell/SurfaceState";
 import { recordedTime } from "../model/clockTime";
 
@@ -210,10 +210,14 @@ function SecretField({
   const input = useRef<HTMLInputElement>(null);
   const lines = useRef<string>(undefined);
   const [severalLines, setSeveralLines] = useState(false);
+  // That it holds something is told, never what.
+  const [holds, setHolds] = useState(false);
+  useTyped(holds, () => false);
 
   const clear = useCallback(() => {
     lines.current = undefined;
     setSeveralLines(false);
+    setHolds(false);
     if (input.current !== null) input.current.value = "";
   }, []);
 
@@ -252,6 +256,10 @@ function SecretField({
             if (input.current !== null) input.current.value = "";
             lines.current = text;
             setSeveralLines(true);
+            setHolds(true);
+          }}
+          onChange={(event) => {
+            setHolds(event.target.value !== "");
           }}
           onKeyDown={(event) => {
             if (isImeComposing(event.nativeEvent)) return;
@@ -530,6 +538,9 @@ const NEW_NOTES: Readonly<Record<NewKind, string>> = {
   passphrase: `この鍵を開けることを確かめてから保存する。${HOW_USED.passphrase}`,
 };
 
+/** What the name of a new key begins with. */
+const NEW_REF = `devhub://${DEFAULT_NAMESPACE}/`;
+
 /** The form for one that is not listed yet. */
 function NewSecret({
   store,
@@ -541,11 +552,16 @@ function NewSecret({
   readonly onDone: () => void;
 }) {
   const [kind, setKind] = useState<NewKind>("key");
-  const [ref, setRef] = useState(`devhub://${DEFAULT_NAMESPACE}/`);
+  const [ref, setRef] = useState(NEW_REF);
   const [site, setSite] = useState("");
   const [user, setUser] = useState("");
   const [hint, setHint] = useState("");
   const [file, setFile] = useState("");
+  // Only 登録 saves them, all at once.
+  useTyped(
+    ref !== NEW_REF || [site, user, hint, file].some((text) => text !== ""),
+    () => false,
+  );
   const { typed, busy, failure, handOver } = useHandOver(onSave);
   const save = () => {
     handOver((value) => {
@@ -693,6 +709,7 @@ export function SecretsSection({
   /** Why the newest reading of the list did not come. */
   const [unread, setUnread] = useState<string>();
   const seen = useRef<number>(undefined);
+  const leave = useLeave();
 
   const needle = query.trim().toLowerCase();
   const all = list?.rows ?? [];
@@ -720,11 +737,14 @@ export function SecretsSection({
       if (next.asked === undefined || next.asked.serial === seen.current)
         return;
       seen.current = next.asked.serial;
-      setQuery("");
-      setAdding(next.asked.ref === undefined);
-      if (next.asked.ref !== undefined) select(next.asked.ref, 0);
+      const { ref } = next.asked;
+      leave(() => {
+        setQuery("");
+        setAdding(ref === undefined);
+        if (ref !== undefined) select(ref, 0);
+      });
     },
-    [select],
+    [select, leave],
   );
 
   useEffect(() => secrets.onSecrets(hear), [secrets, hear]);

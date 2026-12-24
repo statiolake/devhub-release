@@ -13,6 +13,7 @@
  * fenced, math and HTML are not looked into.
  */
 
+import { textParts } from "../../model/textParts";
 import { findUrls } from "../../model/urlText";
 
 interface Point {
@@ -60,23 +61,16 @@ function isLiteralUrl(node: MdNode): boolean {
 }
 
 function linked(text: string): MdNode[] {
-  const spans = findUrls(text);
-  if (spans.length === 0) return [{ type: "text", value: text }];
-  const out: MdNode[] = [];
-  let at = 0;
-  for (const span of spans) {
-    if (span.start > at)
-      out.push({ type: "text", value: text.slice(at, span.start) });
-    out.push({
-      type: "link",
-      url: span.href,
-      title: null,
-      children: [{ type: "text", value: span.text }],
-    });
-    at = span.end;
-  }
-  if (at < text.length) out.push({ type: "text", value: text.slice(at) });
-  return out;
+  return textParts(text, findUrls(text)).map((part) =>
+    typeof part === "string"
+      ? { type: "text", value: part }
+      : {
+          type: "link",
+          url: part.href,
+          title: null,
+          children: [{ type: "text", value: part.text }],
+        },
+  );
 }
 
 function visit(parent: MdNode): void {

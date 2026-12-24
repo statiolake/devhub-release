@@ -9,18 +9,23 @@
  * (`HostedStart`).
  */
 
+import type { Runs } from "../agent/conversation/conversation.js";
 import { failureReason } from "../failureReason.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { pickedSession } from "../agent/conversation/sessionArgs.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { AgentId, SessionId } from "../../model/ids.js";
-import { type AgentProfile, isGuiAgentKind } from "../../model/agentProfile.js";
-import { billedHere, type BesideAgent } from "../agent/claudeBilling.js";
+import { type AgentProfile, guiAgentKind } from "../../model/agentProfile.js";
 import {
-	sdkBackendCommand,
-	type SdkLaunch,
-} from "../agent/conversation/claude/sdkBackend.js";
+	accountsHere,
+	billedByDevhub,
+	type BesideAgent,
+} from "../agent/claudeBilling.js";
+import {
+	onApiKey,
+	type ApiKeyStart,
+} from "../agent/conversation/claude/apiKeyStart.js";
 import {
 	agentStateDirectory,
 	guiAgentCli,
@@ -31,7 +36,7 @@ import {
 	startsAnotherHost,
 	type HostStart,
 } from "../agent/conversation/hostStart.js";
-import { forkArgs } from "../agent/conversation/sessionArgs.js";
+import { forkArgs } from "../agent/conversation/claude/sessionArgs.js";
 import {
 	codexGuiInstructions,
 	withDevhubSkill,
@@ -39,6 +44,7 @@ import {
 } from "../agent/devhubSkill.js";
 import {
 	canKeepOut,
+	startsOffWorkspace,
 	canStartWithout,
 	withProjectTrust,
 } from "../agent/projectTrust.js";
@@ -51,7 +57,10 @@ import {
 	profileProcess,
 	type ProfileProcess,
 } from "../secrets/secretLaunch.js";
-import { codexWorkspaceWrite } from "../agent/conversation/codex/workspaceWrite.js";
+import {
+	codexProfileWorkspace,
+	codexWorkspaceWrite,
+} from "../agent/conversation/codex/workspaceWrite.js";
 import type { WorkspaceWrite } from "../agent/conversation/codex/modes.js";
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import { describeServer, type TrustOutcome } from "../trust/folderTrust.js";
@@ -124,16 +133,16 @@ interface HostedStart {
 	readonly on: (plain: AgentSessionCommand) => Promise<ClaudeOn>;
 }
 
-/** What a Claude CLI runs on: its account's variables, and the API backend's launch while it is on that. */
+/** What a Claude CLI runs on: its account's variables, and the API key while it is on that. */
 interface ClaudeOn {
 	readonly env?: Readonly<Record<string, string>> | undefined;
-	readonly sdk?: SdkLaunch | undefined;
+	readonly apiKey?: ApiKeyStart | undefined;
 }
 
 /** What came of the question of an Agent's folder, and what a Codex kept out of some of it is started with. */
 type StartTrust = TrustOutcome & { readonly workspace?: WorkspaceWrite };
 
-/** What `codexWorkspaceWrite` was asked with: another profile's is asked for again. */
+/** What `codexProfileWorkspace` was asked with: another profile's is asked for again. */
 function madeFrom({ command, args, env }: AgentProfile): string {
 	return JSON.stringify([command, args, [...env]]);
 }
@@ -150,7 +159,7 @@ async function keepsOut(
 ): Promise<boolean> {
 	if (!canKeepOut(profile)) return false;
 	try {
-		return (await codexWorkspaceWrite(runtime, profile, root)) !== undefined;
+		return (await codexProfileWorkspace(runtime, profile, root)) !== undefined;
 	} catch (error: unknown) {
 		console.warn(
 			`[devhub] what ${profile.command} can be kept out of could not be read, so the question of trust says it: ${failureReason(error, "codex did not answer")}`,
@@ -183,6 +192,8 @@ export class AgentHosts {
 	readonly #trustOutcomes = new Map<AgentId, Promise<StartTrust>>();
 	/** The Codexes started with DevHub's permission profile, each by what of its profile that was made from (`madeFrom`). */
 	readonly #onProfile = new Map<AgentId, string>();
+	/** What a workspace-write sandbox of each Codex last started on another gives (`CodexNow.workspace`). */
+	readonly #workspaces = new Map<AgentId, WorkspaceWrite>();
 
 	constructor(options: AgentHostsOptions) {
 		this.#options = options;
@@ -258,9 +269,7 @@ export class AgentHosts {
 		)
 			return known;
 		this.#onProfile.delete(agentId);
-		const kind = profile.kind;
-		if (!isGuiAgentKind(kind))
-			throw new Error(`a ${kind} Agent cannot be a GUI Agent`);
+		const kind = guiAgentKind(profile.kind);
 		// What the person knows it by: the question names it so.
 		const name = this.agentName(agentId);
 		const runtime = this.#options.machineRuntime(machine);
@@ -294,7 +303,7 @@ export class AgentHosts {
 					});
 				}
 				if (outcome.keepOut.length === 0) return outcome;
-				const workspace = await codexWorkspaceWrite(
+				const workspace = await codexProfileWorkspace(
 					runtime,
 					profile,
 					root,
@@ -339,12 +348,15 @@ export class AgentHosts {
 		profileEnvironment(profile);
 		const shell = await agentShellEnvironment(profile.kind, runtime);
 		const gui = profile.presentation === "gui";
-		const trusted =
+		const trust =
 			gui && !profile.bare
-				? await this.#trustOf(at, profile, how.closed).then((trust) =>
-						withProjectTrust(profile, trust, trust.workspace),
-					)
-				: profile;
+				? await this.#trustOf(at, profile, how.closed)
+				: undefined;
+		const trusted =
+			trust === undefined
+				? profile
+				: withProjectTrust(profile, trust, trust.workspace);
+		if (gui) await this.#readWorkspace(at, profile, trust);
 		const skill = await this.skillFor(at, profile);
 		const skilled = profile.bare
 			? profile
@@ -368,10 +380,10 @@ export class AgentHosts {
 					how.session,
 				)
 			: { file: profile.command, args: [...args], env: started.env };
-		const { env, sdk } = await how.on(plain);
+		const { env, apiKey } = await how.on(plain);
 		const cli = underShell({ ...plain, env: { ...plain.env, ...env } }, shell);
 		return {
-			...(sdk === undefined ? cli : sdkBackendCommand(cli, sdk)),
+			...(apiKey === undefined ? cli : onApiKey(cli, apiKey)),
 			...(Object.keys(started.secrets).length === 0
 				? {}
 				: { secrets: started.secrets }),
@@ -379,22 +391,56 @@ export class AgentHosts {
 	}
 
 	/**
-	 * What a start in the Agent's own host runs on: its account is decided
-	 * now, which may move it to another, and then its backend.
+	 * What a turn put on Auto keeps of the person's settings, for a Codex
+	 * whose thread will not say it. One that does not answer starts all the
+	 * same: Auto then says that they are not used (`CodexSession.facts`).
+	 */
+	async #readWorkspace(
+		{ agentId, machine, root }: AgentPlace,
+		profile: AgentProfile,
+		trust: StartTrust | undefined,
+	): Promise<void> {
+		this.#workspaces.delete(agentId);
+		if (!startsOffWorkspace(profile) || trust?.workspace !== undefined) return;
+		try {
+			this.#workspaces.set(
+				agentId,
+				await codexWorkspaceWrite(
+					this.#options.machineRuntime(machine),
+					profile,
+					root,
+					trust?.projectRoot,
+				),
+			);
+		} catch (error: unknown) {
+			console.warn(
+				`[devhub] what ${profile.command} may write with could not be read, so its Auto mode says so: ${failureReason(error, "codex did not answer")}`,
+			);
+		}
+	}
+
+	/**
+	 * What a start in the Agent's own host runs on, the first and every later
+	 * one (a CLI woken for a message among them): whether the subscription's
+	 * window is full, for which it starts on the API; its account, decided
+	 * now, which may move it to another; and then its backend.
 	 */
 	async #billed(
 		at: AgentPlace,
 		profile: AgentProfile,
 		plain: AgentSessionCommand,
 	): Promise<ClaudeOn> {
-		if (!billedHere(profile.kind, at.machine)) return {};
+		if (!billedByDevhub(profile.kind)) return {};
+		this.#options.startsOnApi?.(at.agentId, profile.id);
 		return {
-			env: this.#options.claudeLaunchEnv?.(
-				at.agentId,
-				profile.id,
-				pickedSession("claude", plain.args),
-			),
-			sdk: await this.#options.claudeBackend?.(at.agentId),
+			env: accountsHere(profile.kind, at.machine)
+				? this.#options.claudeLaunchEnv?.(
+						at.agentId,
+						profile.id,
+						pickedSession("claude", plain.args),
+					)
+				: undefined,
+			apiKey: await this.#options.claudeBackend?.(at.agentId, at.machine),
 		};
 	}
 
@@ -402,7 +448,7 @@ export class AgentHosts {
 	#noted(at: AgentPlace, profile: AgentProfile): HostStart {
 		const start = {
 			profile,
-			account: billedHere(profile.kind, at.machine)
+			account: accountsHere(profile.kind, at.machine)
 				? this.#options.claudeAccount?.(at.agentId, profile.id)
 				: undefined,
 		};
@@ -429,11 +475,6 @@ export class AgentHosts {
 			...(closed === undefined ? {} : { closed }),
 			on: async (plain) => {
 				await ready();
-				// Only a launch: a new Claude session starts on the SDK backend
-				// while the subscription's window is full; one that runs is
-				// switched by the billing itself (`claudeBilling.ts`).
-				if (billedHere(profile.kind, at.machine))
-					this.#options.startsOnApi?.(at.agentId, profile.id);
 				return this.#billed(at, profile, plain);
 			},
 		});
@@ -489,8 +530,12 @@ export class AgentHosts {
 			slot: undefined,
 			args,
 			on: async () => {
-				beside = billedHere(profile.kind, at.machine)
-					? await this.#options.claudeBeside?.(at.agentId, profile.id)
+				beside = billedByDevhub(profile.kind)
+					? await this.#options.claudeBeside?.(
+							at.agentId,
+							profile.id,
+							at.machine,
+						)
 					: undefined;
 				return beside ?? {};
 			},
@@ -510,7 +555,7 @@ export class AgentHosts {
 	): Promise<ProfileProcess> {
 		const runtime = () => this.#options.machineRuntime(machine);
 		const started = await profileProcess(profile, runtime);
-		const account = billedHere(profile.kind, machine)
+		const account = accountsHere(profile.kind, machine)
 			? this.#options.claudeAccountEnv?.(agentId, profile.id)
 			: undefined;
 		return {
@@ -563,6 +608,7 @@ export class AgentHosts {
 		return {
 			instructions: this.#codexInstructions(at, profile),
 			profiles: this.#onProfile.has(at.agentId),
+			workspace: this.#workspaces.get(at.agentId),
 		};
 	}
 
@@ -598,17 +644,15 @@ export class AgentHosts {
 	}
 
 	/** Whether what it runs on may be asked for more (`MayWrite`). */
-	async mayWrite(
-		agentId: AgentId,
-		atRest: boolean,
-	): Promise<string | undefined> {
-		return this.#options.claudeMayWrite?.(agentId, atRest);
+	async mayWrite(agentId: AgentId, runs: Runs): Promise<string | undefined> {
+		return this.#options.claudeMayWrite?.(agentId, runs);
 	}
 
 	/** Its host is no more: the next one is asked about, and started, afresh. */
 	forget(agentId: AgentId): void {
 		this.#trustOutcomes.delete(agentId);
 		this.#onProfile.delete(agentId);
+		this.#workspaces.delete(agentId);
 		this.#startedHere.delete(agentId);
 		this.#composedAs.delete(agentId);
 		this.#skills.delete(agentId);

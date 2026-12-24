@@ -1,8 +1,7 @@
 /**
  * The one rule for a file DevHub reads a secret from — its store's files
  * (`secretStore.ts`), a profile's secret on another machine
- * (`secretLaunch.ts`), Claude's API key for the SDK backend
- * (`apiKeySource.ts`, `sdkBridgeMain.ts`): a regular file, not a symlink, of
+ * (`secretLaunch.ts`), Claude's API key (`apiKeyStart.ts`): a regular file, not a symlink, of
  * this login's own, that no one else can read or write (0600 or 0400). The
  * shell reader on any machine checks the same with `find`
  * (`secretReaderLines`).

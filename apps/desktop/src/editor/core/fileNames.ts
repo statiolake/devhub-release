@@ -21,10 +21,10 @@
  *   and orders the entries (the listing is main's; E7 asks for it).
  */
 
+import { type LineSpan, partOf } from "./lineSpans";
 import { baseName, normalisePath, parentPath } from "../../model/pathNames";
 import { vimError } from "../../model/vimErrors";
 import { defineState } from "./registry";
-import { linesOf } from "./reload";
 import { pathBelow } from "../../model/pathWithin";
 import { abbreviateHome } from "../../model/location";
 
@@ -56,45 +56,16 @@ export function relativeTo(root: string, path: string): string {
 }
 
 /**
- * Vim's file name modifiers (`:help filename-modifiers`) `:h :t :r :e` on a
- * path, in the order given (`":h:t"`); `:p` only says the path is absolute
- * already, which it is here.
+ * One of Vim's file name modifiers (`:help filename-modifiers`: `p . ~ h t r
+ * e`) applied to a name; `undefined` for a letter that is none.
  */
-export function applyFileModifiers(path: string, mods: string): string {
-  let p = path;
-  for (const m of mods.split(":").slice(1)) {
-    switch (m) {
-      case "h":
-        p = parentPath(p) || ".";
-        break;
-      case "t":
-        p = baseName(p);
-        break;
-      case "r": {
-        const tail = baseName(p);
-        const dot = tail.lastIndexOf(".");
-        p = dot > 0 ? p.slice(0, p.length - (tail.length - dot)) : p;
-        break;
-      }
-      case "e": {
-        const tail = baseName(p);
-        const dot = tail.lastIndexOf(".");
-        p = dot > 0 ? tail.slice(dot + 1) : "";
-        break;
-      }
-      default:
-        break;
-    }
-  }
-  return p;
-}
-
-/** One modifier (`:h`) applied to a name; `undefined` for a letter that is none. */
 function modify(
   value: string,
   letter: string,
   env: NameEnv,
 ): string | undefined {
+  const tail = baseName(value);
+  const dot = tail.lastIndexOf(".");
   switch (letter) {
     case "p":
       return normalisePath(env.root, value);
@@ -107,13 +78,40 @@ function modify(
       return home === undefined ? value : abbreviateHome(full, home);
     }
     case "h":
+      return parentPath(value) || ".";
     case "t":
+      return tail;
     case "r":
+      return dot > 0
+        ? value.slice(0, value.length - (tail.length - dot))
+        : value;
     case "e":
-      return applyFileModifiers(value, `:${letter}`);
+      return dot > 0 ? tail.slice(dot + 1) : "";
     default:
       return undefined;
   }
+}
+
+/**
+ * What a `%` or `#` that stands for `file` names, with the modifiers that
+ * follow it in `text` at `i` applied in turn, and where they end. Every
+ * command that reads a `%` asks this.
+ */
+export function nameAt(
+  file: string,
+  text: string,
+  i: number,
+  env: NameEnv,
+): { readonly name: string; readonly end: number } {
+  let name = relativeTo(env.root, file);
+  let end = i;
+  while (text[end] === ":") {
+    const next = modify(name, text[end + 1] ?? "", env);
+    if (next === undefined) break;
+    name = next;
+    end += 2;
+  }
+  return { name, end };
 }
 
 /**
@@ -162,14 +160,9 @@ export function expandFileName(arg: string, env: NameEnv): NamedFile {
             };
         }
       }
-      let value = relativeTo(env.root, which);
-      while (arg[i] === ":") {
-        const next = modify(value, arg[i + 1] ?? "", env);
-        if (next === undefined) break;
-        value = next;
-        i += 2;
-      }
-      out += value;
+      const named = nameAt(which, arg, i, env);
+      out += named.name;
+      i = named.end;
     } else {
       out += c;
       i += 1;
@@ -188,14 +181,6 @@ export function resolveFileName(arg: string, env: NameEnv): NamedFile {
 
 // ---- the text of the file commands ----------------------------------------------------
 
-/** The lines of a file's text: a final line end ends the last line. */
-export function fileLines(text: string): string[] {
-  if (text === "") return [];
-  const lines = linesOf(text);
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines;
-}
-
 /**
  * The text `:[range]w` writes: the whole buffer (a range that covers it, or
  * none) as `:w` writes it (`whole`); a part as its lines, each ended by
@@ -204,16 +189,13 @@ export function fileLines(text: string): string[] {
 export function rangeText(
   lines: readonly string[],
   eol: string,
-  spans:
-    | readonly { readonly start: number; readonly end: number }[]
-    | undefined,
+  spans: readonly LineSpan[] | undefined,
   whole: string,
 ): string {
-  if (spans === undefined) return whole;
-  if (spans.length === 1 && spans[0].start <= 1 && spans[0].end >= lines.length)
-    return whole;
+  const part = partOf(spans, lines.length);
+  if (part === undefined) return whole;
   let text = "";
-  for (const { start, end } of spans) {
+  for (const { start, end } of part) {
     for (let n = Math.max(start, 1); n <= Math.min(end, lines.length); n++) {
       text += lines[n - 1] + eol;
     }

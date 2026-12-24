@@ -11,6 +11,7 @@
  * what is done to its checkouts is `gitCheckouts.ts`.
  */
 
+import { UPDATE_GIT } from "./folderInGit.js";
 import { withoutPrograms } from "../../model/settingsProblems.js";
 import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
@@ -208,7 +209,7 @@ export async function runGit(
 		});
 		if (reading.code === TOO_OLD)
 			throw workspaceFailure(
-				`このマシンの Git が古いため、信頼していないフォルダでは git ${args[0] ?? ""} を実行しません（リポジトリが指定するプログラムを止められません）。Git を 2.31 以降に更新してください。${ranAt(command, args, cwd)}`,
+				`このマシンの Git が古いため、信頼していないフォルダでは git ${args[0] ?? ""} を実行しません（リポジトリが指定するプログラムを止められません）。${UPDATE_GIT}${ranAt(command, args, cwd)}`,
 			);
 		if (reading.code !== 0)
 			throw refusalOf(reading, command, ["config", "--list"], cwd);
@@ -326,13 +327,20 @@ function gitDidNotAnswer(
  * are different facts and only one of them is boring.
  */
 export async function askGit(
+	...question: Parameters<typeof askGitWhole>
+): Promise<string | undefined> {
+	return (await askGitWhole(...question))?.trim();
+}
+
+/** `askGit`, for an answer whose empty lines and spaces say something. */
+export async function askGitWhole(
 	command: GitCommand,
 	args: readonly string[],
 	cwd: string,
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
 	try {
-		return (await runGit(command, args, { cwd, cancel })).trim();
+		return await runGit(command, args, { cwd, cancel });
 	} catch (error: unknown) {
 		if (saysNoRepository(error) || saysNoFolder(error)) return undefined;
 		throw error;

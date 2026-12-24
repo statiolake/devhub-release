@@ -24,6 +24,32 @@ export const AGENT_PROFILE_KINDS = [
 
 export type AgentProfileKind = (typeof AGENT_PROFILE_KINDS)[number];
 
+/** Whether `text` can be an argument of a program: the system ends one at its first NUL. */
+export const isArgument = (text: string): boolean => !text.includes("\0");
+
+/** Whether `text` can name a program. */
+export const isProgram = (text: string): boolean =>
+  text.trim() !== "" && isArgument(text);
+
+/** The kinds that take a key only some do. */
+export const TAKEN_BY = {
+  advisor: ["claude"],
+  bare: ["claude", "codex"],
+} as const satisfies Readonly<Record<string, readonly AgentProfileKind[]>>;
+
+export type KindsKey = keyof typeof TAKEN_BY;
+
+/** The kinds whose profiles may have `key`. */
+export type KindTaking<K extends KindsKey> = (typeof TAKEN_BY)[K][number];
+
+/** Whether a profile of `kind` may have `key`. */
+export function kindTakes<K extends KindsKey>(
+  kind: AgentProfileKind,
+  key: K,
+): kind is KindTaking<K> {
+  return (TAKEN_BY[key] as readonly AgentProfileKind[]).includes(kind);
+}
+
 /** What the CLI of each kind is called; `custom` is whatever the person runs, so each place says it in words of its own. */
 export const AGENT_KIND_NAMES: Readonly<
   Record<Exclude<AgentProfileKind, "custom">, string>
@@ -34,6 +60,40 @@ export const AGENT_KIND_NAMES: Readonly<
   opencode: "OpenCode",
   acp: "ACP エージェント",
 };
+
+/**
+ * The program each kind runs when its profile names none. Cursor's is not the
+ * kind's own name: `cursor` is itself a real command on any machine with the
+ * editor installed, which opens the editor, so it would not have failed with
+ * "command not found" but started the wrong program.
+ */
+const PROGRAMS = {
+  claude: "claude",
+  codex: "codex",
+  cursor: "cursor-agent",
+  opencode: "opencode",
+} as const satisfies Readonly<
+  Record<Exclude<AgentProfileKind, "acp" | "custom">, string>
+>;
+
+/** A kind whose program DevHub knows. */
+export type KnownCliKind = keyof typeof PROGRAMS;
+
+/** Every program a kind has of its own. */
+export const KIND_PROGRAMS: readonly string[] = Object.values(PROGRAMS);
+
+/**
+ * The program `kind` runs when its profile names none; undefined for one whose
+ * profile has to say it (`acp`, `custom`: the whole of what it says is "run
+ * this").
+ */
+export function programOf(kind: KnownCliKind): string;
+export function programOf(kind: string): string | undefined;
+export function programOf(kind: string): string | undefined {
+  return Object.hasOwn(PROGRAMS, kind)
+    ? PROGRAMS[kind as KnownCliKind]
+    : undefined;
+}
 
 /**
  * The CLIs whose GUI agents the orchestrator follows and whose sessions
@@ -72,6 +132,16 @@ export function isGuiAgentKind(kind: string): kind is GuiAgentKind {
 }
 
 /**
+ * The kind of a GUI Agent, for where only one can be: an Agent of any other
+ * is shown as a terminal, and is a bug of DevHub's there.
+ */
+export function guiAgentKind(kind: string): GuiAgentKind {
+  if (!isGuiAgentKind(kind))
+    throw new Error(`DevHub bug: a ${kind} Agent cannot be a GUI Agent`);
+  return kind;
+}
+
+/**
  * How an Agent is shown: DevHub's conversation view over its CLI's
  * structured protocol (`gui`), or a terminal (`tui`).
  */
@@ -90,6 +160,10 @@ export function presentationOf(kind: AgentProfileKind): AgentPresentation {
 export function isEnvironmentName(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
 }
+
+/** What `isEnvironmentName` takes, as its refusal says it. */
+export const ENVIRONMENT_NAME_RULE =
+  "変数名は英字かアンダースコアで始め、英字、数字、アンダースコアを使ってください。";
 
 /**
  * The id the orchestrator's sessions launch under: not a profile of the
@@ -186,14 +260,14 @@ export class AgentProfile {
     if (!isAgentName(displayName)) {
       throw invalid(DomainErrorCode.InvalidDisplayName);
     }
-    if (command.trim().length === 0 || command.includes("\0")) {
+    if (!isProgram(command)) {
       throw invalid(DomainErrorCode.InvalidProfile);
     }
-    if (bare && kind !== "claude" && kind !== "codex") {
+    if (bare && !kindTakes(kind, "bare")) {
       throw invalid(DomainErrorCode.InvalidProfile);
     }
     if (
-      args.some((argument) => argument.includes("\0")) ||
+      !args.every(isArgument) ||
       [...env].some(
         ([key, value]) => !isEnvironmentName(key) || value.includes("\0"),
       ) ||

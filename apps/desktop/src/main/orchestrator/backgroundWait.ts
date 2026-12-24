@@ -20,16 +20,17 @@
  * foreground call that waits from one that works, so DevHub leaves both
  * alone.
  *
- * **The ladder**, as a member's (`illegal_wait`): DevHub never stops the
- * work. `BACKGROUND_WAIT_MS` in `background` with no turn in between, and
- * DevHub sends the session one message (`nudgeMessage`): do not wait, end
- * the pass, hand what takes long to an agent — its background work left
- * running. `BACKGROUND_WAIT_MS` after that nudge, still (or again) in
- * `background`, and DevHub files a 困りごと saying how it waits (one per
- * session), so the master sees a wait DevHub may misjudge. A fork, whose
- * turn is over already, is then closed as any fork whose turn is over (its
- * slot freed: a slot held by a wait would hold every delivery); the main
- * leader is left as it is. One nudge per wait: the wait ends only when the
+ * **What is done**, as for a member (`Ledger.waitFound`, which keeps that it
+ * was told): DevHub never stops the work. `BACKGROUND_WAIT_MS` in
+ * `background` with no turn in between, and DevHub sends the session one
+ * message (`nudgeMessage`): do not wait, end the pass, hand what takes long
+ * to an agent — its background work left running. `BACKGROUND_WAIT_MS` after
+ * that, still (or again) in `background`, and DevHub files a 困りごと saying
+ * how it waits, so the master sees a wait DevHub may misjudge: one a wait,
+ * since a status, unlike a member's transcript, shows nothing new to report
+ * after it. A fork, whose turn is over already, is then closed as any fork
+ * whose turn is over (its slot freed: a slot held by a wait would hold every
+ * delivery); the main leader is left as it is. The wait ends only when the
  * session goes `idle` (its background work over) or away.
  *
  * A constant, not a setting: like the other timings of the orchestrator's
@@ -60,76 +61,68 @@ export interface WatchedSession {
 	readonly status: AgentStatus;
 }
 
-/** What DevHub does to one session now. */
-export type BackgroundWaitAction =
-	| { readonly kind: "nudge"; readonly id: AgentId; readonly since: number }
-	| { readonly kind: "end"; readonly id: AgentId; readonly since: number };
-
-interface Wait {
-	/** When it was first seen in `background`, with no turn since. */
-	since: number;
-	/** When it was nudged; undefined: not yet. */
-	nudgedAt: number | undefined;
-	/** Ended by DevHub: nothing more is done to it in this wait. */
-	ended: boolean;
+/** That a session was told of the wait it is in (`Ledger.waitTold`). */
+export interface WaitTold {
+	readonly since: number;
+	readonly toldAt: number;
+	/** The 困りごと on it was filed: nothing more is done in this wait. */
+	readonly reported: boolean;
 }
 
-export class BackgroundWaitWatch {
-	readonly #waits = new Map<AgentId, Wait>();
+/** What DevHub does about one session now. */
+export type BackgroundWaitAction =
+	| { readonly kind: "found"; readonly id: AgentId; readonly since: number }
+	| { readonly kind: "over"; readonly id: AgentId };
 
-	constructor(private readonly waitMs: number = BACKGROUND_WAIT_MS) {}
+export class BackgroundWaitWatch {
+	/** The sessions seen in `background` with no turn since, and not told yet: since when. */
+	readonly #since = new Map<AgentId, number>();
+	/** When each wait of the last look comes to its next step. */
+	#moments: readonly number[] = [];
 
 	/**
-	 * The sessions as they stand at `now`: what to do to each (at most one
-	 * nudge, then at most one end, per wait). A session not listed is gone,
-	 * and its wait with it.
+	 * The sessions as they stand at `now`, `told` of the wait each is in: what
+	 * to do about each. A session not listed is gone, and its wait with it.
 	 */
 	observe(
 		sessions: readonly WatchedSession[],
 		now: number,
+		told: (id: AgentId) => WaitTold | undefined,
 	): readonly BackgroundWaitAction[] {
 		const seen = new Set(sessions.map((one) => one.id));
-		for (const id of [...this.#waits.keys()])
-			if (!seen.has(id)) this.#waits.delete(id);
+		for (const id of [...this.#since.keys()])
+			if (!seen.has(id)) this.#since.delete(id);
 		const actions: BackgroundWaitAction[] = [];
-		for (const session of sessions) {
-			const wait = this.#waits.get(session.id);
-			if (session.status !== "background") {
-				// At work: before a nudge, the wait starts over; after one, the
-				// nudge stands (it is answering it, or ignoring it).
-				if (wait === undefined) continue;
-				if (session.status === "working" && wait.nudgedAt !== undefined)
-					continue;
-				this.#waits.delete(session.id);
+		const moments: number[] = [];
+		for (const { id, status } of sessions) {
+			// Not read yet (a launch): nothing is known of its wait.
+			if (status === "unknown") continue;
+			const was = told(id);
+			if (status !== "background") {
+				this.#since.delete(id);
+				// At work after it was told: it is answering that, or ignoring it.
+				if (was !== undefined && status !== "working")
+					actions.push({ kind: "over", id });
 				continue;
 			}
-			if (wait === undefined) {
-				this.#waits.set(session.id, {
-					since: now,
-					nudgedAt: undefined,
-					ended: false,
-				});
+			if (was?.reported === true) continue;
+			const since = was?.since ?? this.#since.get(id) ?? now;
+			const next = (was?.toldAt ?? since) + BACKGROUND_WAIT_MS;
+			if (now >= next) {
+				this.#since.delete(id);
+				actions.push({ kind: "found", id, since });
+				if (was === undefined) moments.push(now + BACKGROUND_WAIT_MS);
 				continue;
 			}
-			if (wait.ended) continue;
-			if (wait.nudgedAt === undefined) {
-				if (now - wait.since < this.waitMs) continue;
-				wait.nudgedAt = now;
-				actions.push({ kind: "nudge", id: session.id, since: wait.since });
-				continue;
-			}
-			if (now - wait.nudgedAt < this.waitMs) continue;
-			wait.ended = true;
-			actions.push({ kind: "end", id: session.id, since: wait.since });
+			if (was === undefined) this.#since.set(id, since);
+			moments.push(next);
 		}
+		this.#moments = moments;
 		return actions;
 	}
 
-	/** When the next step comes due, if one will. */
-	nextAt(): number | undefined {
-		const due = [...this.#waits.values()]
-			.filter((one) => !one.ended)
-			.map((one) => (one.nudgedAt ?? one.since) + this.waitMs);
-		return due.length === 0 ? undefined : Math.min(...due);
+	/** When the next step on each wait comes due. */
+	moments(): readonly number[] {
+		return this.#moments;
 	}
 }

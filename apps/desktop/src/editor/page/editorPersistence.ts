@@ -8,6 +8,7 @@
  * does is `flushSave`.
  */
 
+import { isWrittenKind } from "../../model/editorSessionFile";
 import { oneCaret } from "../core/types";
 import type { EditorHotExitBufferWire } from "../../ipc/editorHotExit";
 import type { EditorFileReadWire } from "../../ipc/editorFiles";
@@ -230,14 +231,7 @@ export class EditorPersistence {
     const wanted = new Set<BufferNumber>();
     for (const loaded of this.editor.texts.models.values()) {
       const entry = s.buffers.get(loaded.number);
-      if (
-        entry === undefined ||
-        entry.kind === "list" ||
-        entry.kind === "preview" ||
-        entry.kind === "lspTrace" ||
-        entry.kind === "files"
-      )
-        continue;
+      if (entry === undefined || !isWrittenKind(entry.kind)) continue;
       const n = loaded.number;
       const pending = this.restores.get(n);
       if (pending !== undefined) {

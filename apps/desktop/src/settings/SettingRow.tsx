@@ -37,6 +37,19 @@ import { withEntryAt } from "./rules";
 /** A screen says what it changes, all of it taken or none. */
 export type ApplyEdits = (edits: readonly SettingsEdit[]) => void;
 
+/** What is under the label of a setting's row: its `help`, and how a list written in one field is. */
+export function helpOf({
+  schema,
+  row,
+}: {
+  readonly schema: Schema;
+  readonly row: SettingRowWords;
+}): string | undefined {
+  return schema.type === "list" && row.add === undefined
+    ? `カンマ区切り。${row.help ?? ""}`
+    : row.help;
+}
+
 export function SettingRow({
   setting,
   schema,
@@ -293,7 +306,7 @@ export function settingRows<
         schema={asText ? TEXT : schema}
         words={row}
         value={shown}
-        help={help}
+        help={help ?? helpOf({ schema, row })}
         disabled={disabled}
         placeholder={typeof empty === "string" ? empty : undefined}
         problem={

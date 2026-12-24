@@ -1,9 +1,22 @@
+import type { TroubleFiling } from "../../model/troubles.js";
+import type { Task } from "../../model/tasks.js";
+import { shortId } from "../../model/idNames.js";
+import { injected } from "../../model/injectedTexts.js";
+import { TROUBLE_SCREENING_TAG } from "../../model/orchestratorEvents.js";
 import type { Ledger } from "./ledger.js";
 import { timeLength } from "../../model/amounts.js";
 import { ranOut } from "../../model/row.js";
 import { troubleRef } from "../../model/raised.js";
-import { sameCondition, agentOfMarks } from "../../model/condition.js";
-import type { TaskIdOrNone, TroubleId } from "../../model/orchestrationIds.js";
+import {
+	sameCondition,
+	agentOfMarks,
+	type Condition,
+} from "../../model/condition.js";
+import {
+	taskMark,
+	type TaskIdOrNone,
+	type TroubleId,
+} from "../../model/orchestrationIds.js";
 import { failureText, reasonOf } from "../../model/failure.js";
 import { causeReported, failedActIn } from "../../model/wait.js";
 import { parseSubject } from "../../model/subject.js";
@@ -18,10 +31,12 @@ import {
 	type Trouble,
 	type TroubleButton,
 	type TroubleHandling,
+	troubleTask,
+	separateRefusal,
+	filedOn,
 } from "../../model/troubles.js";
 import type { TaskStore } from "./taskStore.js";
-import { shortId } from "./eventWords.js";
-import { QUICK_ASK_TIMEOUT_MS } from "./quickAsk.js";
+import { QUICK_STEP_LONGEST_MS } from "./quickAsk.js";
 import {
 	troubleReadingOf,
 	troubleReadingPrompt,
@@ -51,35 +66,36 @@ import type { EventDispatcher } from "./eventDispatcher.js";
 /** What raises a trouble (`TaskStore.raiseTrouble`). */
 export type TroubleRequest = Parameters<TaskStore["raiseTrouble"]>[0];
 
-/** An agent's report, as `trouble new` raises it (`Troubles.raiseTrouble`). */
-export type TroubleFiling = Pick<
-	Trouble,
-	"taskId" | "blocking" | "title" | "markdown" | "origin" | "raisedBy"
->;
-
-/**
- * The longest the person's alert to a report DevHub raised waits for its
- * reading (`#readThenAlert`), from the raise: the `quick_text` step's own
- * bound (`QUICK_ASK_TIMEOUT_MS`: a bare profile's one-shot run whole, or a
- * GUI session's start and answer) and a margin, so a run that hangs never
- * holds the alert.
- */
-export const TROUBLE_READING_MS = QUICK_ASK_TIMEOUT_MS + 15_000;
-
-/**
- * The longest an agent's `trouble new` waits for the duplicate check
- * (`raiseTrouble`): the step's own bound and the same margin as a reading,
- * so a run that hangs never holds the raiser.
- */
-export const TROUBLE_SAME_MS = QUICK_ASK_TIMEOUT_MS + 15_000;
-
 /**
  * What an agent's `trouble new` came to (`Troubles.raiseTrouble`):
  * filed, or not filed as the same defect as open report `report`.
  */
-export type TroubleRaise =
+export type TroubleRaise = (
 	| { readonly kind: "raised"; readonly report: Trouble }
-	| { readonly kind: "same"; readonly report: Trouble };
+	| { readonly kind: "same"; readonly report: Trouble }
+) & {
+	/** The task it named, done already: the report is apart from it (`filedOn`). */
+	readonly apartFrom?: Task;
+};
+
+/** What came of a trouble DevHub would raise (`Troubles.raiseByDevhub`). */
+export type RaisedByDevhub =
+	/** Raised now, or the one that stood on its condition already. */
+	| { readonly kind: "raised" | "stands"; readonly trouble: Trouble }
+	/** The board is off (its file could not be read): nothing is raised. */
+	| { readonly kind: "off" };
+
+/** `raised`, as a log line says it. */
+export function raisedByDevhubWords(raised: RaisedByDevhub): string {
+	switch (raised.kind) {
+		case "raised":
+			return `filed ${troubleRef(raised.trouble.id)}`;
+		case "stands":
+			return `${troubleRef(raised.trouble.id)} is open already`;
+		case "off":
+			return "not reported, the board is off";
+	}
+}
 
 export interface TroublesPorts {
 	/** What the service was handed. */
@@ -154,15 +170,25 @@ export class Troubles {
 	 * one `quick_text` step (`troubleSame`, `model/troubleSame.ts`). The
 	 * same defect as an open one: not filed — that one is returned, for
 	 * its raiser to add to. Otherwise filed (`fileTrouble`). A check that
-	 * gives no verdict (no usable profile, a failure, no answer within
-	 * `TROUBLE_SAME_MS`, an answer neither `NONE` nor an open report's
+	 * gives no verdict (no usable profile, a failure, no answer in its
+	 * time (`withinStep`), an answer neither `NONE` nor an open report's
 	 * number) files it all the same, and DevHub raises a report of its own
 	 * on the check (`sameCheckReport`, one per cause). One check at a time,
 	 * so reports raised together are each checked against the ones filed
-	 * before them. Nothing open: filed at once.
+	 * before them. Nothing open: filed at once. On a task already done:
+	 * apart from it (`filedOn`).
 	 */
 	raiseTrouble(request: TroubleFiling): Promise<TroubleRaise> {
-		const run = this.#sameChecks.then(() => this.#checkThenFile(request));
+		const run = this.#sameChecks.then(async () => {
+			const { filing, apartFrom } = filedOn(
+				request,
+				request.taskId === 0
+					? undefined
+					: this.ports.store.task(request.taskId),
+			);
+			const raise = await this.#checkThenFile(filing);
+			return apartFrom === undefined ? raise : { ...raise, apartFrom };
+		});
 		this.#sameChecks = run.catch(() => undefined);
 		return run;
 	}
@@ -179,10 +205,7 @@ export class Troubles {
 			| { readonly cause: SameCheckCause; readonly reason: Reason }
 			| undefined;
 		try {
-			const reply = await this.#within(
-				ask(samePrompt(request, candidates)),
-				TROUBLE_SAME_MS,
-			);
+			const reply = await ask(samePrompt(request, candidates));
 			const verdict =
 				reply === undefined ? undefined : sameVerdictOf(reply, candidates);
 			if (reply === undefined)
@@ -222,33 +245,12 @@ export class Troubles {
 				origin: "devhub",
 				...sameCheckReport(failure, report, this.ports.now()),
 			});
-			if (raised === undefined)
+			if (raised.kind === "stands")
 				this.ports.host.log(
 					`[devhub] a trouble on the same-defect check (${failure.cause}) is open already: not raised again`,
 				);
 		}
 		return { kind: "raised", report };
-	}
-
-	/** `promise`, rejected when it has not settled within `ms` (`setTimer`). */
-	#within<T>(promise: Promise<T>, ms: number): Promise<T> {
-		return new Promise<T>((resolve, reject) => {
-			const timer = this.ports.host.setTimer(ms, () => {
-				reject(
-					new Refusal(`${String(ms / 1000)} 秒以内に答えがありませんでした`),
-				);
-			});
-			promise.then(
-				(value) => {
-					timer.cancel();
-					resolve(value);
-				},
-				(error: unknown) => {
-					timer.cancel();
-					reject(error instanceof Error ? error : new Error(String(error)));
-				},
-			);
-		});
 	}
 
 	/**
@@ -262,7 +264,7 @@ export class Troubles {
 			now,
 		);
 		this.ports.host.log(
-			`[trouble] ${troubleRef(report.id)} raised (${request.origin}${request.raisedBy === undefined ? "" : ` ${request.raisedBy}`}, ${report.blocking ? `blocking %${String(report.taskId)}` : `separate %${String(report.taskId)}${report.about === undefined ? "" : `, about %${String(report.about)}`}`}): ${report.title}`,
+			`[trouble] ${troubleRef(report.id)} raised (${request.origin}${request.raisedBy === undefined ? "" : ` ${request.raisedBy}`}, ${report.blocking ? `blocking ${taskMark(report.taskId)}` : `separate ${taskMark(report.taskId)}${report.about === undefined ? "" : `, about ${taskMark(report.about)}`}`}): ${report.title}`,
 		);
 		// Stronger than an escalation: what is shown on its task gives way now.
 		this.ports.shownEscalations.watchOverridden();
@@ -282,18 +284,17 @@ export class Troubles {
 	 * a turn of its own on the task it is about. Whether a turn took it.
 	 */
 	#askScreening(report: Trouble): boolean {
-		const task = this.ports.store.task(this.#troubleTask(report));
+		const task = this.ports.store.task(troubleTask(report));
 		if (task === undefined) return false;
-		const n = String(report.id);
 		return this.ports.events.turn({
 			type: "task.notice",
 			task: { id: task.id, title: task.title },
-			text: [
-				`[trouble_screening] 困りごと trouble ${n}「${report.title}」(${report.blocking ? "タスクを止めている" : "作業は続いている"}) をメンバーが上げました。マスターに知らせる前に確かめてください (trouble show ${n})。`,
-				`- メンバーの誤解・誤用 (CLI の使い方、通知の読み違い、規則の取り違え) や、あなたが決められることなら: trouble screen ${n} answer --text "<メンバーへの言葉>" --reason "<何がどうだったか>" で、正しいやり方を伝えて閉じる。`,
-				`- 通知や断りが本当に不適当・DevHub の誤りなら: trouble screen ${n} release --reason "<確かめたこと>" でマスターに上げる。`,
-				`${timeLength(TROUBLE_SCREENING_MS)}たってもどちらもなければ、そのままマスターに上げます。`,
-			].join("\n"),
+			text: injected("trouble_screening", {
+				TAG: TROUBLE_SCREENING_TAG,
+				ID: String(report.id),
+				TITLE: report.title,
+				STANDS: report.blocking ? "タスクを止めている" : "作業は続いている",
+			}),
 			conditions: [],
 		});
 	}
@@ -359,7 +360,7 @@ export class Troubles {
 			...one,
 			handled: { at: this.ports.now(), how: "resolved", reason },
 		}));
-		const task = store.task(this.#troubleTask(was));
+		const task = store.task(troubleTask(was));
 		const told =
 			was.origin !== "devhub" && task !== undefined && task.done === undefined;
 		if (told)
@@ -428,36 +429,16 @@ export class Troubles {
 		moved: { readonly by: string; readonly reason?: string },
 	): Trouble {
 		const was = this.ports.store.requireTrouble(id);
-		if (!troubleOpen(was))
-			throw new Refusal(
-				`${troubleRef(id)} is handled already.`,
-				"この困りごとはもう扱い済みです。",
-			);
-		if (!was.blocking)
-			throw new Refusal(
-				`${troubleRef(id)} is separate already (on %${String(was.taskId)}).`,
-				"この困りごとはもう別のタスクになっています。",
-			);
-		// A separate report lets the work go on; a stopped member's cannot
-		// (it stands on the task while the stop reads, `MemberStops.kinds`).
-		if (was.condition?.kind === "member_stopped")
-			throw new Refusal(
-				`${troubleRef(id)} はタスクのメンバーが止まっていることの報告です。別のタスクに移しても作業は進みません。「${TROUBLE_BUTTONS.retry}」でメンバーをまた動かせます。`,
-				`この困りごとはタスクのメンバーが止まっていることの報告です。別のタスクに移しても作業は進みません。「${TROUBLE_BUTTONS.retry}」でメンバーをまた動かせます。`,
-			);
-		// Nor can that of a cause it shares with others.
-		if (was.tasks !== undefined)
-			throw new Refusal(
-				`${troubleRef(id)} は ${was.tasks.map((one) => `%${String(one)}`).join(", ")} が同じ原因で止まっていることの報告です。別のタスクに移しても作業は進みません。原因がなくなれば、この報告はひとりでに閉じます。「${TROUBLE_BUTTONS.retry}」で、止まっているタスクすべてをいま試せます。`,
-				`この困りごとは、いくつかのタスクが同じ原因で止まっていることの報告です。別のタスクに移しても作業は進みません。原因がなくなれば、この報告はひとりでに閉じます。「${TROUBLE_BUTTONS.retry}」で、止まっているタスクすべてをいま試せます。`,
-			);
+		const refused = separateRefusal(was);
+		if (refused !== undefined)
+			throw new Refusal(refused.message, refused.shown);
 		const report = this.ports.store.separateTrouble(
 			id,
 			moved,
 			this.ports.now(),
 		);
 		this.ports.host.log(
-			`[trouble] ${troubleRef(id)} moved to %${String(report.taskId)} by ${moved.by}${moved.reason === undefined ? "" : `: ${moved.reason}`}`,
+			`[trouble] ${troubleRef(id)} moved to ${taskMark(report.taskId)} by ${moved.by}${moved.reason === undefined ? "" : `: ${moved.reason}`}`,
 		);
 		this.ports.publish();
 		this.ports.schedule(this.ports.now());
@@ -525,11 +506,6 @@ export class Troubles {
 		this.ports.publish();
 		this.ports.schedule(this.ports.now());
 		return store.requireTrouble(id);
-	}
-
-	/** The task trouble `one`'s event is about: its own, or the one it came from. */
-	#troubleTask(one: Trouble): TaskIdOrNone {
-		return one.blocking ? one.taskId : (one.about ?? one.taskId);
 	}
 
 	/**
@@ -614,7 +590,7 @@ export class Troubles {
 	 * The task closed, nobody is asked.
 	 */
 	#askToTryAgain(report: Trouble): void {
-		const task = this.ports.store.task(this.#troubleTask(report));
+		const task = this.ports.store.task(troubleTask(report));
 		if (task === undefined || task.done !== undefined) return;
 		this.ports.memberWords.carryWords(
 			task,
@@ -664,31 +640,43 @@ export class Troubles {
 		return report;
 	}
 
+	/** The open trouble raised on `condition`: one stands per condition. */
+	standing(condition: Condition): Trouble | undefined {
+		return this.ports.store
+			.troubles()
+			.find(
+				(one) => troubleOpen(one) && sameCondition(one.condition, condition),
+			);
+	}
+
 	/**
 	 * A trouble raised (`TaskStore.raiseTrouble`): blocking, on its task (the
-	 * task's error state); separate, on a task of its own. One stands per
-	 * condition: undefined, when one stands already. Shown at once, and on the desktop as an escalation is.
+	 * task's error state); separate, on a task of its own. The one that stands
+	 * on its condition already (`standing`) is handed back in its place.
+	 * Shown at once, and on the desktop as an escalation is.
 	 */
-	raiseByDevhub(request: TroubleRequest): Trouble | undefined {
+	raiseByDevhub(request: TroubleRequest): RaisedByDevhub {
 		const store = this.ports.store;
 		if (store.off) {
 			this.ports.host.log(
 				`[trouble] not raised, the board is off: ${request.title}`,
 			);
-			return undefined;
+			return { kind: "off" };
 		}
-		const open = store.troubles().filter(troubleOpen);
-		if (open.some((one) => sameCondition(one.condition, request.condition)))
-			return undefined;
+		const stands =
+			request.condition === undefined
+				? undefined
+				: this.standing(request.condition);
+		if (stands !== undefined) return { kind: "stands", trouble: stands };
 		const report = store.raiseTrouble(request, this.ports.now());
 		this.ports.host.log(
-			`[trouble] ${troubleRef(report.id)} raised (${report.origin}, ${report.blocking ? `blocking %${String(report.taskId)}` : `separate %${String(report.taskId)}${report.about === undefined ? "" : `, about %${String(report.about)}`}`}): ${report.title}`,
+			`[trouble] ${troubleRef(report.id)} raised (${report.origin}, ${report.blocking ? `blocking ${taskMark(report.taskId)}` : `separate ${taskMark(report.taskId)}${report.about === undefined ? "" : `, about ${taskMark(report.about)}`}`}): ${report.title}`,
 		);
 		// Stronger than an escalation: what is shown on its task gives way now.
 		this.ports.shownEscalations.watchOverridden();
 		this.#readThenAlert(report);
 		this.ports.publish();
-		return report;
+		return { kind: "raised", trouble: report };
 	}
 
 	/**
@@ -697,13 +685,13 @@ export class Troubles {
 	 * (0: none), quoting them. One stands per cause (`unreadWordsReport`): a turn failing the same way while it is open is logged only.
 	 */
 	unreadWords(words: UnreadWords, taskId: TaskIdOrNone): void {
-		const report = this.raiseByDevhub({
+		const raised = this.raiseByDevhub({
 			taskId,
 			blocking: false,
 			origin: "devhub",
 			...unreadWordsReport(words, this.ports.now()),
 		});
-		if (report === undefined)
+		if (raised.kind === "stands")
 			this.ports.host.log(
 				`[devhub] a trouble on leaders' words not checked (${words.failure.kind}) is open already: not raised again`,
 			);
@@ -722,7 +710,7 @@ export class Troubles {
 	 * (`troubleReading`) says why it went wrong, added to the report as the
 	 * step's reading (`troubleReadingSection`), then the alert goes. The
 	 * report itself stands at once (its task, its key, its blocking): only
-	 * the alert waits, at most `TROUBLE_READING_MS` from the raise. A
+	 * the alert waits, at most `QUICK_STEP_LONGEST_MS` from the raise. A
 	 * reading that fails, says nothing, or does not come in time is logged
 	 * and the alert goes with the report as raised. While this computer has no
 	 * network the alert waits for it. Never a raise of its
@@ -734,7 +722,7 @@ export class Troubles {
 		const read = this.ports.host.troubleReading;
 		const ref = troubleRef(report.id);
 		let alerted = false;
-		/** The alert's bound, from the raise. */
+		/** The alert's bound, from the raise: it may stand behind other readings. */
 		const bound: { timer?: { cancel(): void } } = {};
 		const alert = (how: string): void => {
 			if (alerted) return;
@@ -770,9 +758,9 @@ export class Troubles {
 			this.ports.host.log(`[trouble] ${ref}: ${how}`);
 			this.ports.host.troubleRaised(now);
 		};
-		bound.timer = this.ports.host.setTimer(TROUBLE_READING_MS, () => {
+		bound.timer = this.ports.host.setTimer(QUICK_STEP_LONGEST_MS, () => {
 			alert(
-				`its reading did not come in ${String(TROUBLE_READING_MS / 1000)} s: alerted as raised`,
+				`its reading did not come in ${String(QUICK_STEP_LONGEST_MS / 1000)} s: alerted as raised`,
 			);
 		});
 		const run = (): void => {
@@ -789,15 +777,6 @@ export class Troubles {
 				return;
 			}
 			this.#readingRuns = true;
-			let released = false;
-			const release = (): void => {
-				if (released) return;
-				released = true;
-				this.#nextReading();
-			};
-			// A reading that outlives its bound frees the next one: a hung
-			// start never stops the readings for good.
-			const freeing = this.ports.host.setTimer(TROUBLE_READING_MS, release);
 			void Promise.resolve()
 				.then(() => read(troubleReadingPrompt(report)))
 				.then(
@@ -829,8 +808,7 @@ export class Troubles {
 					},
 				)
 				.finally(() => {
-					freeing.cancel();
-					release();
+					this.#nextReading();
 				});
 		};
 		this.#readingQueue.push(run);

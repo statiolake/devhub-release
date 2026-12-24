@@ -14,14 +14,15 @@
 #
 # With FAKE_AGENT_SCRIPT set to a conversation fixture (the "> " / "< " files
 # in src/main/agent/conversation/fixtures), it plays that instead: each "< "
-# line is printed, and at each "> " line it waits for DevHub to write exactly
-# that line — anything else is said on stderr and exits 3; at a ">* " line it
+# line is printed, and at each "> " line it waits for DevHub to write that
+# line, compared as JSON (by node), as a CLI reads it: the order of its keys
+# is nothing. Anything else is said on stderr and exits 3; at a ">* " line it
 # waits for any one line (for a protocol whose lines DevHub numbers or words
 # itself, where the fixture pins the answers rather than the asks). A request_id is
 # DevHub's choice (it names DevHub's boot), so the one DevHub
 # wrote stands in for the fixture's from then on, in both directions. A user
 # message's uuid is DevHub's choice too, a fresh one per line: a fixture writes
-# it "uuid":"*", and DevHub's line must carry one in that place. When
+# it "uuid":"*", and DevHub's line must carry one. When
 # the fixture runs out it keeps reading, as a CLI waiting for its next turn
 # does.
 #
@@ -35,6 +36,14 @@
 # FAKE_AGENT_RESUME_SESSION set, a --resume of any other session is said on
 # stderr and exits 4.
 request_id() { printf '%s' "$1" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p'; }
+# Whether the line $2 says what the fixture's line $1 does.
+same_line() {
+  node -e '
+    const [want, got] = process.argv.slice(1).map((line) => JSON.parse(line));
+    if (want.uuid === "*" && typeof got.uuid === "string") got.uuid = "*";
+    process.exit(require("node:util").isDeepStrictEqual(want, got) ? 0 : 1);
+  ' "$1" "$2"
+}
 script=${FAKE_AGENT_SCRIPT:-}
 cuts=
 resumes=
@@ -77,8 +86,7 @@ if [ -n "$script" ]; then
           ids="$ids;s/\"request_id\":\"$want\"/\"request_id\":\"$have\"/g"
           step=$(printf '%s' "$step" | sed "s/\"request_id\":\"$want\"/\"request_id\":\"$have\"/g")
         fi
-        got=$(printf '%s' "$got" | sed 's/^{"type":"user","uuid":"[^"]*"/{"type":"user","uuid":"*"/')
-        if [ "$got" != "${step#> }" ]; then
+        if ! same_line "${step#> }" "$got"; then
           printf 'fake-agent: expected %s\nfake-agent: got      %s\n' "${step#> }" "$got" >&2
           exit 3
         fi

@@ -10,7 +10,10 @@
  * feature later never brings its keys or widgets back with it.
  */
 
+import type { EditorSettingKey } from "../../model/editorSettings";
+import type { OptionValue } from "../core/context";
 import { monaco } from "./load";
+import { THEME_NAME } from "./theme";
 import { measureFont } from "../../shell/grid/painter";
 
 /** Outside insert and replace mode the input cannot be edited: the IME switch. */
@@ -166,14 +169,7 @@ export function editorOptions(
     // scrolls; its slider dragged, a press in its track pages. No marks in
     // it: no coloured bars at the side (`overviewRulerLanes: 0`). The
     // horizontal one is `windowOptions`' ('nowrap' alone).
-    scrollbar: {
-      vertical: "auto",
-      horizontal: "hidden",
-      verticalScrollbarSize: SCROLLBAR_SIZE,
-      horizontalScrollbarSize: SCROLLBAR_SIZE,
-      useShadows: false,
-      scrollByPage: true,
-    },
+    scrollbar: scrollbarOf("hidden"),
     renderLineHighlight: "none",
     // Sticky scroll is not loaded, but its option, on by default, still has
     // every reveal keep its five lines above the cursor (`ViewLines`'
@@ -209,49 +205,64 @@ export function editorOptions(
   };
 }
 
-/** A window's options (`core/options/window.ts`) as its editor's. */
-export interface WindowOptionValues {
-  readonly wrap: boolean;
-  readonly number: boolean;
-  readonly relativenumber: boolean;
-  readonly list: boolean;
-  readonly cursorline: boolean;
-  readonly scrolloff: number;
-  /** `scrollanimation`, and not the OS's reduce-motion. */
-  readonly scrollanimation: boolean;
+/** The Editor's scrollbars; `horizontal` is there only when lines do not wrap. */
+const scrollbarOf = (
+  horizontal: "hidden" | "auto",
+): monaco.editor.IEditorScrollbarOptions => ({
+  vertical: "auto",
+  horizontal,
+  verticalScrollbarSize: SCROLLBAR_SIZE,
+  horizontalScrollbarSize: SCROLLBAR_SIZE,
+  useShadows: false,
+  scrollByPage: true,
+});
+
+/** A text shown in the Editor's look and never typed in (a picker's preview, a page's code): no wrapping, no cursor's line. */
+export function readingOptions(
+  font: Parameters<typeof fontOptions>[0],
+): monaco.editor.IStandaloneEditorConstructionOptions {
+  return {
+    ...editorOptions(null),
+    ...fontOptions(font),
+    theme: THEME_NAME,
+    wordWrap: "off",
+    scrollbar: scrollbarOf("auto"),
+    scrollBeyondLastLine: false,
+  };
 }
 
 /**
- * `wrap` `number` `relativenumber` `list` `cursorline` `scrolloff` as
- * Monaco's options. `relativenumber` is Monaco's `relative`, which shows
+ * A window's settings (`core/options/window.ts`), read with `get`, as
+ * Monaco's options. `editor.relative_line_numbers` is Monaco's `relative`, which shows
  * the cursor line's own number (Vim's `nu rnu`; with `rnu` alone Vim shows
- * 0 there). `scrolloff` is `cursorSurroundingLines`, kept for every reveal
- * of the cursor ("all"), as Vim's is. `scrollanimation` (already off
- * under the OS's reduce-motion) is `smoothScrolling`: Monaco's smooth
+ * 0 there). `editor.scroll_off` is `cursorSurroundingLines`, kept for every reveal
+ * of the cursor ("all"), as Vim's is. `editor.scroll_animation` (off
+ * under the OS's reduce-motion, `still`) is `smoothScrolling`: Monaco's smooth
  * wheel (a physical wheel's notches; a trackpad scrolls as it is moved)
  * and its `ScrollType.Smooth`, which every engine scroll asks for
  * (`view.ts`); off, those are immediate.
  */
 export function windowOptions(
-  o: WindowOptionValues,
+  get: (key: EditorSettingKey) => OptionValue,
+  still: boolean,
 ): monaco.editor.IEditorOptions {
+  const wrap = get("editor.wrap") === true;
   return {
-    wordWrap: o.wrap ? "on" : "off",
+    wordWrap: wrap ? "on" : "off",
     // A horizontal scrollbar only when lines do not wrap ('nowrap').
-    scrollbar: {
-      vertical: "auto",
-      horizontal: o.wrap ? "hidden" : "auto",
-      verticalScrollbarSize: SCROLLBAR_SIZE,
-      horizontalScrollbarSize: SCROLLBAR_SIZE,
-      useShadows: false,
-      scrollByPage: true,
-    },
-    lineNumbers: o.relativenumber ? "relative" : o.number ? "on" : "off",
+    scrollbar: scrollbarOf(wrap ? "hidden" : "auto"),
+    lineNumbers:
+      get("editor.relative_line_numbers") === true
+        ? "relative"
+        : get("editor.line_numbers") === true
+          ? "on"
+          : "off",
     // Without `editor.show_whitespace`, VS Code's look: the whitespace of a selection.
-    renderWhitespace: o.list ? "all" : "selection",
-    renderLineHighlight: o.cursorline ? "line" : "none",
-    cursorSurroundingLines: o.scrolloff,
+    renderWhitespace:
+      get("editor.show_whitespace") === true ? "all" : "selection",
+    renderLineHighlight: get("editor.cursor_line") === true ? "line" : "none",
+    cursorSurroundingLines: Number(get("editor.scroll_off")),
     cursorSurroundingLinesStyle: "all",
-    smoothScrolling: o.scrollanimation,
+    smoothScrolling: get("editor.scroll_animation") === true && !still,
   };
 }

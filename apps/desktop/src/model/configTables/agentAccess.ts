@@ -12,10 +12,6 @@
 import { grantLabel, grantsOf, type Grant } from "../grants.js";
 import { type ValueRefusal, type SettingFields } from "./declare.js";
 
-/** What every one says, to an Agent, of a value DevHub cannot read. */
-const UNREADABLE =
-  "キーがあるのに読み取れない値（配列でない、ここにない名前がある）のあいだは、既定を使わず、何も許可しない（何も許可しないなら []、既定に戻すならキーを消す）。";
-
 /** An `agent_access`, whose names are `names`. */
 export function agentAccess<const G extends Grant>(
   names: readonly G[],
@@ -33,7 +29,7 @@ export function agentAccess<const G extends Grant>(
   };
   const says = {
     default: fields.default,
-    means: `${fields.means}${UNREADABLE}`,
+    means: fields.means,
     example: fields.example,
     refused: () => refusal,
     kept: (grants: readonly G[]) => grantsOf(grants),

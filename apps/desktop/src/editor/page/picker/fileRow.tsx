@@ -27,6 +27,11 @@ export function fileRow(
   };
 }
 
+/** A search that stopped at `count` of `of`, what was searched for. */
+export function cutShortWords(of: string, count: number): string {
+  return `${of}が多すぎるため、見つかった順に ${count.toLocaleString()} 件で止めました。`;
+}
+
 /** `of`: what was searched for; `count`: how many of them came. */
 export function cutShortNote(
   status: PickerStatus,
@@ -36,7 +41,6 @@ export function cutShortNote(
   if (status.error !== undefined)
     return <span className="picker-note-failure">{status.error}</span>;
   if (status.warning !== undefined) return status.warning;
-  if (status.capped)
-    return `${of}が多すぎるため、見つかった順に ${count.toLocaleString()} 件で止めました。`;
+  if (status.capped) return cutShortWords(of, count);
   return undefined;
 }

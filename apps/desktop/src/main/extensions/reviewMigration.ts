@@ -488,7 +488,7 @@ export async function settleReviewImports(
 			);
 		} catch (failure: unknown) {
 			ports.log(
-				`review.json: the Review tab's snapshots of ${JSON.stringify(key.replace("\u0000", ":"))} are not deleted yet (${failureText(failure)}); tried again at the next start`,
+				`review.json: the Review tab's snapshots of ${JSON.stringify(key)} are not deleted yet (${failureText(failure)}); tried again at the next start`,
 			);
 		}
 	}

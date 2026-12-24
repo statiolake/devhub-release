@@ -397,6 +397,57 @@ describe("Settings ▸ シークレット", () => {
   });
 });
 
+describe("one being registered, in the window", () => {
+  async function registering() {
+    const secrets = fakeSecrets();
+    const { client } = testClient(testConfig());
+    render(<SettingsApp client={{ ...client, secrets: secrets.api }} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "シークレット" }));
+    await screen.findByRole("listbox");
+    fireEvent.click(screen.getByRole("button", { name: REGISTER_SECRET }));
+    return secrets;
+  }
+  const typesValue = () =>
+    fireEvent.change(field("値"), { target: { value: VALUE } });
+  const press = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+
+  it("goes for another entry only once the person says so", async () => {
+    await registering();
+    typesValue();
+    choose(LOGIN.title);
+    expect(document.body.textContent).not.toContain(VALUE);
+    press("移動しない");
+    expect(field("値")).toHaveValue(VALUE);
+    choose(LOGIN.title);
+    press("捨てて移動");
+    expect(screen.queryByText("新しいシークレット")).toBeNull();
+    expect(screen.getByText("alice", { selector: ".sf-fact" })).toBeVisible();
+  });
+
+  it("is asked about by another section, and by the window closing", async () => {
+    await registering();
+    fireEvent.change(screen.getByRole("combobox", { name: "種類" }), {
+      target: { value: "site" },
+    });
+    fireEvent.change(field("サイト"), { target: { value: "example.com" } });
+    fireEvent.click(screen.getByRole("tab", { name: "一般" }));
+    press("移動しない");
+    expect(field("サイト")).toHaveValue("example.com");
+    await act(async () => {
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    });
+    press("閉じない");
+    expect(field("サイト")).toHaveValue("example.com");
+  });
+
+  it("goes without a word while nothing is typed", async () => {
+    await registering();
+    choose(LOGIN.title);
+    expect(screen.queryByText("新しいシークレット")).toBeNull();
+  });
+});
+
 describe("a browser's saved passwords", () => {
   const press = () => {
     run.mockClear();

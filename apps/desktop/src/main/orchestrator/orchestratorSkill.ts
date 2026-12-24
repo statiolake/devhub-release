@@ -38,7 +38,8 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
+import { skillFileIn } from "../../model/skillFile.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import { failureText } from "../../model/failure.js";
 import { devhubSkillPaths } from "../agent/devhubSkill.js";
@@ -73,20 +74,14 @@ export function orchestratorSkillPaths(
 	const root = join(ownDirectory(userDataPath), "orchestrator-skill");
 	return {
 		root,
-		skillFile: join(
-			root,
-			".claude",
-			"skills",
-			ORCHESTRATOR_SKILL_NAME,
-			"SKILL.md",
-		),
+		skillFile: skillFileIn(root, ORCHESTRATOR_SKILL_NAME),
 		cli: devhubSkillPaths(userDataPath).cli,
 	};
 }
 
 /** Write the skill. Called on every start: the launcher path in it moves with the app. */
 export function writeOrchestratorSkill(skill: OrchestratorSkill): void {
-	mkdirSync(join(skill.root, ".claude", "skills", ORCHESTRATOR_SKILL_NAME), {
+	mkdirSync(dirname(skill.skillFile), {
 		recursive: true,
 		mode: 0o700,
 	});

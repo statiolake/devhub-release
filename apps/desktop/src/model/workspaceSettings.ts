@@ -41,11 +41,16 @@ import {
   LANGUAGE_SECTION,
   type SettingDeclaration,
 } from "./settingLayers.js";
-import type { SettingsProblem } from "./settingsProblems.js";
+import { forWantOfTrust, type SettingsProblem } from "./settingsProblems.js";
 import { Refusal } from "./refusal.js";
 import { isTable, renderKey } from "./tomlValue.js";
 import { plainJson } from "./jsonc.js";
-import { joinPath, parentPath, normalisePath } from "./pathNames.js";
+import {
+  climbsAboveRoot,
+  joinPath,
+  normalisePath,
+  parentPath,
+} from "./pathNames.js";
 
 export type SettingsTree = { readonly [key: string]: JsonValue };
 
@@ -376,10 +381,14 @@ export const PROGRAM_SETTINGS = [
  * A path setting's value as a program is run from it (POSIX: every place a
  * server runs): `${workspaceFolder}` and a relative path are `folder`'s,
  * and `.`/`..` are folded, so the same text gives the same path to the
- * merge (`programCovered`) and to the host (`interpreters.ts`).
+ * merge (`programCovered`) and to the host (`interpreters.ts`). One that
+ * climbs above `/` keeps its `..`, and is run nowhere: what may run is asked
+ * first, and refuses it (`main/extensionHosts/trustGate.ts`, `whyNotRun`).
  */
 export function settingPath(value: string, folder: string): string {
-  return normalisePath(folder, value.replaceAll("${workspaceFolder}", folder));
+  const named = value.replaceAll("${workspaceFolder}", folder);
+  const full = named.startsWith("/") ? named : `${folder}/${named}`;
+  return climbsAboveRoot(full) ? full : normalisePath("/", full);
 }
 
 /**
@@ -499,34 +508,27 @@ export function programCoveredText(
   return `${JSON.stringify(key)} は ${JSON.stringify(value)} を指していますが、${why}。リポジトリにあるプログラムが実行されてしまうため、使いません`;
 }
 
+/** `forWantOfTrust` with what looking said. */
+function forWantOfTrustSaid(trust: Parameters<typeof forWantOfTrust>[0]) {
+  return `${forWantOfTrust(trust)}${"unknown" in trust ? `（${trust.unknown}）` : ""}`;
+}
+
 /**
- * Why a repository's own settings file is neither read nor written:
- * `place`, its repository or folder in words, is not trusted; or (`unknown`)
- * whether it is could not be told, which counts as not.
+ * Why a repository's own settings file is neither read nor written.
  */
 export function untrustedText(
   trust: { readonly place: string } | { readonly unknown: string },
 ): string {
-  const why =
-    "unknown" in trust
-      ? `フォルダを信頼しているか判断できませんでした（${trust.unknown}）`
-      : `${trust.place} を信頼していません`;
-  return `${why}。フォルダにある設定ファイルを DevHub が読み書きするのは、マスターがそのフォルダを信頼しているときだけです（${settingsPath("Trust")}）`;
+  return `${forWantOfTrustSaid(trust)}です。フォルダにある設定ファイルを DevHub が読み書きするのは、マスターがそのフォルダを信頼しているときだけです（${settingsPath("Trust")}）`;
 }
 
 /**
- * Why what can run a folder's code is not started there: `place`, its
- * repository or folder in words, is not trusted, or (`unknown`) whether it
- * is could not be told. With what starts it and who can.
+ * Why what can run a folder's code is not started there, with what starts it and who can.
  */
 export function waitsForTrustText(
   trust: { readonly place: string } | { readonly unknown: string },
 ): string {
-  const why =
-    "unknown" in trust
-      ? `フォルダを信頼しているか判断できなかったため（${trust.unknown}）`
-      : `${trust.place} を信頼していないため`;
-  return `${why}、起動していません。マスターがエディタのステータスバーの「未信頼」か${settingsPath("Trust")}で信頼すると、すぐに起動します`;
+  return `${forWantOfTrustSaid(trust)}、起動していません。マスターがエディタのステータスバーの「未信頼」か${settingsPath("Trust")}で信頼すると、すぐに起動します`;
 }
 
 /** `keys` as each language section of `tree` would hold them: `language.<id>.<key>`. */

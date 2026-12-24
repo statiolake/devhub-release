@@ -117,13 +117,13 @@ export function retiredLines(): readonly string[] {
       ([type, instead]) =>
         `\`orchestrator.events\` のパターン \`${type}\`: ${instead}`,
     ),
-    ...(["workflow state", "workflow work", "workflow fact"] as const).flatMap(
-      (place) =>
-        Object.values(RETIRED_WORDS[place]).map(
-          (said) =>
-            `\`orchestrator.github.workflows\` の状態の ${said}これを書いた状態は、直すまで使われません。`,
-        ),
-    ),
+    ...Object.entries(RETIRED_WORDS)
+      .filter(([place]) => place.startsWith("workflow "))
+      .flatMap(([, words]) => Object.values<string>(words))
+      .map(
+        (said) =>
+          `\`orchestrator.github.workflows\` の状態の ${said}これを書いた状態は、直すまで使われません。`,
+      ),
   ];
 }
 

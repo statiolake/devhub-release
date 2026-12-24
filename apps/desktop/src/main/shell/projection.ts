@@ -140,7 +140,7 @@ export class Projection {
 		};
 		const fallback = this.#ports.services.billing.apiFallback;
 		const accounts = this.#ports.services.billing.claudeAccounts;
-		const movedTo = (agentId: string): string | undefined => {
+		const movedTo = (agentId: AgentId): string | undefined => {
 			const profile = this.#profileIdOf(agentId);
 			return profile === undefined
 				? undefined
@@ -149,7 +149,7 @@ export class Projection {
 		// Billed to an API key for as long as the session is, whether DevHub
 		// switched it (`api_switch`) or its profile hands it a key: the one
 		// decision (`apiBillingOf`), level-triggered, never a turn's.
-		const via = (agentId: string) =>
+		const via = (agentId: AgentId) =>
 			apiBillingOf(fallback.onApi(agentId) ?? false, this.#profileOf(agentId));
 		const billed = (agent: AgentWire): AgentWire => {
 			const ask = fallback.askOf(agent.id);

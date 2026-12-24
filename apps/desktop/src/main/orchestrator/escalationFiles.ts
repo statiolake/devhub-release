@@ -34,7 +34,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { codeRanges, IMAGE, isLocal } from "../../model/escalationVisuals.js";
+import { IMAGE, isLocal } from "../../model/escalationVisuals.js";
+import { codeRanges } from "../../model/markdownCode.js";
 import { Refusal } from "../../model/refusal.js";
 import { isWithin } from "../../model/pathWithin.js";
 import { expandHome } from "../../model/homePath.js";

@@ -366,11 +366,19 @@ export function inputOf(
   return undefined;
 }
 
-/** `paths` typed into the page's input, written for it; refused when the page has none. */
-export function insertPaths(drag: DragOver, paths: readonly string[]): void {
+/** The page's input, for what is put in it; refused when the page has none. */
+export function takingInput(
+  drag: DragOver,
+): NonNullable<ReturnType<typeof inputOf>> {
   const found = inputOf(drag);
   if (found === undefined)
     throw new Refusal("このページにはパスを入れる入力欄がありません");
+  return found;
+}
+
+/** `paths` typed into the page's input, written for it; refused when the page has none. */
+export function insertPaths(drag: DragOver, paths: readonly string[]): void {
+  const found = takingInput(drag);
   found.input.insert(droppedText(paths, found.input.quoting));
 }
 

@@ -88,7 +88,10 @@ export interface PickerValue {
     create: boolean,
     withAgent?: AgentLaunch,
   ) => Promise<AppOutcomeWire | undefined>;
-  readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
+  /** The system's own dialog for a folder; absent where it cannot be shown. */
+  readonly chooseWorkspaceFolder:
+    | (() => Promise<string | undefined>)
+    | undefined;
   /** The selection's repository's branches, for the workspace picker's branch rows. */
   readonly listSelectionBranches: () => Promise<BranchListWire | undefined>;
   /**
@@ -272,7 +275,13 @@ function asItStands<T>(
   });
 }
 
-export function PickerProvider({ children }: { children: ReactNode }) {
+export function PickerProvider({
+  children,
+  folderChooser = true,
+}: {
+  children: ReactNode;
+  folderChooser?: boolean;
+}) {
   const bridge = useMemo(() => shellBridge(), []);
   const model = documentModel(bridge);
   const reportFailure = model.raise;
@@ -375,7 +384,9 @@ export function PickerProvider({ children }: { children: ReactNode }) {
         applyOpening(
           await bridge.selectWorkspacePicker(path, create, withAgent),
         ),
-      chooseWorkspaceFolder: () => bridge.chooseWorkspaceFolder(),
+      chooseWorkspaceFolder: folderChooser
+        ? () => bridge.chooseWorkspaceFolder()
+        : undefined,
       listSelectionBranches: () => bridge.listSelectionBranches(),
       openBranchWorkspace: async (place, branch, create, withAgent, listed) =>
         applyOpening(
@@ -490,6 +501,7 @@ export function PickerProvider({ children }: { children: ReactNode }) {
       bridge,
       confirmPending,
       dispatch,
+      folderChooser,
       pendingConfirmation,
       picker,
       reportFailure,

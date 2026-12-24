@@ -261,7 +261,7 @@ export class Panes {
 				});
 			},
 			askStop: (agentId) => {
-				this.#ports.closeQuestions.closeAgent(agentId);
+				void this.#ports.closeQuestions.closeAgent(agentId);
 			},
 			profiles: (workspaceId) =>
 				this.#ports.agentProfiles.offeredIn(

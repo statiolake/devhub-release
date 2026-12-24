@@ -13,7 +13,6 @@ import {
 	decidedMessage,
 	eventMessage,
 	noProgressFact,
-	limitResumeMessage,
 	returnedWords,
 	systemNotice,
 	spokenBy,
@@ -50,10 +49,6 @@ const NOTICES: Record<string, string> = {
 	events: eventMessage(
 		{ id: taskId(4), title: "完了確認" },
 		"CI が失敗しています",
-	),
-	limitResume: limitResumeMessage(
-		{ id: taskId(4), title: "完了確認" },
-		"codex",
 	),
 	limitReopen: systemNotice(
 		injected("limit_reopen", { TASK: "4", TITLE: "完了確認", FROM: "worker" }),

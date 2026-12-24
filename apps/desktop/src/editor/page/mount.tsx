@@ -582,6 +582,10 @@ export async function mountEditor(
   // The file tree's window: every key the tree's but the window's own
   // (the command line).
   const toTree = (key: string) => tree.focused && editorIdle() && key !== ":";
+  const toEngine = (key: string) => {
+    controller.target.handleKey(key);
+    preview.search();
+  };
   const target: InputTarget = {
     get mode() {
       return controller.target.mode;
@@ -608,12 +612,14 @@ export async function mountEditor(
         return;
       }
       // The Markdown preview's window: its scroll keys, the rest the engine's.
-      if (preview.current && editorIdle() && preview.key(key)) return;
+      if (preview.current && editorIdle()) {
+        for (const one of preview.key(key)) toEngine(one);
+        return;
+      }
       // Compared with the disk, the window's keys are the view's.
       if (editorIdle() && controller.diskDiff.key(key)) return;
       if (pickers.resultKey(key)) return;
-      controller.target.handleKey(key);
-      preview.search();
+      toEngine(key);
     },
     handleCommit: (text) => {
       if (!tree.focused && !pickers.open && !controller.diskDiff.shown)

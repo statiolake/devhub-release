@@ -3,13 +3,13 @@
  * asked, a clock, and who asks.
  */
 import { workspaceRoot } from "../../model/location.js";
-import { aPageId, aWorkspaceId } from "../../model/ids.testKit.js";
+import { aPageId, aWorkspaceId, anAgentId } from "../../model/ids.testKit.js";
 import type { PageId } from "../../model/pageId.js";
 import type { ClosedPageRecord } from "../../model/recentlyClosed.js";
 import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
 import { GrantStore } from "../../model/grantStore.js";
 import type { TerminalGrant } from "../../model/grants.js";
-import type { WorkspaceLayout } from "../../model/layoutShape.js";
+import type { SwitchWord, WorkspaceLayout } from "../../model/layoutShape.js";
 import type { PtyServer } from "../pty/ptyServer.js";
 import { ASK_TIMEOUT_MS } from "../questions/questions.js";
 import { questionsFor } from "../questions/questions.testKit.js";
@@ -314,7 +314,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 		return Promise.resolve();
 	}
 	broadcasting = false;
-	broadcast(_w: string, tab: number | undefined, to: "on" | "off" | "toggle") {
+	broadcast(_w: string, tab: number | undefined, to: SwitchWord) {
 		this.broadcasting = to === "toggle" ? !this.broadcasting : to === "on";
 		this.acts.push(
 			`broadcast ${tab === undefined ? "screen" : String(tab)} ${to}`,
@@ -326,7 +326,7 @@ export class FakePanes implements PaneLayout, NewPageKinds {
 		return Promise.resolve();
 	}
 	fixed = false;
-	fix(_w: string, p: string, to: "on" | "off" | "toggle") {
+	fix(_w: string, p: string, to: SwitchWord) {
 		this.fixed = to === "toggle" ? !this.fixed : to === "on";
 		this.acts.push(`fix ${this.named(p)} ${to}`);
 		return Promise.resolve(this.fixed);
@@ -498,7 +498,7 @@ export function setup(
 }
 
 export const agent: PaneCaller = {
-	actor: { kind: "agent", agentId: "a1" },
+	actor: { kind: "agent", agentId: anAgentId("a1") },
 	workspaceId: W,
 	machine: THIS_MACHINE,
 	cwd: "/w/sub",

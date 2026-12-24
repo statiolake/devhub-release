@@ -19,7 +19,14 @@ export interface InjectedText {
   /** The placeholders it takes, each `{NAME}` in the template. */
   readonly placeholders: readonly string[];
   readonly text: string;
+  /** The other text of this table it goes inside, by name: what the person makes of that one, this one has too. */
+  readonly inside?: Frame;
 }
+
+/** `system_prefix` stands before it; or it is the {WHAT} of a `leader_notice` of this {KIND}. */
+type Frame =
+  | { readonly name: "system_prefix" }
+  | { readonly name: "leader_notice"; readonly kind: string };
 
 export const INJECTED_TEXTS = {
   illegal_wait: {
@@ -190,12 +197,6 @@ export const INJECTED_TEXTS = {
     placeholders: ["PR", "COUNT"],
     text: "{PR} に返信待ちのレビュースレッドが {COUNT} 件あります。妥当かどうかを確認した上で対応し、返信してください。設計上いまのままのほうがよいときは、理由を説明してください。",
   },
-  limit_resume: {
-    about:
-      "CLI の使用上限で止まったメンバーへ、上限がリセットされたら: 続ける ({CLI}: その CLI)",
-    placeholders: ["TASK", "TITLE", "CLI"],
-    text: "{CLI} の使用上限がリセットされました。止まったところから続けてください。",
-  },
   limit_reopen: {
     about:
       "使用上限で止まったメンバーを「閉じて開き直す」で閉じたあとの、タスクについての DevHub の言葉: リーダーが次に始めるメンバーに引き継ぎ、`start_member` にも並ぶ ({FROM}: 止まったメンバーの名前)",
@@ -260,19 +261,27 @@ export const INJECTED_TEXTS = {
     about:
       "リーダーへ: メンバーにイベントを伝えたのに、事実が変わらないままタスクがまた静かになった — 確かめ ({AT}: メンバーに伝えた時刻。{TOLD}: 送った通知そのもの。{SINCE}: その後のメンバーと、今の事実)",
     placeholders: ["TASK", "TITLE", "AT", "TOLD", "SINCE"],
-    text: "[member_ignored] %{TASK}: メンバーが前の通知に動かず、事実は変わっていません。agent read で何を誤解しているかを読み、agent send <a> --text '…' で正してください (メンバーの仕事を代わりにはしない)。\n通知 ({AT}): {TOLD}\nいまのメンバー: {SINCE}",
+    inside: { name: "leader_notice", kind: "member_ignored" },
+    text: "%{TASK}: メンバーが前の通知に動かず、事実は変わっていません。agent read で何を誤解しているかを読み、agent send <a> --text '…' で正してください (メンバーの仕事を代わりにはしない)。\n通知 ({AT}): {TOLD}\nいまのメンバー: {SINCE}",
   },
   member_cut: {
     about:
       "リーダーへ: メンバーにイベントを伝えたが、それを受けた番が途中で切れた (止められたか、マシンの再起動などで CLI のプログラムが終了した) ときの、member_ignored の代わり ({AT}: メンバーに伝えた時刻。{TOLD}: 送った通知そのもの。{SINCE}: その後のメンバーと、今の事実)",
     placeholders: ["TASK", "TITLE", "AT", "TOLD", "SINCE"],
-    text: "[member_cut] %{TASK}: メンバーが通知を受けた番は、終わる前に途中で切れました (止められたか、マシンの再起動などで CLI のプログラムが終了した)。メンバーが無視したのではありません。agent read でどこまで進んだかを読み、agent send <a> --text '…' で続きを指示してください (メンバーの仕事を代わりにはしない)。\n通知 ({AT}): {TOLD}\nいまのメンバー: {SINCE}",
+    inside: { name: "leader_notice", kind: "member_cut" },
+    text: "%{TASK}: メンバーが通知を受けた番は、終わる前に途中で切れました (止められたか、マシンの再起動などで CLI のプログラムが終了した)。メンバーが無視したのではありません。agent read でどこまで進んだかを読み、agent send <a> --text '…' で続きを指示してください (メンバーの仕事を代わりにはしない)。\n通知 ({AT}): {TOLD}\nいまのメンバー: {SINCE}",
   },
   screening: {
     about:
       "リーダーの代理判断の番へ: スクリーナーがリーダーに回したメンバーのエスカレーション ({KIND}: その種類。{SCREENER}: スクリーナーの判定と理由、または判定がない理由)",
     placeholders: ["ID", "TITLE", "TASK", "BY", "KIND", "SCREENER"],
     text: '!{ID}「{TITLE}」({KIND}, %{TASK}, {BY}。escalation show {ID})\nスクリーナー: {SCREENER}\n過去のマスターの判断に従って代理回答してください。回答してはいけない部類ならば、理由をつけて release してください。\nescalation screen {ID} answer --text "<メンバーへの言葉>" --reason "<理由>" / escalation screen {ID} release --reason "<理由>"',
+  },
+  trouble_screening: {
+    about:
+      "リーダーの確認の番へ: メンバーが上げ、マスターにはまだ知らせていない困りごと ({TAG}: 知らせの名前。{STANDS}: タスクを止めているか)",
+    placeholders: ["TAG", "ID", "TITLE", "STANDS"],
+    text: '[{TAG}] trouble {ID}「{TITLE}」({STANDS}。trouble show {ID})\nマスターに知らせる前に確かめてください。誤解・誤用や、あなたが決められることなら answer で正して閉じ、通知や断りが本当に不適当・DevHub の誤りなら release でマスターに上げてください。\ntrouble screen {ID} answer --text "<メンバーへの言葉>" --reason "<理由>" / trouble screen {ID} release --reason "<確かめたこと>"',
   },
   decoy_screen_incomplete: {
     about:
@@ -317,7 +326,8 @@ export const INJECTED_TEXTS = {
     about:
       "リーダー (fork かメインリーダー) へ、マスターの読まない番の最後の言葉にマスター宛てのものがあると unseen_words_question が読んだとき: それはマスターに届いていない、伝えるならエスカレーションで。1 つの番に 1 度だけで、これへの返事は読まない ({WORDS}: リーダーの最後の言葉、引用)",
     placeholders: ["WORDS"],
-    text: "システム: この番の最後に書いた次の言葉は、マスターに届いていません。マスターが見るのはボードのエスカレーションだけで、リーダーの会話は読みません。\n\n{WORDS}\n\nマスターに伝えること・聞くことがあるなら、devhub --tell escalation new --task <タスク> --title … --body - で上げてください (本文だけで読めるように。タスクに当たらない話なら先に task new で置く)。マスター宛てでなければ、何もせずにこの番を終えてください。",
+    inside: { name: "system_prefix" },
+    text: "この番の最後に書いた次の言葉は、マスターに届いていません。マスターが見るのはボードのエスカレーションだけで、リーダーの会話は読みません。\n\n{WORDS}\n\nマスターに伝えること・聞くことがあるなら、devhub --tell escalation new --task <タスク> --title … --body - で上げてください (本文だけで読めるように。タスクに当たらない話なら先に task new で置く)。マスター宛てでなければ、何もせずにこの番を終えてください。",
   },
   gate_check_note: {
     about: "ゲートの確認役に渡すゲートのあと",
@@ -369,7 +379,8 @@ export const INJECTED_TEXTS = {
     about:
       "メインのリーダーへ、DevHub が記憶だけを渡すメッセージ: 会話が要約 (compaction) されたあとと、記憶が変わった (短い問いが 1 行足した・まとめ直した、マスターが書き直した) あと ({WHY}: なぜ渡すか。{MEMORY}: 要約のあとは memory_head と記憶の行、変わったあとは memory_changes)",
     placeholders: ["WHY", "MEMORY"],
-    text: "システム: {WHY}。返事も作業も要りません。読んだらこの番を終えてください。\n\n{MEMORY}",
+    inside: { name: "system_prefix" },
+    text: "{WHY}。返事も作業も要りません。読んだらこの番を終えてください。\n\n{MEMORY}",
   },
   memory_changes: {
     about:
@@ -498,16 +509,23 @@ export function applyInjectedTexts(
   overrides = texts;
 }
 
-/** The text `name`, the person's if they set one, its placeholders filled. */
+/**
+ * The text `name`, the person's if they set one, its placeholders filled,
+ * inside the text it goes in (`InjectedText.inside`).
+ */
 export function injected(
   name: InjectedTextName,
   values: Readonly<Record<string, string>> = {},
 ): string {
-  const template = overrides[name] ?? INJECTED_TEXTS[name].text;
-  return template.replace(
+  const { text, inside }: InjectedText = INJECTED_TEXTS[name];
+  const own = (overrides[name] ?? text).replace(
     PLACEHOLDER,
     (whole, key: string) => values[key] ?? whole,
   );
+  if (inside === undefined) return own;
+  return inside.name === "system_prefix"
+    ? `${injected(inside.name)}${own}`
+    : injected(inside.name, { ...values, KIND: inside.kind, WHAT: own });
 }
 
 /**
@@ -547,12 +565,20 @@ export function injectedTextProblem(
   return undefined;
 }
 
+/** Where a text's own words go, said of one that goes inside another. */
+function insideSaid({ inside }: InjectedText): string {
+  if (inside === undefined) return "";
+  return inside.name === "system_prefix"
+    ? "。頭に `system_prefix` が付くので、ここには書かない"
+    : `。\`leader_notice\` の {WHAT} になる ({KIND}: ${inside.kind}) ので、種類はここには書かない`;
+}
+
 /** The list the `/devhub-config` skill gives: name, placeholders, default. */
 export function injectedTextsDoc(): string {
   return Object.entries(INJECTED_TEXTS as Record<string, InjectedText>)
     .map(
       ([name, one]) =>
-        `- \`${name}\`${one.placeholders.length === 0 ? "" : ` (${one.placeholders.map((key) => `{${key}}`).join(", ")})`}: ${one.about}。既定: ${JSON.stringify(one.text)}`,
+        `- \`${name}\`${one.placeholders.length === 0 ? "" : ` (${one.placeholders.map((key) => `{${key}}`).join(", ")})`}: ${one.about}${insideSaid(one)}。既定: ${JSON.stringify(one.text)}`,
     )
     .join("\n");
 }

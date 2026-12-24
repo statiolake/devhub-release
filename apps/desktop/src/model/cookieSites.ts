@@ -6,12 +6,9 @@
  * neither. A password that would replace one DevHub has is a row of its own,
  * after its site's (`ReplacedLogin`).
  *
- * A **site** is a registrable domain, so `accounts.example.co.jp` and
- * `.example.co.jp` are one row, `example.co.jp`. DevHub carries no Public
- * Suffix List, so the site is found by a short rule: the last two labels,
- * or three under a country's generic second level (`co.jp`, `com.au`) or a
- * host that hands out subdomains to strangers (`github.io`). The rule only
- * groups rows; every cookie keeps its own domain when it is set.
+ * A **site** is a registrable domain (`model/site.ts`): `accounts.example.co.jp`
+ * and `.example.co.jp` are one row, `example.co.jp`. Every cookie keeps its own
+ * domain when it is set.
  *
  * **What starts unchecked**: a site whose sign-in reaches the person's
  * money, mail, or every other sign-in (an identity provider), both kinds.
@@ -90,40 +87,6 @@ export interface CookieSiteRow {
 export function cookieRowKey(row: CookieSiteRow): string {
   return row.replaces?.ref ?? row.site;
 }
-
-/** Second levels under a two-letter country code that are not registrable. */
-const GENERIC_SECOND_LEVEL = new Set([
-  "ac",
-  "co",
-  "com",
-  "ed",
-  "edu",
-  "go",
-  "gov",
-  "gr",
-  "lg",
-  "ne",
-  "net",
-  "or",
-  "org",
-]);
-
-/** Suffixes whose subdomains belong to different people. */
-const SHARED_SUFFIXES = new Set([
-  "github.io",
-  "gitlab.io",
-  "pages.dev",
-  "workers.dev",
-  "vercel.app",
-  "netlify.app",
-  "web.app",
-  "firebaseapp.com",
-  "herokuapp.com",
-  "appspot.com",
-  "azurewebsites.net",
-  "cloudfront.net",
-  "blogspot.com",
-]);
 
 const SENSITIVE_SITES: ReadonlyMap<string, SensitiveKind> = new Map([
   // Identity providers: a session here signs the person in everywhere else.
@@ -213,74 +176,12 @@ const SENSITIVE_SITES: ReadonlyMap<string, SensitiveKind> = new Map([
   ).map((site) => [site, "bank"] as const),
 ]);
 
-/** The site a cookie's `host_key` belongs to. */
-export function siteOf(hostKey: string): string {
-  const host = hostKey
-    .trim()
-    .toLowerCase()
-    .replace(/^\./u, "")
-    .replace(/\.$/u, "");
-  // An address or a single label (`localhost`) is its own site.
-  if (host.includes(":") || /^[\d.]+$/u.test(host) || !host.includes(".")) {
-    return host;
-  }
-  const labels = host.split(".");
-  const lastTwo = labels.slice(-2).join(".");
-  const [secondLevel, topLevel] = labels.slice(-2) as [string, string];
-  const threeLabels =
-    SHARED_SUFFIXES.has(lastTwo) ||
-    (topLevel.length === 2 && GENERIC_SECOND_LEVEL.has(secondLevel));
-  if (threeLabels && labels.length >= 3) return labels.slice(-3).join(".");
-  return lastTwo;
-}
-
 /** Whether a site starts unchecked, and why. */
 export function sensitiveKindOf(site: string): SensitiveKind | undefined {
   const listed = SENSITIVE_SITES.get(site);
   if (listed !== undefined) return listed;
   const name = site.split(".")[0] ?? "";
   return name.includes("bank") ? "bank" : undefined;
-}
-
-/**
- * The sheet's rows: each site once, with its cookies (by `host_key`) and
- * saved passwords (by the host of the origin they are for) counted, by name;
- * and each password that would replace DevHub's, after its site.
- */
-export function cookieSiteRows(
-  cookieHosts: Iterable<string>,
-  passwordHosts: Iterable<string> = [],
-  replaced: Iterable<ReplacedLogin> = [],
-): readonly CookieSiteRow[] {
-  const counts = new Map<string, { cookies: number; passwords: number }>();
-  const count = (host: string, kind: "cookies" | "passwords") => {
-    const site = siteOf(host);
-    const row = counts.get(site) ?? { cookies: 0, passwords: 0 };
-    row[kind] += 1;
-    counts.set(site, row);
-  };
-  for (const host of cookieHosts) count(host, "cookies");
-  for (const host of passwordHosts) count(host, "passwords");
-  const sites = [...counts].map(
-    ([site, { cookies, passwords }]): CookieSiteRow => {
-      const sensitive = sensitiveKindOf(site);
-      return sensitive === undefined
-        ? { site, cookies, passwords }
-        : { site, cookies, passwords, sensitive };
-    },
-  );
-  const replacing = [...replaced].map(
-    (login): CookieSiteRow => ({
-      site: siteOf(login.host),
-      cookies: 0,
-      passwords: 1,
-      replaces: login,
-    }),
-  );
-  // Stable: a site before what is replaced on it.
-  return [...sites, ...replacing].sort((a, b) =>
-    a.site < b.site ? -1 : a.site > b.site ? 1 : 0,
-  );
 }
 
 /** What an import brings in: a site's cookies, its saved passwords, or both. */

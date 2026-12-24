@@ -45,7 +45,7 @@ import {
   type HeldGrants,
   type TerminalGrant,
 } from "../../model/grants";
-import { pageTouchKey } from "../../model/pageKinds";
+import { pagesTouched } from "../../model/pageKinds";
 import { CheckMenu } from "../components/CheckMenu";
 import { useModel } from "../model/documentModel";
 import { PageKindGlyph } from "../pane/PaneHandle";
@@ -215,10 +215,8 @@ export function useAgentGrantsItems(
           workspaceId: workspace.id,
           name: agent.name,
           grants: agent.grants,
-          using: Object.entries(workspace.touches ?? {}).some(
-            ([key, toucher]) =>
-              toucher === agentId &&
-              key.startsWith(pageTouchKey("browser", "")),
+          using: pagesTouched(workspace.touches, "browser").some(
+            ([, toucher]) => toucher === agentId,
           ),
         };
     }

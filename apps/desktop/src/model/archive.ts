@@ -23,14 +23,20 @@
  */
 
 import type { TaskEnd, Task } from "./tasks.js";
-import type {
-  TaskId,
-  TroubleId,
-  TaskIdOrNone,
-  EscalationId,
+import {
+  taskMark,
+  type TaskId,
+  type TroubleId,
+  type TaskIdOrNone,
+  type EscalationId,
 } from "./orchestrationIds.js";
-import type { Trouble } from "./troubles.js";
-import { closedAt, escalationState, type Escalation } from "./escalations.js";
+import { type Trouble, type TroubleHandling } from "./troubles.js";
+import {
+  closedAt,
+  escalationState,
+  type Escalation,
+  type EscalationState,
+} from "./escalations.js";
 import { type Raised, raisedRef } from "./raised.js";
 
 /** The archive's file, beside the tasks file. */
@@ -58,8 +64,7 @@ export interface ClosedEscalation {
   readonly id: EscalationId;
   readonly taskId: TaskId;
   readonly title: string;
-  /** "answered" or "withdrawn" (`escalationState`). */
-  readonly state: string;
+  readonly state: EscalationState;
   readonly at: number;
   /** The answer's words, or why it was withdrawn. */
   readonly how?: string;
@@ -75,8 +80,7 @@ export interface ClosedTrouble {
   readonly id: TroubleId;
   readonly taskId: TaskIdOrNone;
   readonly title: string;
-  /** "retry", "close" or "over" (`TroubleHandling`). */
-  readonly handled: string;
+  readonly handled: TroubleHandling;
   readonly at: number;
   /** The trouble as stored, to be shown as it is. */
   readonly record: unknown;
@@ -160,7 +164,7 @@ export type Numbered = Raised | Pick<ClosedTask, "kind" | "id">;
 
 /** How one is named: `%N`, `!N`, `trouble N`. */
 export function closedRef(one: Numbered): string {
-  return one.kind === "task" ? `%${String(one.id)}` : raisedRef(one);
+  return one.kind === "task" ? taskMark(one.id) : raisedRef(one);
 }
 
 /** What it was, in one line: number, title, and how and when it closed. */
@@ -170,9 +174,9 @@ export function closedLine(one: Closed): string {
     case "task":
       return `${closedRef(one)} 「${one.title}」: ${at} に ${one.how} で閉じました${one.why === undefined ? "" : ` (${one.why})`}`;
     case "escalation":
-      return `${closedRef(one)} 「${one.title}」 (%${String(one.taskId)}): ${at} に ${one.state} で閉じました`;
+      return `${closedRef(one)} 「${one.title}」 (${taskMark(one.taskId)}): ${at} に ${one.state} で閉じました`;
     case "trouble":
-      return `${closedRef(one)} 「${one.title}」 (%${String(one.taskId)}): ${at} に ${one.handled} で閉じました`;
+      return `${closedRef(one)} 「${one.title}」 (${taskMark(one.taskId)}): ${at} に ${one.handled} で閉じました`;
   }
 }
 
@@ -214,7 +218,9 @@ export function closedRecordLines(one: Closed): readonly string[] {
 }
 
 /** How a closed escalation's state reads on a link: 回答済み / 取り下げ. */
-const ESCALATION_CLOSED_WORDS: Readonly<Record<string, string>> = {
+const ESCALATION_CLOSED_WORDS: Readonly<
+  Partial<Record<EscalationState, string>>
+> = {
   answered: "回答済み",
   withdrawn: "取り下げ",
 };

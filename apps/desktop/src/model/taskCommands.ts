@@ -8,9 +8,8 @@
 
 import { type GitHubItem, gitHubItemUrl, repositoryName } from "./github.js";
 import type { TaskCommandContext } from "../../../../packages/extension-api/devhub.js";
-import type { TaskWire } from "../ipc/orchestratorBoard.js";
+import type { TaskId } from "./orchestrationIds.js";
 import type { WorkspaceId } from "./ids.js";
-import { type OpenWorkspace, workspaceOfTaskAgent } from "./taskPlaces.js";
 import type { TaskCommandsWire } from "../ipc/extensionCommands.js";
 import type { TaskEntryManifest } from "./extensions/manifest.js";
 
@@ -21,21 +20,17 @@ export interface TaskCommandOffer {
 }
 
 /**
- * The context a task entry runs with: the task's ids, its Workspace the one
- * of its first Agent (oldest bound first) whose Workspace is open — what
- * the popover's `t` goes to. The task is read as the board has it: its
- * Issue and pull requests with GitHub's reading, its Agents where they are
- * now, neither of which its record (`Task`) says.
+ * The context a task entry runs with: the task's id, the Workspace it is
+ * worked in (`workspaceOfTask`), and its Issue and pull requests.
  */
 export function taskCommandContext(
-  task: Pick<TaskWire, "id" | "agents" | "issue" | "pulls">,
-  workspaces: readonly OpenWorkspace[],
+  task: {
+    readonly id: TaskId;
+    readonly issue?: GitHubItem | undefined;
+    readonly pulls?: readonly GitHubItem[] | undefined;
+  },
+  workspace: WorkspaceId | undefined,
 ): TaskCommandContext {
-  let workspace: WorkspaceId | undefined;
-  for (const agent of task.agents) {
-    workspace = workspaceOfTaskAgent(agent, workspaces);
-    if (workspace !== undefined) break;
-  }
   const item = (one: GitHubItem) => ({
     repo: repositoryName(one),
     number: one.number,
@@ -51,18 +46,20 @@ export function taskCommandContext(
   };
 }
 
-/** Whether an entry's `when` holds for the task: absent, always. */
-export function taskEntryHolds(
+/** What the task lacks of an entry's `when`, in words; undefined: nothing, so the entry is offered on it. */
+export function taskEntryLacks(
   entry: TaskEntryManifest,
   context: TaskCommandContext,
-): boolean {
+): string | undefined {
   switch (entry.when?.taskHas) {
     case undefined:
-      return true;
+      return undefined;
     case "workspace":
-      return context.task.workspace !== undefined;
+      return context.task.workspace === undefined
+        ? "開いているワークスペース"
+        : undefined;
     case "pr":
-      return context.task.prs.length > 0;
+      return context.task.prs.length === 0 ? "pull request" : undefined;
   }
 }
 
@@ -77,7 +74,7 @@ export function taskCommandOffers(
 ): readonly TaskCommandOffer[] {
   return extensions.flatMap((extension) =>
     extension.entries
-      .filter((entry) => taskEntryHolds(entry, context))
+      .filter((entry) => taskEntryLacks(entry, context) === undefined)
       .map((entry) => ({ repository: extension.repository, entry })),
   );
 }

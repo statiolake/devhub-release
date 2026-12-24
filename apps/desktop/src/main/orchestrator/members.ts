@@ -17,6 +17,8 @@ import {
 	holderOf,
 	agentsTaken,
 	agentsByTask,
+	agentsOfTask,
+	type AgentOfTask,
 	type TaskHolder,
 } from "../../model/taskPresence.js";
 import type { ResumeObstacle } from "../../model/resumeObstacle.js";
@@ -26,7 +28,10 @@ import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
 export interface MembersPorts {
 	/** What the service was handed. */
-	readonly host: Pick<OrchestratorServicePorts, "agents" | "sessionsRead">;
+	readonly host: Pick<
+		OrchestratorServicePorts,
+		"agent" | "agents" | "sessionsRead" | "workspaceAt"
+	>;
 	readonly store: Pick<TaskStore, "task" | "taskOfAgent" | "tasks">;
 	readonly now: () => number;
 	readonly observe: () => void;
@@ -105,7 +110,7 @@ export class Members {
 	#resumeObstacles: ReadonlyMap<AgentId, ResumeObstacle> = new Map();
 
 	/** What is in the way of resuming each stopped agent, by its id. */
-	get resumeObstacles(): ReadonlyMap<string, ResumeObstacle> {
+	get resumeObstacles(): ReadonlyMap<AgentId, ResumeObstacle> {
 		return this.#resumeObstacles;
 	}
 
@@ -157,8 +162,8 @@ export class Members {
 	/** The agents a start in flight holds (`beginStart`): id → its task. */
 	startingAgents(
 		agents: readonly { readonly id: AgentId }[],
-	): ReadonlyMap<AgentId, number | undefined> {
-		const out = new Map<AgentId, number | undefined>();
+	): ReadonlyMap<AgentId, TaskId | undefined> {
+		const out = new Map<AgentId, TaskId | undefined>();
 		if (this.#starts.size === 0) return out;
 		const bound = new Set(
 			this.ports.store
@@ -184,9 +189,7 @@ export class Members {
 
 	/** Whether `agentId` is under the orchestrator's management, as the roster says now. */
 	managed(agentId: AgentId): boolean {
-		return this.ports.host
-			.agents()
-			.some((one) => one.id === agentId && one.managed);
+		return this.ports.host.agent(agentId)?.managed === true;
 	}
 
 	/**
@@ -299,14 +302,26 @@ export class Members {
 		return undefined;
 	}
 
-	/** Whether a start of an agent for task `id` is in flight (`beginStart`). */
-	starting(id: TaskId): boolean {
-		return [...this.#starts].some((one) => one.task === id);
-	}
-
 	/** What is in the way of resuming the stopped agent `agentId`, if anything. */
 	resumeObstacle(agentId: AgentId): ResumeObstacle | undefined {
 		return this.#resumeObstacles.get(agentId);
+	}
+
+	/** Task `task`'s agents as they stand now (`agentsOfTask`). */
+	agentsOf(task: Task): readonly AgentOfTask[] {
+		const agents = this.ports.host.agents();
+		return agentsOfTask(
+			task,
+			agents,
+			agentsTaken(task, this.ports.store.tasks(), agents),
+			this.#resumeObstacles,
+			this.ports.host.workspaceAt,
+		);
+	}
+
+	/** Whether a start of an agent for task `id` is in flight (`beginStart`). */
+	starting(id: TaskId): boolean {
+		return [...this.#starts].some((one) => one.task === id);
 	}
 
 	/** Every agent's status kept as `agents` say it now; returned: as it was kept before. */

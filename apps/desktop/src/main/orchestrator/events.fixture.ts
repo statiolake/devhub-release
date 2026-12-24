@@ -5,6 +5,7 @@
  * service's mode change does; `pause` and `resume` are off and full.
  */
 
+import { type AgentId } from "../../model/ids.js";
 import { EventDispatcher, type EventDelivery } from "./eventDispatcher.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 
@@ -19,7 +20,7 @@ export function dispatcherIn(
 		Partial<Omit<EventDelivery, "mode">> & {
 			readonly mode?: OrchestratorMode;
 			/** Each message as the router would take it, with no pool (`forward` absent). */
-			readonly deliver: (agentId: string, text: string) => unknown;
+			readonly deliver: (agentId: AgentId, text: string) => unknown;
 		},
 ): TestDispatcher {
 	const held = { mode: delivery.mode ?? "full" };

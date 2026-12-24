@@ -1,6 +1,6 @@
 import { anAgentId } from "../../model/ids.testKit.js";
 import { taskId, escalationId } from "../../model/orchestrationIds.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // No quick_text step runs a program of its own: each is a GUI session.
 vi.mock("node:child_process", () => {
@@ -28,6 +28,8 @@ import {
 	goalPrompt,
 	goalVerdict,
 	QUICK_ASK_TIMEOUT_MS,
+	QUICK_STEP_LONGEST_MS,
+	withinStep,
 	quickAsk,
 	quickReplyOf,
 	relatedIds,
@@ -287,7 +289,26 @@ describe("whether a goal is met", () => {
 
 	it("keeps so much of the reason", () => {
 		expect(goalVerdict(`NOT_YET: ${"x".repeat(5000)}`)?.reason).toHaveLength(
-			GOAL_REASON_CHARS + 1,
+			GOAL_REASON_CHARS,
 		);
+	});
+});
+
+describe("withinStep", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("refuses a step that never ends once its longest is over, and hands on what one that ends says", async () => {
+		vi.useFakeTimers();
+		const hung = withinStep(() => new Promise<string>(() => undefined));
+		const refused = expect(hung).rejects.toThrow("did not end within 75 s");
+		await vi.advanceTimersByTimeAsync(QUICK_STEP_LONGEST_MS);
+		await refused;
+		await expect(withinStep(() => Promise.resolve("yes"))).resolves.toBe("yes");
+		await expect(
+			withinStep(() => Promise.reject(new Error("no"))),
+		).rejects.toThrow("no");
+		expect(vi.getTimerCount()).toBe(0);
 	});
 });

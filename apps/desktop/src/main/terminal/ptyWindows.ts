@@ -4,9 +4,13 @@
  */
 
 import type { PtyInfo, PtySpec } from "../pty/ptyServer.js";
+import {
+	type ContainerTerminal,
+	readContainerTerminal,
+} from "./containerTerminal.js";
 import type { TerminalJobs } from "./machineProcesses.js";
 import {
-	PTY_SESSION,
+	PTY_SESSION_TARGET,
 	PTY_OPTION,
 	PTY_DEAD,
 	PTY_DIED_MESSAGE,
@@ -60,8 +64,9 @@ export const LOGIN_SHELL = "1";
 
 /**
  * A terminal's PTY whose shell runs in its Workspace's container
- * (`PtySpec.context`): written when it is made, so a terminal opened from
- * it starts there too. Absent: the machine's.
+ * (`PtySpec.context`, as `containerTerminalText` writes it): written when it
+ * is made, and all a DevHub started later has to ask that container by.
+ * Absent: the machine's.
  */
 export const PTY_CONTEXT_OPTION = "@devhub-pty-context";
 
@@ -83,7 +88,7 @@ export function isPtyWindowId(id: string): boolean {
 
 /** A PTY window as a target: exactly that name, in exactly that session. */
 export function ptyWindowTarget(id: string): string {
-	return `=${PTY_SESSION}:=${id}`;
+	return `${PTY_SESSION_TARGET}=${id}`;
 }
 
 /** A PTY to start (`PtySpec`), as its window is marked: whose it is by kind alone. */
@@ -104,6 +109,11 @@ export interface PtyWindow
 	readonly from?: string;
 	/** The person's shell, for a PTY started as it (`PTY_SHELL_OPTION`). */
 	readonly shell?: string;
+	/**
+	 * What its container is asked by, where `context` says it has one. Absent
+	 * there: the window does not say, and what it runs is its `docker exec`.
+	 */
+	readonly container?: ContainerTerminal;
 }
 
 const PTY_WINDOW_RECORD = "pty";
@@ -252,14 +262,14 @@ export function ptySessionSetup(home: string): string[] {
 			";",
 			"set-option",
 			"-t",
-			`=${PTY_SESSION}:`,
+			PTY_SESSION_TARGET,
 			option,
 			value,
 		]),
 		";",
 		"set-hook",
 		"-t",
-		`=${PTY_SESSION}:`,
+		PTY_SESSION_TARGET,
 		"alert-bell",
 		`display-message "${PTY_BELL_MESSAGE} #{${PTY_OPTION}}"`,
 	];
@@ -284,6 +294,7 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 				? fields[5]
 				: "agent";
 		const dead = fields[10] === "1";
+		const container = readContainerTerminal(fields[19] ?? "");
 		windows.push({
 			id,
 			pane: fields[2] ?? "",
@@ -306,7 +317,9 @@ export function ptyWindowsFrom(records: readonly string[]): PtyWindow[] {
 				: { shell: fields[16] }),
 			tty: fields[17] ?? "",
 			written: fields[18] ?? "",
-			...(fields[19] === "container" ? { context: "container" as const } : {}),
+			...(fields[19] === undefined || fields[19] === ""
+				? {}
+				: { context: "container" as const, container }),
 			title: fields.slice(20).join(FIELD_SEPARATOR),
 		});
 	}

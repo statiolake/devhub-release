@@ -17,6 +17,7 @@
  * Pure.
  */
 
+import { MODIFIER_BITS } from "./keys.js";
 import type { BrowserCommand } from "./verbs.js";
 
 const UNTIL =
@@ -162,7 +163,7 @@ const KEYS: ReadonlySet<string> = new Set([
 	"Home",
 	"End",
 ]);
-const SHIFT = 8;
+const { Shift: SHIFT } = MODIFIER_BITS;
 
 /** Why an input of an Agent's is refused on a filled page; none: it goes on. */
 export function inputRefusal(

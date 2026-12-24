@@ -258,14 +258,6 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 		faults += missing_program(
 			app_dir, native_helper(app_dir, "devhub-input-source"), "a chord cannot switch the input source"
 		)
-	sdk = app_dir / "node_modules" / "@anthropic-ai"
-	if not (sdk / "claude-agent-sdk" / "sdk.mjs").is_file():
-		faults.append("the Claude Agent SDK is missing: no Claude Agent can run on the API key")
-	if not os.access(sdk / f"claude-agent-sdk-{platform_name}" / "claude", os.X_OK):
-		faults.append(
-			f"the Claude Agent SDK's Claude Code for {platform_name} is missing or not executable: "
-			"no Claude Agent can run on the API key"
-		)
 	for program, consequence in (
 		(tool_program(app_dir, "bash"), "no Claude Agent can start"),
 		(tool_program(app_dir, "rg"), "the Editor's search cannot run"),

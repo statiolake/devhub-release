@@ -753,5 +753,5 @@ function because(reason: OpenReason): string {
 function at(position: ControlPosition | undefined): string {
 	return position === undefined
 		? ""
-		: ` at line ${position.line}, column ${position.column},`;
+		: ` (${String(position.line)} 行目 ${String(position.column)} 列目)`;
 }

@@ -11,6 +11,7 @@
  * masked as it is written (`AuditLog.record`).
  */
 
+import { keeps } from "../../model/browserContainer.js";
 import { failureText } from "../../model/failure.js";
 import type { AgentRoad, AuditEntry, AuditLog } from "./audit.js";
 import { NotTheAgentsTurn } from "./control.js";
@@ -47,6 +48,8 @@ export interface Doing {
 	on(tab: BrowserTab): void;
 	/** It is about this tab, and leaves its page alone. */
 	about(tab: BrowserTab, detail?: string): void;
+	/** It is, or a part of it is, on a page nothing is kept of: its line is this run's only. */
+	unkept(): void;
 	/** Answered as if done, because its client needs that; nothing was, for this reason. */
 	unheeded(why: string): void;
 }
@@ -85,16 +88,18 @@ export async function logged<T>(
 	run: (doing: Omit<Doing, "on">) => Promise<T>,
 ): Promise<T> {
 	let on: { readonly tab: BrowserTab; readonly url: string } | undefined;
+	let kept = true;
 	let said: string | undefined;
 	let unheeded = false;
 	const record = (outcome: AuditEntry["outcome"], detail?: string): void => {
 		audit.record({
-			agentId: asked.agentId,
+			by: { kind: "agent", agentId: asked.agentId },
 			road: asked.road,
 			// Where the page is now; where it was, once it is gone.
 			...(on === undefined
 				? {}
 				: { tab: on.tab.id, url: pageOf(on.tab).url || on.url }),
+			kept,
 			action: asked.action,
 			...(asked.target === undefined ? {} : { target: asked.target }),
 			...(asked.textLength === undefined
@@ -109,7 +114,11 @@ export async function logged<T>(
 		answer = await run({
 			about: (tab, detail) => {
 				on = { tab, url: pageOf(tab).url };
+				if (!keeps(tab.container)) kept = false;
 				said = detail;
+			},
+			unkept: () => {
+				kept = false;
 			},
 			unheeded: (why) => {
 				unheeded = true;

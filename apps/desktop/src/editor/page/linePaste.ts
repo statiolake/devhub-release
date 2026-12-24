@@ -96,14 +96,7 @@ export function lineRegistry(
         ctx.cursors.cursors.forEach((c, i) => {
           const target =
             ctx.mode === "visual"
-              ? selectionTarget(
-                  ctx.buffer,
-                  c.anchor,
-                  c.head,
-                  "visual",
-                  ctx.option(tabstop),
-                  c.wantX === "eol",
-                )
+              ? selectionTarget(ctx.buffer, c, "visual", ctx.option(tabstop))
               : undefined;
           const over =
             target?.type === "char" ? target.range : range(c.head, c.head);

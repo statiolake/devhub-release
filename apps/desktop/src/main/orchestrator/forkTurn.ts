@@ -3,6 +3,7 @@
  * last words (`forkTurnOf`), and what it is doing now (`forkActivity`).
  */
 
+import { cutTo } from "../../model/cutText.js";
 import type { TranscriptEntry } from "../../model/conversation.js";
 import { turnWordsAfter } from "../../model/turns.js";
 import { accountAfter } from "../../model/devhubEscalation.js";
@@ -37,9 +38,7 @@ export function forkActivity(
 }
 
 function cut(text: string): string {
-	return text.length > ACTIVITY_MAX_CHARS
-		? `${text.slice(0, ACTIVITY_MAX_CHARS - 1)}…`
-		: text;
+	return cutTo(text, ACTIVITY_MAX_CHARS);
 }
 
 /**

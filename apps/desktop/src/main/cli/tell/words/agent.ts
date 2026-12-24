@@ -2,6 +2,7 @@
  * An Agent in an answer.
  */
 
+import { shortId } from "../../../../model/idNames.js";
 import type { SessionId } from "../../../../model/ids.js";
 import type { Agent } from "../../../../model/agent.js";
 import type { AgentPresentation } from "../../../../model/agentProfile.js";
@@ -17,6 +18,8 @@ import type { TaskId } from "../../../../model/orchestrationIds.js";
 import { parseGitHubItemUrl, gitHubItemUrl } from "../../../../model/github.js";
 import type { TaskState } from "../../../../model/taskState.js";
 import { PARENT_KEY } from "../../../../model/ownSessions.js";
+import type { RequestSubject } from "../../../../model/conversation.js";
+import { requestName } from "./request.js";
 import { taskLine } from "./task.js";
 import { agoWords, dateTime } from "../../../../model/clockTime.js";
 import { PRIMARY_MEMBER } from "../../../../model/primaryMember.js";
@@ -202,7 +205,7 @@ export interface TellAgentStatus {
 		readonly permissions: number;
 		readonly open: readonly {
 			readonly id: string;
-			readonly kind: string;
+			readonly kind: RequestSubject["kind"];
 			readonly answerable: boolean;
 			readonly text: string;
 		}[];
@@ -246,7 +249,7 @@ export function newsLine(news: {
 	readonly cursor: string | null;
 	readonly requests: readonly {
 		readonly id: string;
-		readonly kind: string;
+		readonly kind: RequestSubject["kind"];
 		readonly answerable: boolean;
 	}[];
 	readonly failure: string | null;
@@ -257,8 +260,8 @@ export function newsLine(news: {
 			: undefined,
 		...news.requests.map((request) =>
 			request.answerable
-				? `質問 ${request.id}`
-				: `${request.kind === "tool" || request.kind === "command" || request.kind === "file-change" ? "許可の確認" : request.kind} ${request.id} (DevHub で答えるものです。マスターに伝えてください)`,
+				? requestName(request)
+				: `${requestName(request)} (DevHub で答えるものです。マスターに伝えてください)`,
 		),
 		news.failure === null ? undefined : `失敗: ${news.failure}`,
 	].filter((part) => part !== undefined);
@@ -334,8 +337,8 @@ export function statusLines(state: TellAgentStatus, now: number): string[] {
 							: state.requests.open
 									.map((request) =>
 										request.answerable
-											? `質問 ${request.id}`
-											: `${request.kind} ${request.id} (DevHub で答えるもの)`,
+											? requestName(request)
+											: `${requestName(request)} (DevHub で答えるもの)`,
 									)
 									.join(", ")
 					}`,
@@ -417,9 +420,9 @@ export function pickedWords(
 ): string {
 	if (pick === undefined) return "";
 	const agent = pick.agent;
-	const head = `agent=${agent.agentId.slice(0, 8)} (${agent.name}) ${verb}: ${PRIMARY_MEMBER}。`;
+	const head = `agent=${shortId(agent.agentId)} (${agent.name}) ${verb}: ${PRIMARY_MEMBER}。`;
 	if (pick.others.length === 0) return `${head}\n`;
-	return `${head}タスクのほかのエージェント (指定するなら id で): ${pick.others.map((one) => `agent=${one.agentId.slice(0, 8)} (${one.name})`).join(", ")} (agent resume <id> か agent send <id> --text "…")。\n`;
+	return `${head}タスクのほかのエージェント (指定するなら id で): ${pick.others.map((one) => `agent=${shortId(one.agentId)} (${one.name})`).join(", ")} (agent resume <id> か agent send <id> --text "…")。\n`;
 }
 
 /**
@@ -454,7 +457,3 @@ export function sessionHeldWords(
 ): string {
 	return `セッション ${session} はエージェント ${holder.name} (${holder.id}) が開いているので、もう 1 つは始めませんでした。話しかけるには devhub --tell agent send ${holder.id} --text "…" を使ってください。`;
 }
-
-/** An Agent started from the leader's side has the name the leader gives it. */
-export const NAME_FROM_LEADER =
-	"リーダーの側からは --name <name> を付けてください: エージェントの名前で、あなたが決めます (DevHub は決めません)";

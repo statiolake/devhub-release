@@ -5,6 +5,7 @@
  * registered (`registry.ts`) and nothing of its own.
  */
 
+import { Segmented } from "../components/Segmented";
 import {
   useCallback,
   useEffect,
@@ -31,7 +32,6 @@ import {
 import {
   controlOf,
   isPressable,
-  StatusChoices,
   StatusGlyph,
   StatusWords,
 } from "./StatusItemParts";
@@ -493,12 +493,14 @@ function Item({
   }
   if (item.choices !== undefined) {
     const set = (
-      <StatusChoices
-        choices={item.choices}
-        tooltip={item.tooltip}
+      <Segmented
+        label={item.tooltip}
+        options={item.choices.options}
+        chosen={item.choices.chosen}
+        onChoose={item.choices.choose}
+        within="bar"
         className="status-bar-item status-bar-choices"
-        inBar
-        id={item.id}
+        item={item.id}
       />
     );
     if (item.icon === undefined) return set;

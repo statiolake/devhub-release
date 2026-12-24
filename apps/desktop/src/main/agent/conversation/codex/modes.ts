@@ -27,6 +27,14 @@ export interface WorkspaceWrite {
 	readonly withoutTmpdir: boolean;
 }
 
+/** What a configuration without any gives. */
+export const NOTHING_MORE: WorkspaceWrite = {
+	roots: [],
+	network: false,
+	withoutSlashTmp: false,
+	withoutTmpdir: false,
+};
+
 /** `-c` defining it, with `keepOut` read-only and all `workspace` says. */
 export function workspaceProfile(
 	keepOut: readonly string[],
@@ -70,6 +78,21 @@ interface CodexMode {
 	readonly sandboxPolicy: SandboxPolicy;
 }
 
+/** `policy` with all `workspace` says, where it is the workspace-write one. */
+export function withWorkspace(
+	policy: SandboxPolicy,
+	workspace: WorkspaceWrite,
+): SandboxPolicy {
+	if (policy.type !== "workspaceWrite") return policy;
+	return {
+		type: "workspaceWrite",
+		writableRoots: [...workspace.roots],
+		networkAccess: workspace.network,
+		excludeTmpdirEnvVar: workspace.withoutTmpdir,
+		excludeSlashTmp: workspace.withoutSlashTmp,
+	};
+}
+
 /** The sandbox policy of each of Codex's sandbox modes, as `turn/start` takes it. */
 const SANDBOX_POLICIES: Readonly<
 	Record<(typeof CODEX_MODES)[number]["sandbox"], SandboxPolicy>
@@ -85,14 +108,33 @@ const SANDBOX_POLICIES: Readonly<
 	"danger-full-access": { type: "dangerFullAccess" },
 };
 
-/** `CODEX_MODES`, as `turn/start` sets them: Auto's approvals go to the reviewer. */
+/** Who answers the approvals of a turn in `mode`, where it is not the person: Auto's go to the reviewer. */
+export const reviewerOf = (mode: string | undefined) =>
+	mode === "auto" ? ("auto_review" as const) : undefined;
+
+/** `CODEX_MODES`, as `turn/start` sets them. */
 export const MODE_TURNS: readonly CodexMode[] = CODEX_MODES.map((mode) => ({
 	id: mode.id,
 	label: mode.label,
 	approvalPolicy: mode.approvalPolicy,
-	approvalsReviewer: mode.id === "auto" ? "auto_review" : "user",
+	approvalsReviewer: reviewerOf(mode.id) ?? "user",
 	sandboxPolicy: SANDBOX_POLICIES[mode.sandbox],
 }));
+
+/** What a thread opened on `sandbox` has of it: Codex's own word, where that is a workspace-write one. */
+export function workspaceOf(sandbox: JsonValue): WorkspaceWrite | undefined {
+	if (!isJsonObject(sandbox) || sandbox.type !== "workspaceWrite")
+		return undefined;
+	const roots = sandbox.writableRoots;
+	return {
+		roots: Array.isArray(roots)
+			? roots.filter((root) => typeof root === "string")
+			: [],
+		network: sandbox.networkAccess === true,
+		withoutSlashTmp: sandbox.excludeSlashTmp === true,
+		withoutTmpdir: sandbox.excludeTmpdirEnvVar === true,
+	};
+}
 
 /** The preset a thread's policy pair is, if it is one; a hand-written config may be none. */
 export function modeOf(

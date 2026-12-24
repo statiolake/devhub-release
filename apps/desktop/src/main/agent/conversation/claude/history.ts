@@ -28,7 +28,13 @@ import type { Runtime } from "../../../runtime/runtime.js";
 import { claudeSessionProject } from "./sessions.js";
 import { SessionNotResumable } from "../failures.js";
 import { machinePrefix } from "../../../../model/machineName.js";
-import { workflowEnded } from "./taskEvents.js";
+import {
+	WORKFLOW,
+	workflowEnded,
+	workflowLaunch,
+	type WorkflowLaunch,
+} from "./taskEvents.js";
+import { userMessage } from "./userMessage.js";
 import { recordedMessage } from "./spoken.js";
 
 /**
@@ -118,8 +124,7 @@ const MAX_WORKFLOW_BYTES = 4 * 1024 * 1024;
 /**
  * How each workflow the session ran ended, as the `task_notification` the
  * live CLI printed for it: the session file keeps only the Workflow call's
- * launch (`toolUseResult` {status: "async_launched", taskType:
- * "local_workflow", runId, taskId}), and claude 2.1.328 keeps the run's
+ * launch (`workflowLaunch`), and claude 2.1.328 keeps the run's
  * final phases and agents in `<session>/workflows/<runId>.json`. A run whose
  * record is gone or unreadable is left as its call drew it.
  */
@@ -152,47 +157,14 @@ export async function workflowEnds(
 }
 
 /** The workflows a session file's Workflow calls launched. */
-export function workflowLaunches(text: string): readonly {
-	readonly runId: string;
-	readonly taskId: string;
-	readonly toolUseId: string;
-}[] {
-	const found = new Map<
-		string,
-		{ runId: string; taskId: string; toolUseId: string }
-	>();
+export function workflowLaunches(text: string): readonly WorkflowLaunch[] {
+	const found = new Map<string, WorkflowLaunch>();
 	for (const line of text.split("\n")) {
-		if (!line.includes("local_workflow")) continue;
+		if (!line.includes(WORKFLOW)) continue;
 		// A line that is not a record is logged where the history is read.
 		const record = jsonRecord(line);
-		if (record === undefined) continue;
-		const result = record["toolUseResult"] as
-			| Record<string, unknown>
-			| undefined;
-		if (
-			typeof result !== "object" ||
-			result === null ||
-			result["taskType"] !== "local_workflow" ||
-			typeof result["runId"] !== "string" ||
-			typeof result["taskId"] !== "string" ||
-			!/^[\w.-]+$/u.test(result["runId"])
-		)
-			continue;
-		const content = (
-			record["message"] as Record<string, unknown> | undefined
-		)?.["content"];
-		const block = Array.isArray(content)
-			? (content as Record<string, unknown>[]).find(
-					(each) => each?.["type"] === "tool_result",
-				)
-			: undefined;
-		const toolUseId = block?.["tool_use_id"];
-		if (typeof toolUseId !== "string") continue;
-		found.set(result["runId"], {
-			runId: result["runId"],
-			taskId: result["taskId"],
-			toolUseId,
-		});
+		const launch = record === undefined ? undefined : workflowLaunch(record);
+		if (launch !== undefined) found.set(launch.runId, launch);
 	}
 	return [...found.values()];
 }
@@ -303,12 +275,10 @@ export function claudeHistoryLines(
 			if (message.who === "task" || record["type"] === "attachment")
 				return [
 					history({
-						type: "user",
+						...userMessage(
+							message.who === "task" ? message.text : message.content,
+						),
 						uuid,
-						message: {
-							role: "user",
-							content: message.who === "task" ? message.text : message.content,
-						},
 					}),
 				];
 			return [

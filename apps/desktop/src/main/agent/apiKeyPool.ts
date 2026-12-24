@@ -18,6 +18,7 @@
  * is out as before (`ApiSpend.creditExhausted`).
  */
 
+import { type AgentId } from "../../model/ids.js";
 import type { ClaudeConfig } from "../../model/configTables/claude.js";
 import { secretRef } from "../../model/secretRef.js";
 import type { ApiKeySource } from "./apiKeySource.js";
@@ -91,7 +92,7 @@ export class ApiKeyPool {
 	 * whose turn it stopped should be restarted on it), else `none`. Without a
 	 * pool: `none`.
 	 */
-	refused(agentId: string, label: string | undefined): "next" | "none" {
+	refused(agentId: AgentId, label: string | undefined): "next" | "none" {
 		if (!this.pooled) return "none";
 		if (label !== undefined && !this.#isOut(label)) {
 			this.#refused.set(label, this.#options.now());

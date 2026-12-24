@@ -66,6 +66,8 @@ export function SettingPickers({
 }) {
   const { cliDefaults, setCliDefault, reportFailure, settingsRevision } =
     useConversationActions();
+  // Asked for by the pages that draw them, as the settings they are read from
+  // move: told with the snapshot, every Agent's would be read at each change.
   const [defaults, setDefaults] = useState<CliDefaults | undefined>(undefined);
   useEffect(() => {
     let current = true;

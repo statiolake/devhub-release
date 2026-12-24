@@ -53,14 +53,21 @@ export async function drawnAs(settled: Promise<unknown>) {
 	);
 }
 
-export function drawnAsSync(run: () => unknown) {
-	try {
-		run();
-	} catch (failure: unknown) {
-		return errorWire(failure);
-	}
-	throw new Error("it did not fail");
-}
+/** `runtime`, on which a program writes `stdout` and `stderr` and ends. */
+export const programSaying = (
+	runtime: Runtime,
+	stdout: string,
+	stderr = "",
+): Runtime => ({
+	...runtime,
+	exec: () =>
+		Promise.resolve({
+			code: 0,
+			signal: null,
+			stdout: Buffer.from(stdout),
+			stderr: Buffer.from(stderr),
+		}),
+});
 
 /**
  * The parts of a machine these read: its home, a realpath that maps `/work`

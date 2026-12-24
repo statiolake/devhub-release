@@ -3,6 +3,7 @@
  * first, and what each context may do.
  */
 
+import { ownSessionMeta } from "../../../model/ownSessions.js";
 import { sessionId } from "../../../model/ids.js";
 import { anAgentId } from "../../../model/ids.testKit.js";
 import { escalationState } from "../../../model/escalations.js";
@@ -63,35 +64,22 @@ describe("the session context: live first, its rules and its records", () => {
 		return { service, ports, a, b };
 	}
 
-	it("a stale DEVHUB_CONTEXT loses to the live binding", () => {
-		const { ports, a, b } = world();
+	it("is an open task's member while it is bound to one, and nothing in particular after", () => {
+		const { ports, b } = world();
 		ports.service.tasks.bindTask(b.id, [anAgentId("aaaa1111-0000")], "primary");
-		const stale = tellCaller(
-			"local\tw1\taaaa1111-0000",
-			THIS_MACHINE,
-			undefined,
-			`role=worker task=${String(a.id)}`,
-		);
-		expect(stale.context).toEqual({ role: "worker", task: a.id });
-		expect(new TellCall(ports, stale).sessionContext()).toMatchObject({
+		const caller = tellCaller("local\tw1\taaaa1111-0000", THIS_MACHINE);
+		expect(new TellCall(ports, caller).sessionContext()).toMatchObject({
 			role: "worker",
 			task: b.id,
 		});
-		// Bound to nothing: the hint is what there is.
 		ports.store.unbind(b.id, anAgentId("aaaa1111-0000"), ports.clock.now);
-		expect(new TellCall(ports, stale).sessionContext()).toEqual({
-			role: "worker",
-			task: a.id,
-		});
+		expect(new TellCall(ports, caller).sessionContext()).toBeUndefined();
 	});
 
 	it("a member is who an open task has: by its record, a terminal, a session gone on with; no other", () => {
 		const { ports, a } = world();
-		const who = (id: string, words = "") =>
-			new TellCall(
-				ports,
-				tellCaller(`local\tw1\t${id}`, THIS_MACHINE, undefined, words),
-			).who();
+		const who = (id: string) =>
+			new TellCall(ports, tellCaller(`local\tw1\t${id}`, THIS_MACHINE)).who();
 		const open = (...agents: Parameters<typeof agent>[0][]) => {
 			ports.spaces = ports.spaces.map((one) => ({
 				...one,
@@ -156,8 +144,20 @@ describe("the session context: live first, its rules and its records", () => {
 		const forgotten = tellCaller(
 			"local\tscratch-id\teeee5555-0000",
 			THIS_MACHINE,
-			undefined,
-			`role=handler task=${String(a.id)} delivery=fork-2`,
+		);
+		ports.spaces = ports.spaces.map((one) =>
+			one.id === "w1"
+				? {
+						...one,
+						agents: [
+							...one.agents,
+							agent({
+								id: anAgentId("eeee5555-0000"),
+								meta: ownSessionMeta("delivery", "bbbb2222-0000"),
+							}),
+						],
+					}
+				: one,
 		);
 		await expect(
 			viaSocket(service, ["task", "show", String(a.id)], forgotten),
@@ -165,7 +165,7 @@ describe("the session context: live first, its rules and its records", () => {
 		await expect(
 			viaSocket(service, ["task", "drop", String(a.id)], forgotten),
 		).rejects.toThrow(
-			/^このリーダーの番 \(fork-2\)は終わっています \(DevHub が再起動したか閉じました\)/u,
+			/^このリーダーの番は終わっています \(DevHub が再起動したか閉じました\)/u,
 		);
 		expect(ports.store.task(a.id)).toBeDefined();
 		// Bound to an open task, it is that task's worker: the live state wins.

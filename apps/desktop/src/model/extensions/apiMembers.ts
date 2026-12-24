@@ -44,8 +44,12 @@ export type ApiMemberKind =
  * and for the lists, what each item is read as (`arguments.ts`).
  */
 export type ArgumentKind =
-  /** The Workspace the member is of, by its id: the part's own, or any with `workspaces` (`workspaceIn`). */
+  /** The Workspace the member is of, by its id: the part's own, or any with `workspaces` (`workspaceRefusal`). */
   | "workspace"
+  /** A Workspace the part serves, by its id, and no other: its own, or for a `ui` part one it has a page open in. */
+  | "served"
+  /** An Agent, by its id, of a Workspace the part serves. */
+  | "agent"
   /** A file path or an id: logged as it is. */
   | "name"
   /** A URL: its origin alone. */
@@ -106,9 +110,9 @@ export const API_MEMBERS = {
   "pages.onOpen": m("register", "page"),
   "pages.show": main("call", "page", ["workspace"]),
   "frames.serve": m("call", null, ["name"]),
-  "agents.beside": main("call", "ui.read", ["name"]),
-  "agents.list": main("call", "ui.read", ["name"]),
-  "agents.send": main("call", "agents.send", ["name"]),
+  "agents.beside": main("call", "ui.read", ["served"]),
+  "agents.list": main("call", "ui.read", ["served"]),
+  "agents.send": main("call", "agents.send", ["agent"]),
   "agents.onDidChange": m("subscribe", "ui.read"),
   "links.handleFile": m("register", "links"),
   "links.open": main("call", "links.open", ["name"]),
@@ -123,7 +127,7 @@ export const API_MEMBERS = {
   "clipboard.write": main("call", "clipboard.write"),
   "clipboard.read": main("call", "clipboard.read"),
   "browser.open": main("call", "browser.open", ["origin"]),
-  "browser.pickElement": main("call", "browser.pick", ["name"]),
+  "browser.pickElement": main("call", "browser.pick", ["served"]),
   "host.readFile": m("call", "host.fs", ["name"]),
   "host.writeFile": m("call", "host.fs", ["name"]),
   "host.exec": m("call", "host.exec", ["program"]),

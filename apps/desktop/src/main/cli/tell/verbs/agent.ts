@@ -5,6 +5,10 @@
  * in `agentResume.ts`.
  */
 
+import { isPermission } from "../../../../model/conversationReadings.js";
+import { contextPercent } from "../../../../model/usage.js";
+import { openAgent } from "../agents.js";
+import { shortId } from "../../../../model/idNames.js";
 import { timeLength } from "../../../../model/amounts.js";
 import type { Agent } from "../../../../model/agent.js";
 import type {
@@ -13,7 +17,7 @@ import type {
 	TellAnswer,
 	TellWorkspace,
 } from "../ports.js";
-import { type TellConversation } from "../conversation.js";
+import { readableConversation } from "../conversation.js";
 import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { iso } from "../words/time.js";
@@ -128,7 +132,7 @@ async function listAgents(
 					);
 					return {
 						...row,
-						workspace: each.scratch ? "Scratch" : each.name,
+						workspace: each.name,
 						requests: state.requests?.open.length,
 						state,
 					};
@@ -180,10 +184,7 @@ async function rename(
 	const agent = call.agent(name);
 	if (to === undefined) await ports.resetAgentName(agent.id);
 	else await ports.renameAgent(agent.id, to);
-	const now = ports
-		.workspaces()
-		.flatMap((workspace) => workspace.agents)
-		.find((one) => one.id === agent.id);
+	const now = openAgent(ports, agent.id);
 	return {
 		message:
 			to === undefined
@@ -245,15 +246,7 @@ async function statusOf(
 	row: TellAgentRow,
 	workspace: TellWorkspace,
 ): Promise<TellAgentStatus> {
-	let conversation: TellConversation | undefined;
-	try {
-		conversation =
-			agent.presentation === "gui"
-				? await ports.conversation(agent.id)
-				: undefined;
-	} catch {
-		conversation = undefined;
-	}
+	const conversation = await readableConversation(ports, agent);
 	const now = clock.now();
 	const times = memory.times(agent.id);
 	const requests = conversation?.requests().map(requestView);
@@ -264,16 +257,9 @@ async function statusOf(
 	const tokens = usage?.contextTokens;
 	const window = usage?.contextWindow;
 	const bound = ports.orchestrator.members.taskOf(agent.id);
-	const task = bound && ports.orchestrator.board.taskWire(bound);
+	const task = bound && ports.orchestrator.board.taskRef(bound);
 	return {
-		task:
-			task === undefined
-				? null
-				: {
-						id: task.id,
-						title: task.title,
-						state: task.state,
-					},
+		task: task ?? null,
 		agentId: agent.id,
 		name: agent.name,
 		kind: row.kind,
@@ -286,7 +272,7 @@ async function statusOf(
 		profileModel: row.profileModel ?? null,
 		workspace: {
 			id: workspace.id,
-			name: workspace.scratch ? "Scratch" : workspace.name,
+			name: workspace.name,
 			root: workspace.root,
 		},
 		status: row.status,
@@ -302,7 +288,7 @@ async function statusOf(
 				? null
 				: {
 						questions: requests.filter((one) => one.answerable).length,
-						permissions: requests.filter((one) => !one.answerable).length,
+						permissions: requests.filter((one) => isPermission(one)).length,
 						open: requests.map(({ id, kind, answerable, text }) => ({
 							id,
 							kind,
@@ -320,15 +306,12 @@ async function statusOf(
 						cursor: entries.at(-1)?.id ?? null,
 					},
 		context:
-			tokens === undefined
+			usage === undefined || tokens === undefined
 				? null
 				: {
 						tokens,
 						window: window ?? null,
-						percent:
-							window === undefined || window === 0
-								? null
-								: Math.round((tokens / window) * 100),
+						percent: contextPercent(usage) ?? null,
 					},
 		promptCache:
 			cache === undefined
@@ -374,7 +357,7 @@ async function closeAgent(
 	name: string,
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
-	call.notSelf(agent, "stop");
+	call.notSelf(agent, notItself("stop"));
 	await permitOver(ports, call, [agent], agentClosing, "ends");
 	const { status } = ports.drawn(agent);
 	const stopped = await ports.closeAgent(agent.id);
@@ -389,6 +372,9 @@ async function closeAgent(
 	};
 }
 
+const notItself = (act: string) =>
+	`エージェントは自分自身を ${act} できません。マスターかほかのエージェントに頼んでください。`;
+
 const restarting = (names: string) => `エージェント${names}を再起動する`;
 
 async function restartAgent(
@@ -397,7 +383,7 @@ async function restartAgent(
 	name: string,
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
-	call.notSelf(agent, "restart");
+	call.notSelf(agent, notItself("restart"));
 	await permitOver(ports, call, [agent], restarting, "ends");
 	const { status } = ports.drawn(agent);
 	const { busy } = await ports.restartAgent(agent.id);
@@ -431,11 +417,11 @@ async function switchProfile(
 			profile,
 		});
 	const agent = call.agent(name);
-	call.notSelf(agent, "restart");
+	call.notSelf(agent, notItself("restart"));
 	await permitOver(ports, call, [agent], restarting, "ends");
 	const { status } = ports.drawn(agent);
 	const switched = await ports.switchProfile(agent.id, profile);
-	const handle = agent.id.slice(0, 8);
+	const handle = shortId(agent.id);
 	return {
 		message: [
 			`${agent.name} (${handle}) をプロファイル ${profile} で起動し直した`,

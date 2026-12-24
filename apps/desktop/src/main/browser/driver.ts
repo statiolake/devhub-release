@@ -38,6 +38,7 @@ import {
 	browserReach,
 	type AgentGrant,
 } from "../../model/grants.js";
+import { timeLength } from "../../model/amounts.js";
 import { act, type Doing } from "./agentAct.js";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -51,6 +52,7 @@ import {
 	dialogKindWords,
 	dialogModalLine,
 	dialogWaitingRefusal,
+	MAY_LEAVE_WORDS,
 	type PageDialog,
 } from "./pageDialogs.js";
 import { ANSWERS_A_FORM, readAgain } from "./guestCommands.js";
@@ -61,8 +63,7 @@ import {
 	listLogins,
 	type FillContext,
 } from "./loginFill.js";
-import { chooseOptions, fillElement } from "./pageFill.js";
-import { callOn } from "./pagePoint.js";
+import { chooseOptions, fillElement, setChecked } from "./pageFill.js";
 import {
 	clickElement,
 	dragElement,
@@ -71,6 +72,7 @@ import {
 	pageSnapshot,
 	pageText,
 	pressKey,
+	typeKeys,
 } from "./pageHands.js";
 import { capture, evaluate, goTo, reload } from "./pageActs.js";
 import { PageLog } from "./pageLog.js";
@@ -118,6 +120,9 @@ export interface DriverCaller {
 	 */
 	readonly gone?: AbortSignal;
 }
+
+/** How long `wait-for` looks for what it waits on. */
+const WAIT_FOR_MS = 30_000;
 
 // --------------------------------------------------------------- the driver
 
@@ -307,7 +312,13 @@ export class BrowserDriver {
 			async (doing) => {
 				if (command.verb === "ask") return this.ask(command.text, caller.gone);
 				if (command.verb === "run")
-					return runBrowserScript(this, this.browser, command, caller);
+					return runBrowserScript(
+						this,
+						this.browser,
+						command,
+						caller,
+						doing.unkept,
+					);
 				let tab: BrowserTab | undefined;
 				const before = new Set(this.browser.tabs().map((one) => one.id));
 				const answer = await this.untilDialog(
@@ -395,7 +406,7 @@ export class BrowserDriver {
 					command.url,
 					command.incognito,
 					command.background,
-					acting,
+					doing,
 					command.container,
 				);
 			case "tabs-select":
@@ -414,7 +425,7 @@ export class BrowserDriver {
 				throw new Error(`${command.verb} is answered by the browser host`);
 			case "navigate":
 				if (this.browser.tabs().length === 0 && command.tab === undefined) {
-					return this.newTab(command.url, false, false, acting);
+					return this.newTab(command.url, false, false, doing);
 				}
 				break;
 			default:
@@ -431,7 +442,7 @@ export class BrowserDriver {
 			// hand: a page is followed (`log`) before it takes a command.
 			const reason = tab.problem.reason;
 			if (command.verb !== "reload") throw crashedRefusal(reason);
-			if (!readAgain(tab.contents)) throw new Refusal(ANSWERS_A_FORM);
+			if (!(await readAgain(tab.contents))) throw new Refusal(ANSWERS_A_FORM);
 			return {
 				message: `### Result\nクラッシュしたタブのページ (${reason}) を読み込み直している。読み込み終えたら ('wait-for') スナップショットを取り直す。`,
 				data: { reloaded: true, crashed: reason },
@@ -449,7 +460,7 @@ export class BrowserDriver {
 			);
 			return this.answer(
 				tab,
-				`${dialogKindWords(answered.type)}${JSON.stringify(answered.message)} に${dialogAnswerWords(answered, command.accept, command.promptText)}。${answered.type === "beforeunload" && command.accept ? "1 分以内の次の移動 (同じ navigate をもう一度) は止められない。" : ""}`,
+				`${dialogKindWords(answered.type)}${JSON.stringify(answered.message)} に${dialogAnswerWords(answered, command.accept, command.promptText)}。${answered.type === "beforeunload" && command.accept ? MAY_LEAVE_WORDS : ""}`,
 				{ dialog: dialogData(answered), accepted: command.accept },
 			);
 		}
@@ -580,11 +591,8 @@ export class BrowserDriver {
 			}
 			case "type": {
 				const node = await nodeOf(client, command.ref);
-				if (command.slowly) {
-					await client.send("DOM.focus", { backendNodeId: node });
-					for (const char of command.text)
-						await pressKey(client, char === "\n" ? "Enter" : char);
-				} else
+				if (command.slowly) await typeKeys(client, node, command.text);
+				else
 					await fillElement(
 						client,
 						node,
@@ -609,7 +617,7 @@ export class BrowserDriver {
 					client,
 					node,
 					command.element ?? command.ref,
-					command.values,
+					command.values.map((value) => ({ value })),
 				);
 				return this.answer(
 					tab,
@@ -623,16 +631,11 @@ export class BrowserDriver {
 					if (field.type === "textbox" || field.type === "slider") {
 						await fillElement(client, node, field.name, field.value);
 					} else if (field.type === "combobox") {
-						await chooseOptions(client, node, field.name, [field.value]);
-					} else {
-						const want = field.value === "true";
-						const now = await callOn(
-							client.send,
-							node,
-							"function(){ return this.checked === true; }",
-						);
-						if (now !== want) await clickElement(client, node, field.name);
-					}
+						await chooseOptions(client, node, field.name, [
+							{ value: field.value },
+						]);
+					} else
+						await setChecked(client, node, field.name, field.value === "true");
 				}
 				return this.answer(
 					tab,
@@ -651,7 +654,7 @@ export class BrowserDriver {
 				if (command.time !== undefined) {
 					await new Promise((done) => setTimeout(done, command.time! * 1000));
 				}
-				const deadline = Date.now() + 30_000;
+				const deadline = Date.now() + WAIT_FOR_MS;
 				for (;;) {
 					// A page that crashed while this waited is said as one,
 					// not waited on: a command to it would never answer.
@@ -675,7 +678,7 @@ export class BrowserDriver {
 					if (loaded && appeared && gone) break;
 					if (Date.now() >= deadline)
 						throw new Refusal(
-							`30 秒待っても${!loaded ? "ページはまだ読み込み中" : command.text !== undefined && !appeared ? ` ${JSON.stringify(command.text)} はページにない` : ` ${JSON.stringify(command.textGone)} はページに残っている`}。`,
+							`${timeLength(WAIT_FOR_MS)}待っても${!loaded ? "ページはまだ読み込み中" : command.text !== undefined && !appeared ? ` ${JSON.stringify(command.text)} はページにない` : ` ${JSON.stringify(command.textGone)} はページに残っている`}。`,
 						);
 					await new Promise((done) => setTimeout(done, 100));
 				}
@@ -772,16 +775,17 @@ export class BrowserDriver {
 		url: string,
 		incognito: boolean,
 		background: boolean,
-		acting: (tab: BrowserTab) => void,
+		doing: Doing,
 		container?: string,
 	): Promise<DriverAnswer> {
 		const tab = await this.browser.openTab(url, {
 			disposition: background ? "background" : "foreground",
 			incognito,
 			...(container === undefined ? {} : { named: container }),
+			unkept: doing.unkept,
 		});
 		this.current = tab.id;
-		acting(tab);
+		doing.on(tab);
 		return this.answer(
 			tab,
 			// Its page has loaded by now, or failed to; said of the same moment

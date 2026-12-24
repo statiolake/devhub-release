@@ -1,6 +1,8 @@
 /**
  * A secret's value in main (`docs/secrets.md`): what the resolver returns
- * (`resolver.ts`), in a form that cannot be turned into text by mistake.
+ * (`resolver.ts`), and what the person types, pipes in or imports, from
+ * where main is given it, in a form that cannot be turned into text by
+ * mistake.
  *
  * Its only state is a `#private` field. Every road to text — `toString`, a
  * template literal (`Symbol.toPrimitive`), `JSON.stringify` (`toJSON`),
@@ -17,8 +19,8 @@
  * (`secretValue.test.ts`): the delivery to a program (`secretLaunch.ts`, and
  * `exec.ts` for `secrets exec`'s stdin), the
  * extension broker's `secrets.get` (`main/extensions/secrets.ts`), the
- * browser's fill of a login (`main/browser/loginFill.ts`) and ssh's askpass
- * and agent (`main/secrets/ssh/sshSecrets.ts`).
+ * browser's fill of a login (`main/browser/loginFill.ts`), ssh's askpass
+ * and agent (`main/secrets/ssh/`), and DevHub's store (`putSecret`).
  */
 
 import { inspect } from "node:util";
@@ -38,7 +40,9 @@ export type SecretReader =
 	 * For ssh (`main/secrets/ssh/sshSecrets.ts`): a password or passphrase
 	 * answered on ssh's pipe, or a private key read to sign in main.
 	 */
-	| "ssh";
+	| "ssh"
+	/** Written to DevHub's store, by `putSecret` alone. */
+	| "store";
 
 export class SecretValue {
 	readonly #value: string;
@@ -52,6 +56,11 @@ export class SecretValue {
 	/** How many characters it has: what the mask says, and nothing more. */
 	get length(): number {
 		return this.#value.length;
+	}
+
+	/** Whether `other` is the same value: asked without reading either. */
+	equals(other: SecretValue): boolean {
+		return this.#value === other.#value;
 	}
 
 	/** The value itself, for `reader`: the one way to read it. */

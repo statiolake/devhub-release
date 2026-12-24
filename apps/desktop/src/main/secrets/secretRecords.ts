@@ -20,6 +20,7 @@
 import { recordUnread, type FileSaid } from "../storage/fileSaid.js";
 import { drawnLine } from "../../model/notice.js";
 import { Refusal } from "../../model/refusal.js";
+import { parseDevhubRef, type DevhubRef } from "../../model/secretRef.js";
 import {
 	JsonShapeRefused,
 	readJsonFile,
@@ -51,6 +52,16 @@ export class RecordFields {
 		return said;
 	}
 
+	/** The reference of DevHub's store at `key`: what is none is no record of this file. */
+	devhubRef(key: string): DevhubRef {
+		const ref = parseDevhubRef(this.text(key));
+		if ("problem" in ref)
+			throw new JsonShapeRefused(
+				`項目の ${key} が DevHub の保存先の参照ではありません`,
+			);
+		return ref;
+	}
+
 	texts(key: string): readonly string[] {
 		const said = this.#fields?.[key];
 		if (
@@ -66,6 +77,8 @@ export interface SecretRecordsShape<T> {
 	/** The name the file has them under: `logins`. */
 	readonly under: string;
 	readonly decode: (fields: RecordFields) => T;
+	/** What `decode` reads: a record as the file has it. */
+	readonly encode: (record: T) => Readonly<Record<string, unknown>>;
 	/** What does not work while they cannot be read: whole sentences. */
 	readonly unread: string;
 	/** What to do once the file is moved away, for one that cannot be mended. */
@@ -108,7 +121,10 @@ export abstract class SecretRecords<T> {
 
 	/** The records as `next` makes them of what is there, on disk when this returns. */
 	protected change(next: (records: readonly T[]) => readonly T[]): void {
-		writeFileAtomic(this.path, this.#form.text(next(this.list())));
+		writeFileAtomic(
+			this.path,
+			this.#form.text(next(this.list()).map(this.#shape.encode)),
+		);
 	}
 
 	#read(): readonly T[] | Refusal {

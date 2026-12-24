@@ -6,6 +6,7 @@
  * in git: `u` undoes it.
  */
 
+import type { LineSpan } from "../lineSpans";
 import type { LineChange } from "../../../model/lineDiff";
 import type { ChangeContext } from "../context";
 import { changesIn, changesOr, putBack } from "../gitLines";
@@ -14,7 +15,7 @@ import { defineAction } from "../registry";
 /** Put back the changes that touch `spans`; fails, saying so, when none does. */
 export function putBackIn(
   ctx: ChangeContext,
-  spans: readonly { readonly start: number; readonly end: number }[],
+  spans: readonly LineSpan[],
 ): void {
   const changes = changesOr(ctx);
   if (changes === undefined) return;

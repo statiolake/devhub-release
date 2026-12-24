@@ -252,8 +252,8 @@ describe("[orchestrator] settings", () => {
         "gate_checker",
       ),
     ).toEqual({ kind: "unset" });
-    // The quick questions themselves read the purpose as configured.
-    expect(pickPurposeProfile(purposes, "quick_text")).toMatchObject({
+    // A quick question is one answer in text: its bare profiles are picked.
+    expect(pickPurposeProfile(working, "quick_text")).toMatchObject({
       profile: "luna-bare",
     });
   });

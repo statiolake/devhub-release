@@ -16,6 +16,7 @@
  * it as `<tag>-<sha256>.tgz`: it is what is delivered to hosts.
  */
 
+import { parseRepositoryName } from "../../model/github.js";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -25,7 +26,6 @@ import {
 	rmSync,
 } from "node:fs";
 import { join } from "node:path";
-import { EXTENSION_NAME } from "../../model/configTables/extensions.js";
 import {
 	manifestRefusal,
 	parseManifest,
@@ -170,7 +170,7 @@ export async function installExtension(
 	repository: string,
 	tag: string,
 ): Promise<InstalledVersion> {
-	if (!EXTENSION_NAME.test(repository)) {
+	if (parseRepositoryName(repository) === undefined) {
 		throw new InstallRefused(
 			`"${repository}" は owner/repo の形式ではありません`,
 			"invalid",

@@ -445,6 +445,56 @@ describe("what an Agent did to a tab's document", () => {
 		});
 	});
 
+	it("is of every host of the site, and of no stranger's under the same suffix", () => {
+		const sites = new SiteTouches();
+		sites.keep(["https://a.co.de", "https://a.glitch.me"], {
+			what: "x",
+			at: 1,
+		});
+		const touched = (url: string) =>
+			new DocumentGuard(
+				() => 0,
+				page(() => url, false, sites),
+			).touched();
+		expect(touched("https://b.co.de/")).toMatchObject({
+			asks: true,
+			site: "co.de",
+		});
+		expect(touched("https://b.glitch.me/")).toBeUndefined();
+		// A cookie of the suffix itself reaches them all.
+		sites.keep(["glitch.me"], { what: "y", at: 2 });
+		expect(touched("https://b.glitch.me/")).toEqual({
+			what: "y",
+			at: 2,
+			asks: true,
+		});
+	});
+
+	it("reads a touch kept under a name that is no site as the wider of the two", () => {
+		const kept: Record<string, TouchedSite> = {
+			"a.co.de": { what: "x", at: 1, origins: ["https://a.co.de"] },
+			"c.co.de": { what: "y", at: 2, origins: ["https://c.co.de"] },
+			"glitch.me": { what: "z", at: 3, origins: ["https://a.glitch.me"] },
+		};
+		const sites = new SiteTouches();
+		sites.rememberedIn({
+			touchedSites: () => ({ ...kept }),
+			keepTouchedSite: (site, touched) => {
+				if (touched === undefined) delete kept[site];
+				else kept[site] = touched;
+			},
+		});
+		expect(sites.of("b.co.de")).toEqual({
+			what: "x",
+			at: 1,
+			origins: ["https://a.co.de", "https://c.co.de"],
+		});
+		expect(sites.above("https://b.glitch.me")?.what).toBe("z");
+		expect(Object.keys(kept).sort()).toEqual(["co.de", "glitch.me"]);
+		expect(sites.cleared("co.de", 0)).toBe(true);
+		expect(Object.keys(kept)).toEqual(["glitch.me"]);
+	});
+
 	it("forgets a site once it was cleared, unless an Agent touched it meanwhile", () => {
 		const sites = new SiteTouches();
 		let at = "https://example.com/";

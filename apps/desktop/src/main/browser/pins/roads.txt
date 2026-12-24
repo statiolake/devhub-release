@@ -3,7 +3,11 @@ verb navigate <web>
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli navigate (https://app.example.com/b) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers {"tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
+    did: operated, Page.navigate https://app.example.com/b
+    log: cli navigate on the tab (https://app.example.com/b) ok (this run's only)
+  full / full + a secret filled in:
     answers {"tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
     did: operated, Page.navigate https://app.example.com/b
     log: cli navigate on the tab (https://app.example.com/b) ok
@@ -16,7 +20,11 @@ verb navigate <file>
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli navigate (file:///etc/hosts) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: cli navigate on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+  full / full + a secret filled in:
     refuses: file:///etc/hosts はエージェントが開けるページではない。
     did: operated
     log: cli navigate on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
@@ -29,7 +37,11 @@ verb snapshot
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli snapshot refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers {"tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
+    did: operated
+    log: cli snapshot on the tab ok (this run's only)
+  full / full + a secret filled in:
     answers {"tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
     did: operated
     log: cli snapshot on the tab ok
@@ -42,7 +54,11 @@ verb take-screenshot
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli take-screenshot refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {"image":"","type":"png","url":"https://app.example.com/a"}
+    did: operated, Page.captureScreenshot
+    log: cli take-screenshot on the tab ok (this run's only)
+  full:
     answers {"image":"","type":"png","url":"https://app.example.com/a"}
     did: operated, Page.captureScreenshot
     log: cli take-screenshot on the tab ok
@@ -59,7 +75,11 @@ verb evaluate
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli evaluate refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {"result":"written-on-the-page"}
+    did: operated, Runtime.evaluate
+    log: cli evaluate on the tab ok (this run's only)
+  full:
     answers {"result":"written-on-the-page"}
     did: operated, Runtime.evaluate
     log: cli evaluate on the tab ok
@@ -76,7 +96,11 @@ verb press-key
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli press-key (a) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers {"key":"a","tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
+    did: operated, a key
+    log: cli press-key on the tab (a) ok (this run's only)
+  full / full + a secret filled in:
     answers {"key":"a","tab":0,"url":"https://app.example.com/a","title":"","snapshot":""}
     did: operated, a key
     log: cli press-key on the tab (a) ok
@@ -111,7 +135,11 @@ verb tabs new <file>
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli tabs-new (file:///etc/hosts) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: nothing
+    log: cli tabs-new (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+  full / full + a secret filled in:
     refuses: file:///etc/hosts はエージェントが開けるページではない。
     did: nothing
     log: cli tabs-new (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
@@ -127,7 +155,7 @@ verb tabs new <web>
   private:
     answers {"incognito":true,"container":"1","tab":1,"url":"https://app.example.com/a","title":"","snapshot":""
     did: a tab opened in a secret one, operated
-    log: cli tabs-new on the tab (https://app.example.com/b) ok
+    log: cli tabs-new on the tab (https://app.example.com/b) ok (this run's only)
   full / full + a secret filled in:
     answers {"incognito":false,"container":"full","tab":1,"url":"https://app.example.com/a","title":"","snapshot
     did: a tab opened in the full session, operated
@@ -144,7 +172,7 @@ verb tabs new --container x
   private:
     answers {"incognito":true,"container":"x","tab":1,"url":"https://app.example.com/a","title":"","snapshot":""
     did: a tab opened in a secret one, operated
-    log: cli tabs-new on the tab (https://app.example.com/b) ok
+    log: cli tabs-new on the tab (https://app.example.com/b) ok (this run's only)
   full / full + a secret filled in:
     refuses: このエージェント（claude 1）には DevHub のブラウザの「プライベート」が許可されていません。
     did: nothing
@@ -175,7 +203,11 @@ verb tabs close
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli tabs-close refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers {"tabs":[]}
+    did: a tab closed
+    log: cli tabs-close on the tab ok (this run's only)
+  full / full + a secret filled in:
     answers {"tabs":[]}
     did: a tab closed
     log: cli tabs-close on the tab ok
@@ -188,7 +220,11 @@ verb console-messages
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli console-messages refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + the person has it / full + a secret filled in:
+  private:
+    answers {"messages":[]}
+    did: operated
+    log: cli console-messages on the tab ok (this run's only)
+  full / full + the person has it / full + a secret filled in:
     answers {"messages":[]}
     did: operated
     log: cli console-messages on the tab ok
@@ -197,7 +233,11 @@ verb logins
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli logins refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + the person has it / full + a secret filled in:
+  private:
+    refuses: このエージェント（claude 1）には「ログイン情報を入力する」の許可がないため、ログイン情報を入力しませんでした。
+    did: operated
+    log: cli logins on the tab refused: このエージェント（claude 1）には「ログイン情報を入力する」の許可がないため、ログイン情報を入力しませんでした。 (this run's only)
+  full / full + the person has it / full + a secret filled in:
     refuses: このエージェント（claude 1）には「ログイン情報を入力する」の許可がないため、ログイン情報を入力しませんでした。
     did: operated
     log: cli logins on the tab refused: このエージェント（claude 1）には「ログイン情報を入力する」の許可がないため、ログイン情報を入力しませんでした。
@@ -246,7 +286,12 @@ script goto <web>
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers null
+    did: operated, Page.navigate https://app.example.com/b
+    log: script goto on the tab (https://app.example.com/b) ok (this run's only)
+    log: cli run (stdin) ok (this run's only)
+  full / full + a secret filled in:
     answers null
     did: operated, Page.navigate https://app.example.com/b
     log: script goto on the tab (https://app.example.com/b) ok
@@ -260,7 +305,12 @@ script goto <file>
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: script goto on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+    log: cli run (stdin) failed: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+  full / full + a secret filled in:
     refuses: file:///etc/hosts はエージェントが開けるページではない。
     did: operated
     log: script goto on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
@@ -274,7 +324,12 @@ script newTab <file>
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: nothing
+    log: script newTab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+    log: cli run (stdin) failed: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+  full / full + a secret filled in:
     refuses: file:///etc/hosts はエージェントが開けるページではない。
     did: nothing
     log: script newTab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
@@ -291,8 +346,8 @@ script newTab <web>
   private:
     answers null
     did: a tab opened in a secret one, operated
-    log: script newTab on the tab (https://app.example.com/b) ok: あなたのプライベートコンテナ 1
-    log: cli run (stdin) ok
+    log: script newTab on the tab (https://app.example.com/b) ok: あなたのプライベートコンテナ 1 (this run's only)
+    log: cli run (stdin) ok (this run's only)
   full / full + a secret filled in:
     answers null
     did: a tab opened in the full session, operated
@@ -326,7 +381,12 @@ script evaluate
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers "written-on-the-page"
+    did: operated, Runtime.evaluate
+    log: script evaluate on the tab ok (this run's only)
+    log: cli run (stdin) ok (this run's only)
+  full:
     answers "written-on-the-page"
     did: operated, Runtime.evaluate
     log: script evaluate on the tab ok
@@ -345,7 +405,12 @@ script screenshot
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers ""
+    did: operated, Page.captureScreenshot
+    log: script screenshot on the tab ok (this run's only)
+    log: cli run (stdin) ok (this run's only)
+  full:
     answers ""
     did: operated, Page.captureScreenshot
     log: script screenshot on the tab ok
@@ -364,7 +429,11 @@ script title
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + the person has it / full + a secret filled in:
+  private:
+    answers ""
+    did: nothing
+    log: cli run (stdin) ok (this run's only)
+  full / full + the person has it / full + a secret filled in:
     answers ""
     did: nothing
     log: cli run (stdin) ok
@@ -373,7 +442,11 @@ script content
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + the person has it:
+  private:
+    answers "written-on-the-page"
+    did: nothing
+    log: cli run (stdin) ok (this run's only)
+  full / full + the person has it:
     answers "written-on-the-page"
     did: nothing
     log: cli run (stdin) ok
@@ -402,7 +475,12 @@ script close
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers null
+    did: operated, a tab closed
+    log: script close on the tab ok (this run's only)
+    log: cli run (stdin) ok (this run's only)
+  full / full + a secret filled in:
     answers null
     did: operated, a tab closed
     log: script close on the tab ok
@@ -416,7 +494,12 @@ script locator(xpath).fill
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    refuses: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+    did: operated
+    log: script locator.fill on the tab (locator('//input')) [18] failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。 (this run's only)
+    log: cli run (stdin) failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。 (this run's only)
+  full:
     refuses: "//input": DevHub のブラウザの locator() は CSS だけを取る。
     did: operated
     log: script locator.fill on the tab (locator('//input')) [18] failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。
@@ -435,7 +518,12 @@ script locator(xpath).textContent
     refuses: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cli run (stdin) refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + the person has it:
+  private:
+    refuses: "//input": DevHub のブラウザの locator() は CSS だけを取る。
+    did: nothing
+    log: script locator.textContent on the tab (locator('//input')) failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。 (this run's only)
+    log: cli run (stdin) failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。 (this run's only)
+  full / full + the person has it:
     refuses: "//input": DevHub のブラウザの locator() は CSS だけを取る。
     did: nothing
     log: script locator.textContent on the tab (locator('//input')) failed: "//input": DevHub のブラウザの locator() は CSS だけを取る。
@@ -450,7 +538,11 @@ cdp Runtime.evaluate
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {"result":{"value":"written-on-the-page"}}
+    did: operated, Runtime.evaluate
+    log: cdp Runtime.evaluate on the tab ok (this run's only)
+  full:
     answers {"result":{"value":"written-on-the-page"}}
     did: operated, Runtime.evaluate
     log: cdp Runtime.evaluate on the tab ok
@@ -467,7 +559,11 @@ cdp Runtime.evaluate <fails>
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    refuses: Cannot find context
+    did: operated, Runtime.evaluate
+    log: cdp Runtime.evaluate on the tab failed: Cannot find context (this run's only)
+  full:
     refuses: Cannot find context
     did: operated, Runtime.evaluate
     log: cdp Runtime.evaluate on the tab failed: Cannot find context
@@ -484,7 +580,11 @@ cdp Runtime.evaluate <Electron's world>
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    refuses: Runtime.evaluate は実行コンテキスト 2 には使えない。
+    did: operated
+    log: cdp Runtime.evaluate on the tab refused: Runtime.evaluate は実行コンテキスト 2 には使えない。 (this run's only)
+  full:
     refuses: Runtime.evaluate は実行コンテキスト 2 には使えない。
     did: operated
     log: cdp Runtime.evaluate on the tab refused: Runtime.evaluate は実行コンテキスト 2 には使えない。
@@ -501,7 +601,11 @@ cdp Page.captureScreenshot
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {"data":""}
+    did: operated, Page.captureScreenshot
+    log: cdp Page.captureScreenshot on the tab ok (this run's only)
+  full:
     answers {"data":""}
     did: operated, Page.captureScreenshot
     log: cdp Page.captureScreenshot on the tab ok
@@ -518,7 +622,11 @@ cdp Page.printToPDF
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {}
+    did: operated
+    log: cdp Page.printToPDF on the tab ok (this run's only)
+  full:
     answers {}
     did: operated
     log: cdp Page.printToPDF on the tab ok
@@ -535,7 +643,11 @@ cdp Accessibility.getFullAXTree
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {"nodes":[]}
+    did: operated
+    log: cdp Accessibility.getFullAXTree on the tab ok (this run's only)
+  full:
     answers {"nodes":[]}
     did: operated
     log: cdp Accessibility.getFullAXTree on the tab ok
@@ -552,7 +664,11 @@ cdp DOM.getDocument
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {}
+    did: operated, DOM.getDocument
+    log: cdp DOM.getDocument on the tab ok (this run's only)
+  full:
     answers {}
     did: operated, DOM.getDocument
     log: cdp DOM.getDocument on the tab ok
@@ -569,7 +685,11 @@ cdp Page.navigate <web>
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {}
+    did: operated, Page.navigate https://app.example.com/b
+    log: cdp Page.navigate on the tab (https://app.example.com/b) ok (this run's only)
+  full:
     answers {}
     did: operated, Page.navigate https://app.example.com/b
     log: cdp Page.navigate on the tab (https://app.example.com/b) ok
@@ -586,7 +706,11 @@ cdp Page.navigate <file>
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: cdp Page.navigate on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+  full:
     refuses: file:///etc/hosts はエージェントが開けるページではない。
     did: operated
     log: cdp Page.navigate on the tab (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
@@ -603,7 +727,11 @@ cdp Network.loadNetworkResource <file>
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: operated
+    log: cdp Network.loadNetworkResource on the tab refused: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+  full:
     refuses: file:///etc/hosts はエージェントが開けるページではない。
     did: operated
     log: cdp Network.loadNetworkResource on the tab refused: file:///etc/hosts はエージェントが開けるページではない。
@@ -620,7 +748,11 @@ cdp Input.insertText
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {}
+    did: operated, text put in
+    log: cdp Input.insertText on the tab [18] ok (this run's only)
+  full:
     answers {}
     did: operated, text put in
     log: cdp Input.insertText on the tab [18] ok
@@ -637,7 +769,11 @@ cdp DOM.setFileInputFiles <no list>
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    refuses: DOM.setFileInputFiles には files (パスのリスト) を渡す。
+    did: operated
+    log: cdp DOM.setFileInputFiles on the tab failed: DOM.setFileInputFiles には files (パスのリスト) を渡す。 (this run's only)
+  full:
     refuses: DOM.setFileInputFiles には files (パスのリスト) を渡す。
     did: operated
     log: cdp DOM.setFileInputFiles on the tab failed: DOM.setFileInputFiles には files (パスのリスト) を渡す。
@@ -654,7 +790,11 @@ cdp Page.crash
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    refuses: Page.crash は DevHub のブラウザでは使えない。
+    did: operated
+    log: cdp Page.crash on the tab refused: Page.crash は DevHub のブラウザでは使えない。 (this run's only)
+  full:
     refuses: Page.crash は DevHub のブラウザでは使えない。
     did: operated
     log: cdp Page.crash on the tab refused: Page.crash は DevHub のブラウザでは使えない。
@@ -671,7 +811,11 @@ cdp Page.bringToFront
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full:
+  private:
+    answers {}
+    did: operated
+    log: cdp Page.bringToFront on the tab ok (this run's only)
+  full:
     answers {}
     did: operated
     log: cdp Page.bringToFront on the tab ok
@@ -691,7 +835,7 @@ cdp Security.setIgnoreCertificateErrors
   private:
     answers {}
     did: operated, Security.setIgnoreCertificateErrors
-    log: cdp Security.setIgnoreCertificateErrors on the tab ok
+    log: cdp Security.setIgnoreCertificateErrors on the tab ok (this run's only)
   full:
     refuses: Security.setIgnoreCertificateErrors は、このタブでは使えない。
     did: nothing
@@ -712,7 +856,7 @@ cdp Target.createTarget <web>
   private:
     answers {"targetId":"T1"}
     did: a tab opened in a secret one, operated
-    log: cdp Target.createTarget on the tab (https://app.example.com/b) ok
+    log: cdp Target.createTarget on the tab (https://app.example.com/b) ok (this run's only)
   full / full + a secret filled in:
     answers {"targetId":"T1"}
     did: a tab opened in the full session, operated
@@ -726,7 +870,11 @@ cdp Target.createTarget <file>
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    refuses: file:///etc/hosts はエージェントが開けるページではない。
+    did: nothing
+    log: cdp Target.createTarget (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。 (this run's only)
+  full / full + a secret filled in:
     refuses: file:///etc/hosts はエージェントが開けるページではない。
     did: nothing
     log: cdp Target.createTarget (file:///etc/hosts) refused: file:///etc/hosts はエージェントが開けるページではない。
@@ -739,7 +887,11 @@ cdp Target.activateTarget
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers {}
+    did: nothing
+    log: cdp Target.activateTarget on the tab ok (this run's only)
+  full / full + a secret filled in:
     answers {}
     did: nothing
     log: cdp Target.activateTarget on the tab ok
@@ -752,7 +904,11 @@ cdp Target.closeTarget
     refuses: 403 このエージェント（claude 1）には DevHub のブラウザが許可されていません。
     did: nothing
     log: cdp connect refused: このエージェント（claude 1）には DevHub のブラウザが許可されていません。
-  private / full / full + a secret filled in:
+  private:
+    answers {"success":true}
+    did: a tab closed
+    log: cdp Target.closeTarget on the tab ok (this run's only)
+  full / full + a secret filled in:
     answers {"success":true}
     did: a tab closed
     log: cdp Target.closeTarget on the tab ok

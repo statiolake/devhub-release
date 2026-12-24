@@ -47,6 +47,7 @@ import { failureText } from "../../model/failure.js";
 import { Listeners } from "../../model/listeners.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import { posix } from "node:path";
+import { folderKey } from "../../model/location.js";
 import {
 	FILE_LAYERS,
 	fileLayer,
@@ -599,7 +600,7 @@ export class WorkspaceSettings {
 	}
 
 	static #placeKey(place: SettingsPlace): string {
-		return `${place.machine.id}\u0000${place.folder}`;
+		return folderKey(place.machine.id, place.folder);
 	}
 
 	/**
@@ -1056,7 +1057,7 @@ export class WorkspaceSettings {
 			};
 		}
 		if (place === undefined)
-			return { unknown: `${workspace} はもう開いていません` };
+			return { unknown: new WorkspaceNotOpen(workspace).message };
 		if (where === "machine")
 			return { folder: place.folder, machine: place.machine };
 		// A container's paths with no container known to take them through.
@@ -1341,7 +1342,9 @@ export class WorkspaceSettings {
 		if (!this.#told.has(workspace)) await this.read(workspace);
 		const place = await this.#ports.place(workspace);
 		if (place === undefined)
-			throw new WorkspaceNotOpen(workspace, `${key} を書き込みませんでした`);
+			throw new WorkspaceNotOpen(workspace, {
+				undone: `${key} を書き込みませんでした`,
+			});
 		// Its trust is of the folder written to.
 		this.#at(workspace, place);
 		const trust = await this.#trust(place);

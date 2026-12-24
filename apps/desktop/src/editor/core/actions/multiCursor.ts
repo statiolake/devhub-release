@@ -27,7 +27,8 @@ import { vimError } from "../../../model/vimErrors";
 import type { ChangeContext, AfterChange } from "../context";
 import { offMac, onMac } from "../entryKeys";
 import { defineAction } from "../registry";
-import { graphemes, keywordAt, wordPattern } from "../text";
+import { primarySelection, startOf, targetText } from "../targets";
+import { keywordAt, wordPattern } from "../text";
 import type { Cursor, Pos } from "../types";
 import { comparePos, order } from "../types";
 
@@ -43,25 +44,18 @@ interface Target {
 /** What `gb` looks for: the word under the primary, or its selected text. */
 function targetOf(ctx: ChangeContext): Target | undefined {
   const primary = ctx.cursors.cursors[ctx.cursors.primary];
-  if (ctx.mode === "visualBlock") return undefined;
-  if (ctx.mode === "visual" || ctx.mode === "visualLine") {
-    const [start, end] = order(primary.anchor, primary.head);
-    if (start.lineNumber !== end.lineNumber) return undefined;
-    const line = ctx.buffer.getLineContent(start.lineNumber);
-    if (ctx.mode === "visualLine") {
-      return line.length === 0
-        ? undefined
-        : {
-            text: line,
-            whole: false,
-            at: { lineNumber: start.lineNumber, column: 1 },
-          };
-    }
-    const last = graphemes(line).find((g) => g.index >= end.column - 1);
-    const stop =
-      last === undefined ? line.length : last.index + last.text.length;
-    const text = line.slice(start.column - 1, stop);
-    return text.length === 0 ? undefined : { text, whole: false, at: start };
+  const selection = primarySelection(ctx);
+  if (selection !== undefined) {
+    if (
+      selection.type === "block" ||
+      primary.anchor.lineNumber !== primary.head.lineNumber
+    )
+      return undefined;
+    // One line, without the line break `$` takes with it.
+    const [text] = targetText(ctx.buffer, selection);
+    return text.length === 0
+      ? undefined
+      : { text, whole: false, at: startOf(selection) };
   }
   const line = ctx.buffer.getLineContent(primary.head.lineNumber);
   const word = keywordAt(line, primary.head.column - 1);

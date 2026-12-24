@@ -2,6 +2,9 @@
  * What the app keeps from one `devhub --tell` to the next.
  */
 
+import { type AgentId } from "../../../model/ids.js";
+import type { EscalationId } from "../../../model/orchestrationIds.js";
+
 /** What one caller has read of one Agent: the acknowledgement `wait --any` reads. */
 export interface TellSeen {
 	/** The last entry `agent read` showed it. */
@@ -42,7 +45,7 @@ export class TellMemory {
 
 	observe(
 		agents: readonly {
-			readonly id: string;
+			readonly id: AgentId;
 			readonly status: string;
 			readonly activity: string | undefined;
 		}[],
@@ -79,21 +82,21 @@ export class TellMemory {
 
 	/** Since when `agentId` has been in its status, and its last change. */
 	times(
-		agentId: string,
+		agentId: AgentId,
 	): { readonly since: number; readonly activityAt: number } | undefined {
 		return this.#times.get(agentId);
 	}
 
-	readonly #answers = new Map<string, Set<number>>();
+	readonly #answers = new Map<string, Set<EscalationId>>();
 
 	/** Whether the caller has been shown escalation `id`'s answer. */
-	answerSeen(caller: string, id: number): boolean {
+	answerSeen(caller: string, id: EscalationId): boolean {
 		return this.#answers.get(caller)?.has(id) === true;
 	}
 
 	/** The caller has been shown escalation `id` (its answer, if it had one). */
-	markAnswerSeen(caller: string, id: number): void {
-		const ids = this.#answers.get(caller) ?? new Set<number>();
+	markAnswerSeen(caller: string, id: EscalationId): void {
+		const ids = this.#answers.get(caller) ?? new Set<EscalationId>();
 		this.#answers.set(caller, ids);
 		ids.add(id);
 	}

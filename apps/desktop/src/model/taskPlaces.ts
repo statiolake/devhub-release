@@ -34,6 +34,21 @@ export function workspaceOfTaskAgent(
 }
 
 /**
+ * The Workspace a task is worked in: that of its first Agent (oldest bound
+ * first) whose Workspace is open.
+ */
+export function workspaceOfTask(
+  agents: readonly Pick<TaskAgentWire, "agentId" | "workspaceId">[],
+  workspaces: readonly OpenWorkspace[],
+): WorkspaceId | undefined {
+  for (const agent of agents) {
+    const found = workspaceOfTaskAgent(agent, workspaces);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
  * The folders on this Mac a task's file paths are looked for in: each bound
  * Agent's own and its Workspace's, the latest Agent first, then
  * `orchestratorFolder` when none of them is in a Workspace on this Mac. Main

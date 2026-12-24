@@ -548,7 +548,7 @@ describe("agent read, long entries", () => {
 		);
 		const lines = answer.message.split("\n");
 		expect(lines).toContain(
-			`${"x".repeat(2000)}… (省略。全 12,340 文字: devhub --tell agent read aaaa1111-0000 --entry e4)`,
+			`${"x".repeat(1999)}… (省略。全 12,340 文字: devhub --tell agent read aaaa1111-0000 --entry e4)`,
 		);
 		expect(lines).toContain(
 			"[Bash] make test (completed) (省略。全 60 文字: devhub --tell agent read aaaa1111-0000 --entry e5)",
@@ -566,7 +566,7 @@ describe("agent read, long entries", () => {
 				{
 					id: "e4",
 					kind: "assistant",
-					text: `${"x".repeat(2000)}…`,
+					text: `${"x".repeat(1999)}…`,
 					truncated: true,
 					length: 12_340,
 				},
@@ -752,13 +752,13 @@ describe("no command line answers a permission prompt", () => {
 		expect(guard).toBeLessThan(question);
 		expect(question < permission || question > prompt).toBe(true);
 		// The permission prompt's: only the leader's, only past the person's
-		// own answer to the escalation raised for it.
+		// own answer to the escalation raised for it (`promptAnswered`, whose
+		// rule `escalationRules.test.ts` pins).
 		const body = source.slice(permission, prompt);
 		expect(body).toContain('call.who() !== "leader"');
-		expect(body).toContain("one.answer?.by === undefined");
-		expect(body).toContain('escalationState(one) === "answered"');
-		expect(body).toContain('one.condition?.kind === "permission"');
-		expect(body).toContain("one.condition.marks === marks");
+		expect(body).toContain("const answered = promptAnswered(");
+		expect(body).toContain("permissionMarks(agent.id, request.id)");
+		expect(body).toMatch(/if \(answered === undefined\)\s+throw new Refusal/u);
 	});
 
 	it("has no command-line command that answers a request", () => {

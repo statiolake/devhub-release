@@ -6,10 +6,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MuxClient } from "./debuggerMux.js";
 import {
+	CHECKED,
 	CHOOSE_OPTIONS,
 	chooseOptions,
 	fillElement,
+	setChecked,
 	TAKE_VALUE,
+	type Chosen,
+	type WantedOption,
 } from "./pageFill.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
@@ -19,8 +23,11 @@ const takeValue = new Function(`return (${TAKE_VALUE})`)() as (
 ) => string;
 const chooseIn = new Function(`return (${CHOOSE_OPTIONS})`)() as (
 	this: Element,
-	wanted: readonly string[],
-) => string;
+	wanted: readonly WantedOption[],
+) => Chosen;
+const checked = new Function(`return (${CHECKED})`)() as (
+	element: Element,
+) => boolean | null;
 
 /** The document's one field, and the events it hears. */
 const field = <T extends HTMLElement>(html: string) => {
@@ -30,6 +37,20 @@ const field = <T extends HTMLElement>(html: string) => {
 	for (const type of ["input", "change"])
 		element.addEventListener(type, () => heard.push(type));
 	return { element, heard };
+};
+
+/** A page whose field answers `value`, and what it was sent after. */
+const answering = (value: unknown) => {
+	const send = vi.fn(async (method: string) =>
+		method === "DOM.resolveNode"
+			? { object: { objectId: "1" } }
+			: { result: { value } },
+	);
+	const typed = () =>
+		send.mock.calls
+			.map(([method]) => method)
+			.filter((method) => method.startsWith("Input."));
+	return { client: fakeOf<MuxClient>("MuxClient", { send }), typed };
 };
 
 describe("a field given a value", () => {
@@ -69,18 +90,28 @@ describe("a choice in a select", () => {
 	const SELECT =
 		'<select><option value="a">Apple</option><option value="b">Berry</option></select>';
 
-	it("is by value or by label", () => {
+	it("is by value, by what is read on it or by its place, and answers the values chosen", () => {
 		const { element, heard } = field<HTMLSelectElement>(SELECT);
-		expect(chooseIn.call(element, ["Berry"])).toBe("");
+		expect(chooseIn.call(element, [{ value: "Berry" }])).toEqual({
+			values: ["b"],
+		});
 		expect(element.value).toBe("b");
 		expect(heard).toEqual(["input", "change"]);
-		expect(chooseIn.call(element, ["a"])).toBe("");
-		expect(element.value).toBe("a");
+		for (const [wanted, value] of [
+			[{ value: "a" }, "a"],
+			[{ label: "Berry" }, "b"],
+			[{ index: 0 }, "a"],
+		] as const) {
+			expect(chooseIn.call(element, [wanted])).toEqual({ values: [value] });
+			expect(element.value).toBe(value);
+		}
 	});
 
 	it("that is not there changes nothing, and names those that are", () => {
 		const { element, heard } = field<HTMLSelectElement>(SELECT);
-		const why = chooseIn.call(element, ["Cherry"]);
+		const why = JSON.stringify(
+			chooseIn.call(element, [{ value: "Cherry" }]),
+		).replaceAll("\\", "");
 		expect(why).toContain('"Cherry" はない');
 		expect(why).toContain('"Apple", "Berry"');
 		expect(element.value).toBe("a");
@@ -89,25 +120,42 @@ describe("a choice in a select", () => {
 
 	it("is refused of anything else", () => {
 		const { element } = field("<div></div>");
-		expect(chooseIn.call(element, ["a"])).toContain("ではない");
+		expect(chooseIn.call(element, [{ value: "a" }])).toEqual({
+			refused: expect.stringContaining("ではない") as string,
+		});
+	});
+});
+
+describe("whether a box is checked", () => {
+	it("is the browser's own word of a checkbox or a radio button, and aria-checked's of any other", () => {
+		for (const [html, is] of [
+			['<input type="checkbox" checked>', true],
+			['<input type="checkbox" aria-checked="true">', false],
+			['<input type="radio" checked>', true],
+			['<div role="switch" aria-checked="true"></div>', true],
+			['<div role="checkbox" aria-checked="mixed"></div>', false],
+			["<div></div>", null],
+			["<input>", null],
+		] as const)
+			expect(checked(field(html).element), html).toBe(is);
+	});
+
+	it("is left alone when it is so already, whoever draws the box, and is refused of what is no box", async () => {
+		for (const [value, want] of [
+			[true, true],
+			[false, false],
+		] as const) {
+			const box = answering(value);
+			await setChecked(box.client, 7, "News", want);
+			expect(box.typed()).toEqual([]);
+		}
+		await expect(
+			setChecked(answering(null).client, 7, "News", true),
+		).rejects.toThrow("News はチェックボックスでもラジオボタンでもない");
 	});
 });
 
 describe("what the field answers", () => {
-	/** A page whose field answers `value`, and what it was sent after. */
-	const answering = (value: string) => {
-		const send = vi.fn(async (method: string) =>
-			method === "DOM.resolveNode"
-				? { object: { objectId: "1" } }
-				: { result: { value } },
-		);
-		const typed = () =>
-			send.mock.calls
-				.map(([method]) => method)
-				.filter((method) => method.startsWith("Input."));
-		return { client: fakeOf<MuxClient>("MuxClient", { send }), typed };
-	};
-
 	it("is typed over, left as set, or a refusal by the field's name", async () => {
 		const text = answering("type");
 		await fillElement(text.client, 7, "Name", "x");
@@ -121,7 +169,9 @@ describe("what the field answers", () => {
 		);
 		expect(no.typed()).toEqual([]);
 		await expect(
-			chooseOptions(answering("はない").client, 7, "Fruit", ["Cherry"]),
+			chooseOptions(answering({ refused: "はない" }).client, 7, "Fruit", [
+				{ value: "Cherry" },
+			]),
 		).rejects.toThrow("Fruit: はない");
 	});
 });

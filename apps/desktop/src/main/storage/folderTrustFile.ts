@@ -3,10 +3,16 @@
  * (`trust/folderTrust.ts`), read and written. The shapes in it are known here
  * alone; what is handed on is the grants themselves.
  *
- * It is version 3. What the earlier versions remembered is not honored any
+ * What a server was trusted as is stored as far as it may be shown
+ * (`masked`), and read so again: a value written when less counted as a secret
+ * is masked as the file is read, and the file written back without it.
+ *
+ * It is version 4. Version 3 keyed a server by how much of its values was
+ * shown; its servers are keyed anew by the same values, and nobody is asked
+ * about one again. What the earlier versions remembered is not honored any
  * more: a version-1 folder grant (a folder `granted-before`, settled or not), a
  * version-2 approval of a folder's whole MCP and hook configuration, and one
- * still kept unexpanded in a version-3 file (`legacyConfigs`) are dropped as
+ * still kept unexpanded in a version-3 file (`legacyConfigs`), are dropped as
  * the file is read, each with a line naming its folder (`dropped`), and the
  * file is written back without them: that folder is asked about again at its
  * next open, the safe direction.
@@ -24,12 +30,13 @@ import {
 	type TrustUnitWire,
 } from "../../ipc/trust.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
+import { identityKey, masked } from "../trust/mcpIdentity.js";
 import type { FileSaid } from "./fileSaid.js";
 import { JsonShapeRefused, readJsonFile, refuseNewer } from "./jsonFile.js";
 import { isMachineId } from "../../model/machineId.js";
 import { machineWhere } from "../../model/machineName.js";
 
-const VERSION = 3;
+const VERSION = 4;
 
 /** What the file holds. */
 export interface TrustRemembered {
@@ -38,7 +45,11 @@ export interface TrustRemembered {
 	readonly salt: string;
 }
 
-/** What a unit is remembered by. */
+/**
+ * What a unit is remembered by. Its path is the real one, as the machine told
+ * it (`folderIdentity.ts`), and is compared as it is: settled as text
+ * (`folderKey`), a path nobody was asked about could be found trusted.
+ */
 export function unitKey(unit: TrustUnitWire): string {
 	switch (unit.kind) {
 		case "repository":
@@ -62,7 +73,7 @@ function nothingRemembered(): TrustRemembered {
 /**
  * What is remembered at `path`, nothing when there is no file yet. What an
  * earlier version remembered is dropped, one line each in `dropped` for the
- * caller to log, and the file is written back as version 3 at once. A file that
+ * caller to log, and the file is written back at once. A file that
  * does not read is moved aside to `<path>.corrupt`, a newer DevHub's left as it
  * is and nothing remembered over it, and everything is asked
  * again; `refused` says so, for the caller to tell the person.
@@ -151,9 +162,10 @@ function decode(value: unknown): Decoded {
 			rewrite: true,
 		};
 	}
-	if (body["version"] !== VERSION) {
+	const { version } = body;
+	if (version !== 3 && version !== VERSION) {
 		throw new JsonShapeRefused(
-			`it is not a version 1, 2 or ${String(VERSION)} folder-trust file`,
+			`it is not a version 1, 2, 3 or ${String(VERSION)} folder-trust file`,
 		);
 	}
 	const { units, servers, legacyConfigs, salt } = body;
@@ -171,14 +183,18 @@ function decode(value: unknown): Decoded {
 		...kept.dropped,
 		...((legacyConfigs ?? []) as unknown[]).map(droppedApproval),
 	];
+	const read = (servers as unknown[]).map((entry, index) =>
+		serverGrant(entry, index, salt, version === 3),
+	);
 	return {
-		grants: [
-			...kept.units.map(unitGrant),
-			...(servers as unknown[]).map(serverGrant),
-		],
+		grants: [...kept.units.map(unitGrant), ...read.map(({ grant }) => grant)],
 		salt,
 		dropped,
-		rewrite: dropped.length > 0 || legacyConfigs !== undefined,
+		rewrite:
+			version !== VERSION ||
+			dropped.length > 0 ||
+			legacyConfigs !== undefined ||
+			read.some(({ rewrite }) => rewrite),
 	};
 }
 
@@ -294,10 +310,19 @@ function unitGrant(entry: unknown): MachineGrantWire {
 	};
 }
 
-function serverGrant(entry: unknown): MachineGrantWire {
+/** One server's grant, its values masked; `rewrite`: they were not. `keyedAnew`: the key it has is version 3's. */
+function serverGrant(
+	entry: unknown,
+	index: number,
+	salt: string,
+	keyedAnew: boolean,
+): { readonly grant: MachineGrantWire; readonly rewrite: boolean } {
 	const grant = entry as Record<string, unknown> | null;
+	// Which it is, never what it says: it may hold a value nobody masked.
 	const refused = () =>
-		new JsonShapeRefused(`${JSON.stringify(entry)} is not an MCP server grant`);
+		new JsonShapeRefused(
+			`the entry ${String(index + 1)} of its servers is not an MCP server grant`,
+		);
 	if (
 		typeof grant !== "object" ||
 		grant === null ||
@@ -311,11 +336,19 @@ function serverGrant(entry: unknown): MachineGrantWire {
 	} catch {
 		throw refused();
 	}
+	const machine = grant["machine"];
+	const key = keyedAnew
+		? identityKey(machine, server.identity, salt)
+		: grant["key"];
+	const identity = masked(server.identity, salt);
 	return {
-		kind: "mcp-server",
-		id: serverId(grant["machine"], grant["key"]),
-		machine: grant["machine"],
-		server,
-		grantedAt: grantedAtOf(grant["grantedAt"]),
+		grant: {
+			kind: "mcp-server",
+			id: serverId(machine, key),
+			machine,
+			server: { ...server, identity },
+			grantedAt: grantedAtOf(grant["grantedAt"]),
+		},
+		rewrite: JSON.stringify(identity) !== JSON.stringify(server.identity),
 	};
 }

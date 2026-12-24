@@ -4,7 +4,6 @@
  * second time.
  */
 
-import type { AgentLastTurn } from "./agentReading.js";
 import { toolCallLine } from "./toolCallWords.js";
 import {
   type AssistantEntry,
@@ -256,15 +255,15 @@ export function canStop(transcript: Transcript): boolean {
  * usage limit, until anything moves the conversation on (`limitStop`); no
  * credit, or its program gone, until the next turn starts.
  */
-export function stoppedAt(transcript: Transcript): AgentLastTurn["stopped"] {
+export function stoppedAt(transcript: Transcript) {
   const limit = limitStop(transcript);
-  if (limit !== undefined) return { kind: "limit", ...limit };
+  if (limit !== undefined) return { kind: "limit" as const, ...limit };
   const end = standingEnd(transcript);
   switch (end?.stopped?.kind) {
     case "credit":
-      return { kind: "credit", entry: end.id };
+      return { kind: "credit" as const, entry: end.id };
     case "cut":
-      return { kind: "cut" };
+      return { kind: "cut" as const };
     default:
       return undefined;
   }
@@ -403,23 +402,36 @@ function actLines(
   }
 }
 
-/**
- * The first open request that is a permission prompt — a tool call, a
- * command or a file change; never a question or an MCP form.
- */
+/** Which requests are permission prompts: never a question or an MCP form. */
+const PERMISSIONS = {
+  tool: true,
+  command: true,
+  "file-change": true,
+  question: false,
+  elicitation: false,
+} as const satisfies Readonly<Record<RequestSubject["kind"], boolean>>;
+
+type PermissionKind = {
+  [Kind in RequestSubject["kind"]]: (typeof PERMISSIONS)[Kind] extends true
+    ? Kind
+    : never;
+}[RequestSubject["kind"]];
+
+/** Whether what is asked is a permission. */
+export function isPermission<
+  Asked extends { readonly kind: RequestSubject["kind"] },
+>(asked: Asked): asked is Asked & { readonly kind: PermissionKind } {
+  return PERMISSIONS[asked.kind];
+}
+
+/** The first open request that is a permission prompt. */
 export function permissionAsk(
   transcript: Pick<Transcript, "requests">,
 ): PermissionAsk | undefined {
-  const request = transcript.requests.find(
-    (one) =>
-      one.subject.kind === "tool" ||
-      one.subject.kind === "command" ||
-      one.subject.kind === "file-change",
-  );
+  const request = transcript.requests.find((one) => isPermission(one.subject));
   if (request === undefined) return undefined;
   const { subject } = request;
-  if (subject.kind === "question" || subject.kind === "elicitation")
-    return undefined;
+  if (!isPermission(subject)) return undefined;
   const lines = [
     ...actLines(subject),
     ...(subject.notes ?? []).map((note) => `${note.text}${note.path ?? ""}`),

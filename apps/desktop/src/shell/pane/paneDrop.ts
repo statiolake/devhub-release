@@ -9,7 +9,7 @@
  */
 
 import type { PageId } from "../../model/pageId";
-import { DIRECTION_WORDS } from "../../model/layoutTree";
+import { DIRECTION_WORDS } from "../../model/layoutPlaces";
 import { joinTab, LayoutRefusal, move, unitOf } from "../../model/layoutTree";
 import { layOutPixels, type LayoutDirection } from "../../model/layoutPlaces";
 import {

@@ -6,6 +6,7 @@
  * `webConversations.test.ts`'s.
  */
 
+import type { WorkspacePickerEvent } from "../../ipc/workspaceOpening.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { InvariantViolation } from "../../model/invariant.js";
@@ -15,6 +16,7 @@ import { PHONE_EDIT_CALLS } from "../../ipc/conversation.js";
 import { PHONE_PAGE_CALLS } from "../../ipc/webWire.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
 import type { PhoneParts } from "./phoneParts.js";
+import type { Config } from "../../model/config.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
 const ports: { readonly port1: object; readonly port2: object }[] = [];
@@ -59,6 +61,7 @@ function answered(parts: Partial<PhoneParts> = {}) {
 				onRestarted: () => undefined,
 			},
 			drafts: { forPage: async () => "" },
+			config: () => fakeOf<Config>("Config", { workspace_sources: [] }),
 			...parts,
 		},
 	);
@@ -66,6 +69,14 @@ function answered(parts: Partial<PhoneParts> = {}) {
 }
 
 describe("what a phone's calls run", () => {
+	it("answers a search with all of its run, a newer one ending the one before", async () => {
+		const { own } = answered();
+		const find = own.get(PHONE_PAGE_CALLS.findWorkspaces.channel);
+		const events = (await find?.(null, "")) as WorkspacePickerEvent[];
+		expect(events[0]).toMatchObject({ kind: "started", sourceCount: 0 });
+		expect(events.at(-1)).toMatchObject({ kind: "completed" });
+	});
+
 	it("is what the window's page is answered with, and a channel nothing answers is a defect", () => {
 		expect(() => answered().given.handler("devhub:no-such-channel")).toThrow(
 			InvariantViolation,

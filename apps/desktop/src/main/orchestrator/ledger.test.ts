@@ -17,6 +17,7 @@ import {
 	withPulls,
 	world,
 	issue,
+	issueAt,
 	ISSUE_9_ELSEWHERE,
 	BODY,
 	H,
@@ -133,8 +134,13 @@ describe("the invariant", () => {
 		expect(wire.cardsHold).toBe("担当が他の人");
 		expect(taskStateWords(wire.state)).toBe("待機 (担当が他の人)");
 		expect(wire.workflow).toMatchObject({
-			name: "担当が他の人",
-			work: "paused",
+			reading: {
+				kind: "matched",
+				state: {
+					name: "担当が他の人",
+					work: "paused",
+				},
+			},
 		});
 		// The card itself is open: nothing of it says whose it is.
 		expect(wire.issue?.state).toBe("open");
@@ -172,8 +178,13 @@ describe("the invariant", () => {
 				expect(wire.issue?.state).toBe("open");
 				if (workflows !== undefined)
 					expect(wire.workflow).toMatchObject({
-						name: "work",
-						work: "active",
+						reading: {
+							kind: "matched",
+							state: {
+								name: "work",
+								work: "active",
+							},
+						},
 					});
 			}
 	});
@@ -202,7 +213,7 @@ describe("the invariant", () => {
 		run.later(61_000);
 		run.later(61_000);
 		const wire = run.service.board.taskWire(run.store.task(task.id)!);
-		expect(wire.workflow).toMatchObject({ status: "unmatched" });
+		expect(wire.workflow).toMatchObject({ reading: { kind: "unmatched" } });
 		expect(wire.cardsHold).toBeUndefined();
 		expect(noticesOf(run, task.id).map((one) => one.kind)).toContain(
 			"workflow_unmatched",
@@ -222,7 +233,7 @@ describe("the invariant", () => {
 				[PR],
 			);
 			run.invariant.items = [
-				issue({ ...knownItem(ISSUE1) }),
+				issueAt(ISSUE1),
 				knownItem(PR, {
 					title: "決済",
 					assignedToMe: true,
@@ -456,7 +467,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 		);
 		const cards = (checks: "passing" | "failing") => {
 			run.invariant.items = [
-				issue({ ...knownItem(ISSUE1), title: "API整理" }),
+				issueAt(ISSUE1, { title: "API整理" }),
 				knownItem(PR, {
 					title: "決済",
 					assignedToMe: true,

@@ -22,7 +22,8 @@
 import { failureText } from "../../model/failure.js";
 import type { JsonValue } from "../../model/jsonValue.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import { refused, type Caller, type Service } from "./access.js";
+import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import type { Service } from "./access.js";
 import type { Subscriptions } from "./subscriptions.js";
 
 /** What the served directories need of the broker. */

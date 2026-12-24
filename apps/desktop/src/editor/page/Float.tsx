@@ -150,7 +150,7 @@ export function Float({
   >(undefined);
   const keys = useRef<FloatKeyState>(FLOAT_KEYS_START);
   const layout = useMemo(() => new BaseKeys(), []);
-  const actions = useMemo(() => markdownActions(ports, "a float"), [ports]);
+  const actions = useMemo(() => markdownActions(ports, "フロート"), [ports]);
   // A path in a float links nothing (see the top).
   const links = useMemo(
     () =>

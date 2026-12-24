@@ -22,11 +22,10 @@
  */
 
 import { isWebAddress } from "../../model/outsideLinks.js";
+import { siteOf } from "../../model/site.js";
 import { meantForSsh, sshLoginHost, sshOrigin } from "../../model/sshLogin.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { createHash } from "node:crypto";
-
-import { getDomain } from "tldts";
 
 import {
 	devhubRef,
@@ -36,14 +35,15 @@ import {
 	type DevhubRef,
 	namespaceOf,
 } from "../../model/secretRef.js";
-import type { SecretStore } from "./secretStore.js";
+import { storeSecret, type SecretStore } from "./secretStore.js";
 import { SecretRecords } from "./secretRecords.js";
+import type { SecretValue } from "./secretValue.js";
 import { Refusal } from "../../model/refusal.js";
 
 /** One entry of DevHub's own: nothing in it is secret. */
 export interface LoginRecord {
 	/** Where its password is: `devhub://<namespace>/<name>`. */
-	readonly ref: string;
+	readonly ref: DevhubRef;
 	/** The origins it is for: `https://console.example.test`. */
 	readonly origins: readonly string[];
 	/** The user id the form takes: `alice@example.test`. */
@@ -51,6 +51,9 @@ export interface LoginRecord {
 	/** What the Agent chooses it by: `"admin test user"`. */
 	readonly hints: readonly string[];
 }
+
+/** An entry as it is given to be kept, its reference still text (`checkRecord`). */
+export type LoginEntry = Omit<LoginRecord, "ref"> & { readonly ref: string };
 
 /** An origin as written, or why it is not one. */
 export function parseLoginOrigin(
@@ -92,16 +95,6 @@ export type OriginMatch =
 	/** The same site, but an `http:` page for an `https:` item: never filled. */
 	| "insecure";
 
-/** The registrable domain of a host; none for an IP address, `localhost` or a bare suffix. */
-function registrable(hostname: string): string | undefined {
-	return (
-		getDomain(hostname, {
-			allowPrivateDomains: true,
-			validateHostname: false,
-		}) ?? undefined
-	);
-}
-
 /** Whether, and how, the item for `itemOrigin` is a login of the page at `pageUrl`. */
 export function matchOrigin(
 	itemOrigin: string,
@@ -126,11 +119,7 @@ export function matchOrigin(
 	}
 	if (!isWebAddress(page)) return undefined;
 	if (page.origin === item.origin) return "exact";
-	const pageDomain = registrable(page.hostname);
-	const sameSite =
-		page.hostname === item.hostname ||
-		(pageDomain !== undefined && pageDomain === registrable(item.hostname));
-	if (!sameSite) return undefined;
+	if (siteOf(page.hostname) !== siteOf(item.hostname)) return undefined;
 	if (item.protocol === "https:" && page.protocol === "http:")
 		return "insecure";
 	// An exact host on another port is another site: only the origin names it.
@@ -190,30 +179,31 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 			{
 				under: "logins",
 				decode: (fields) => ({
-					ref: fields.text("ref"),
+					ref: fields.devhubRef("ref"),
 					origins: fields.texts("origins"),
 					user: fields.text("user"),
 					hints: fields.texts("hints"),
 				}),
 				unread: `これは、DevHub に登録したログイン情報がどのサイトのどのユーザーのものかの記録です。ファイルには手を付けていません。読めるようになるまで、登録したログイン情報は使えず、追加も変更も削除もできません。パスワードは保存先に残っています。`,
 				anew: `${SECRETS_PAGE}でログインを登録し直してください。`,
+				encode: (record) => ({ ...record, ref: record.ref.uri }),
 			},
 			onUnread,
 		);
 	}
 
-	/** The record whose password is at `ref`. */
-	find(ref: string): LoginRecord | undefined {
-		return this.list().find((one) => one.ref === ref);
+	/** The record whose password is at `uri`. */
+	find(uri: string): LoginRecord | undefined {
+		return this.list().find((one) => one.ref.uri === uri);
 	}
 
 	/** Add a record; refused when its reference already has one. The record as written. */
-	add(record: LoginRecord): LoginRecord {
-		const checked = checkRecord(record);
+	add(entry: LoginEntry): LoginRecord {
+		const checked = checkRecord(entry);
 		this.change((all) => {
-			if (all.some((one) => one.ref === checked.ref))
+			if (all.some((one) => one.ref.uri === checked.ref.uri))
 				throw new Refusal(
-					`${record.ref} のログイン情報はもうあります。変えるなら \`devhub --tell secrets logins edit ${record.ref} …\` を使ってください。`,
+					`${entry.ref} のログイン情報はもうあります。変えるなら \`devhub --tell secrets logins edit ${entry.ref} …\` を使ってください。`,
 				);
 			return [...all, checked];
 		});
@@ -221,27 +211,29 @@ export class LoginBook extends SecretRecords<LoginRecord> {
 	}
 
 	/** Change a record; refused when there is none. The record as it is now. */
-	edit(ref: string, change: LoginChange): LoginRecord {
-		const there = this.find(ref);
+	edit(uri: string, change: LoginChange): LoginRecord {
+		const there = this.find(uri);
 		if (there === undefined)
 			throw new Refusal(
-				`${ref} のログイン情報はありません。\`devhub --tell secrets logins list\` で一覧を見てください。`,
+				`${uri} のログイン情報はありません。\`devhub --tell secrets logins list\` で一覧を見てください。`,
 			);
-		const changed = checkRecord({ ...there, ...change });
-		this.change((all) => all.map((one) => (one.ref === ref ? changed : one)));
+		const changed = checkRecord({ ...there, ...change, ref: uri });
+		this.change((all) =>
+			all.map((one) => (one.ref.uri === uri ? changed : one)),
+		);
 		return changed;
 	}
 
 	/** Remove a record: whether there was one. */
-	remove(ref: string): boolean {
-		if (this.find(ref) === undefined) return false;
-		this.change((all) => all.filter((one) => one.ref !== ref));
+	remove(uri: string): boolean {
+		if (this.find(uri) === undefined) return false;
+		this.change((all) => all.filter((one) => one.ref.uri !== uri));
 		return true;
 	}
 }
 
 /** A record's reference, origins and user id checked; its origins normalized. */
-export function checkRecord(record: LoginRecord): LoginRecord {
+export function checkRecord(record: LoginEntry): LoginRecord {
 	const ref = parseDevhubRef(record.ref);
 	if ("problem" in ref) throw new Refusal(ref.problem);
 	const reserved = reservedRefProblem(ref);
@@ -260,17 +252,11 @@ export function checkRecord(record: LoginRecord): LoginRecord {
 			`${record.ref} のユーザー ID が空です。--user alice@example.test のように付けてください。`,
 		);
 	return {
-		ref: ref.uri,
+		ref,
 		origins: [...new Set(origins)],
 		user: record.user,
 		hints: record.hints.filter((hint) => hint.trim() !== ""),
 	};
-}
-
-/** The reference of a record, parsed (its records are checked as they are written). */
-export function recordRef(record: LoginRecord): DevhubRef | undefined {
-	const ref = parseDevhubRef(record.ref);
-	return "problem" in ref ? undefined : ref;
 }
 
 /**
@@ -283,18 +269,41 @@ export function recordRef(record: LoginRecord): DevhubRef | undefined {
 export async function addLogin(
 	book: LoginBook,
 	store: Pick<SecretStore, "set">,
-	record: LoginRecord,
-	password: string,
+	entry: LoginEntry,
+	password: SecretValue,
 ): Promise<LoginRecord> {
-	const added = book.add(record);
-	const ref = recordRef(added)!;
+	const added = book.add(entry);
 	try {
-		await store.set(ref, password);
+		await storeSecret(store, book, added.ref, password);
 	} catch (failure: unknown) {
-		book.remove(ref.uri);
+		book.remove(added.ref.uri);
 		throw failure;
 	}
 	return added;
+}
+
+/**
+ * An entry changed: what is given of its record, and its password when one is
+ * (`secrets logins edit`). The record is put back as it was when the password
+ * could not be stored: an entry is changed whole or not at all.
+ */
+export async function editLogin(
+	book: LoginBook,
+	store: Pick<SecretStore, "set">,
+	ref: DevhubRef,
+	change: LoginChange,
+	password: SecretValue | undefined,
+): Promise<LoginRecord> {
+	const before = book.find(ref.uri);
+	const edited = book.edit(ref.uri, change);
+	if (password === undefined || before === undefined) return edited;
+	try {
+		await storeSecret(store, book, ref, password);
+	} catch (failure: unknown) {
+		book.edit(ref.uri, before);
+		throw failure;
+	}
+	return edited;
 }
 
 /**
@@ -325,11 +334,11 @@ export async function keepTypedLogin(
 	namespace: string,
 	origin: string,
 	user: string,
-	password: string,
+	password: SecretValue,
 ): Promise<string> {
 	const ref = devhubRef(namespace, typedLoginName(origin, user));
 	if (book.find(ref.uri) !== undefined) {
-		await store.set(ref, password);
+		await storeSecret(store, book, ref, password);
 		return ref.uri;
 	}
 	await addLogin(

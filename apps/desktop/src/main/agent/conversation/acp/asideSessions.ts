@@ -16,13 +16,37 @@
  */
 
 import { unservedError } from "../unserved.js";
-import { cancelLine, CANCELLED } from "./requests.js";
+import {
+	isJsonObject,
+	type JsonObject,
+	type JsonValue,
+} from "../../../../model/jsonValue.js";
+import { ProtocolMismatch } from "../protocolAdapter.js";
+import { ASK_PERMISSION, cancelLine, CANCELLED } from "./requests.js";
+import {
+	contentText,
+	field,
+	sessionMade,
+	sessionOf,
+	sessionUpdate,
+	stopReason,
+	stringField,
+} from "./wire.js";
 import { asideFailed, ASIDE_NEEDS_TOOLS } from "../aside.js";
 import {
 	AsideForks,
 	type AsideCall,
 	type AsideForksPorts,
 } from "../asideForks.js";
+
+const FORK = "session/fork";
+
+/** What the agent replied to `method`. */
+function asObject(result: unknown, method: string): JsonObject {
+	if (!isJsonObject(result))
+		throw new ProtocolMismatch(`${method}.result`, "an object", undefined);
+	return result;
+}
 
 /** How an agent lets go of a session. */
 export type LeaveMethod = "session/delete" | "session/close";
@@ -46,7 +70,7 @@ export interface AsideSessionsPorts extends AsideForksPorts {
 export class AsideSessions extends AsideForks<AsidePrompt> {
 	protected readonly envelope = { jsonrpc: "2.0" };
 	/** The message each answer's last words were of (`messageId`), by the question. */
-	readonly #messages = new Map<string, unknown>();
+	readonly #messages = new Map<string, string | undefined>();
 
 	constructor(private readonly ports: AsideSessionsPorts) {
 		super(ports);
@@ -58,7 +82,7 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 
 	protected forkCall({ session, cwd }: AsidePrompt): AsideCall {
 		return {
-			method: "session/fork",
+			method: FORK,
 			params: { sessionId: session, cwd, mcpServers: [] },
 		};
 	}
@@ -80,8 +104,8 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 			: { method, params: { sessionId: session } };
 	}
 
-	protected forkIn(result: unknown): unknown {
-		return (result as { readonly sessionId?: unknown } | null)?.sessionId;
+	protected forkIn(result: unknown): string {
+		return sessionMade(asObject(result, FORK), FORK);
 	}
 
 	protected refused(step: "fork" | "turn", said: string): string {
@@ -93,44 +117,35 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 
 	/** A prompt's reply is its end. */
 	protected override turnReplied(question: string, result: unknown): void {
-		const stopReason = (result as { readonly stopReason?: unknown } | null)
-			?.stopReason;
-		if (stopReason === "end_turn") this.done(question);
-		else this.failed(question, String(stopReason));
+		const why = stopReason(asObject(result, "session/prompt"));
+		if (why === "end_turn") this.done(question);
+		else this.failed(question, why ?? "no stopReason");
 	}
 
 	/** A line DevHub wrote; whether it was about a question. */
-	sent(message: { readonly id?: unknown; readonly params?: unknown }): boolean {
+	sent(message: JsonObject): boolean {
 		return (
-			this.wrote(message.id) || this.#about(message.params, false) !== undefined
+			this.wrote(field(message, "id")) ||
+			this.#about(field(message, "params"), false) !== undefined
 		);
 	}
 
-	/** What the agent says unasked; whether it was of a question's session. */
-	notified(params: unknown): boolean {
+	/** A `session/update`; whether it was of a question's session. Throws `ProtocolMismatch`. */
+	notified(params: JsonValue | undefined): boolean {
 		const question = this.#about(params, true);
 		if (question === undefined) return false;
 		const open = this.openOf(question);
 		if (open === undefined || !open.asked) return true;
-		const { update } = params as {
-			readonly update?: {
-				readonly sessionUpdate?: unknown;
-				readonly messageId?: unknown;
-				readonly content?: { readonly type?: unknown; readonly text?: unknown };
-			};
-		};
-		if (update?.sessionUpdate === "tool_call") this.#stop(question);
-		else if (
-			update?.sessionUpdate === "agent_message_chunk" &&
-			typeof update.content?.text === "string"
-		) {
-			if (
-				open.answer !== "" &&
-				update.messageId !== this.#messages.get(question)
-			)
+		const { kind, update } = sessionUpdate(params);
+		if (kind === "tool_call") this.#stop(question);
+		else if (kind === "agent_message_chunk") {
+			const words = contentText(field(update, "content"));
+			if (words === undefined) return true;
+			const message = stringField(update, "messageId");
+			if (open.answer !== "" && message !== this.#messages.get(question))
 				open.answer += "\n\n";
-			this.#messages.set(question, update.messageId);
-			open.answer += update.content.text;
+			this.#messages.set(question, message);
+			open.answer += words;
 		}
 		return true;
 	}
@@ -140,14 +155,18 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 	 * nobody is there to answer: a permission is turned down as a stopped
 	 * prompt's is, anything else is refused.
 	 */
-	asks(method: string, id: string | number, params: unknown): boolean {
+	asks(
+		method: string,
+		id: string | number,
+		params: JsonValue | undefined,
+	): boolean {
 		const question = this.#about(params, true);
 		if (question === undefined) return false;
 		this.write(
 			JSON.stringify({
 				jsonrpc: "2.0",
 				id,
-				...(method === "session/request_permission"
+				...(method === ASK_PERMISSION
 					? { result: { outcome: CANCELLED } }
 					: { error: unservedError(`${method} to a side question`) }),
 			}),
@@ -161,11 +180,9 @@ export class AsideSessions extends AsideForks<AsidePrompt> {
 	 * of a fork before it names it in its reply: `early`, a session that is
 	 * not the conversation's is then the one being forked.
 	 */
-	#about(params: unknown, early: boolean): string | undefined {
-		const session = (
-			params as { readonly sessionId?: unknown } | null | undefined
-		)?.sessionId;
-		if (typeof session !== "string" || session === this.ports.session())
+	#about(params: JsonValue | undefined, early: boolean): string | undefined {
+		const session = sessionOf(params);
+		if (session === undefined || session === this.ports.session())
 			return undefined;
 		return this.questionOf(session) ?? (early ? this.forking : undefined);
 	}

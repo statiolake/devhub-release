@@ -21,6 +21,7 @@
  */
 
 import { FIGURE_KINDS, figureOfFence, pictureFileKind } from "./figures.js";
+import { codeRanges, fencedBlocks } from "./markdownCode.js";
 
 /** The raiser's choice of no visual: words (a table, a quoted output) are enough for this escalation. */
 export const NO_VISUAL_FLAG = "--no-visual-appropriate";
@@ -43,26 +44,6 @@ export function visualRule(optedOut: boolean): VisualRule {
 /** `![alt](target "title")`, `#` before it or not. Not across lines. */
 export const IMAGE =
   /(#?)!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(\s+"[^"\n]*")?\s*\)/gu;
-
-/** The stretches of `markdown` that are code: fences and inline spans. */
-export function codeRanges(markdown: string): readonly [number, number][] {
-  const ranges: [number, number][] = [];
-  const fence =
-    /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gmu;
-  for (const match of markdown.matchAll(fence))
-    ranges.push([match.index, match.index + match[0].length]);
-  const inline = /(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
-  for (const match of markdown.matchAll(inline)) {
-    const at = match.index;
-    if (!ranges.some(([from, to]) => at >= from && at < to))
-      ranges.push([at, at + match[0].length]);
-  }
-  return ranges;
-}
-
-/** A closed fence: its first info word (lower case) and its contents. */
-const CLOSED_FENCE =
-  /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*\n([\s\S]*?)^ {0,3}\1[ \t]*$/gmu;
 
 /** An image reference's target, as the body spells it (`<…>` taken off, decoded). */
 function targetOf(raw: string): string {
@@ -109,8 +90,9 @@ export function hasVisual(markdown: string): boolean {
     )
   )
     return true;
-  for (const match of markdown.matchAll(CLOSED_FENCE)) {
-    const figure = figureOfFence(match[2]!.toLowerCase(), match[3]!);
+  for (const { closed, language, text } of fencedBlocks(markdown)) {
+    if (!closed) continue;
+    const figure = figureOfFence(language.toLowerCase(), text);
     if (figure !== undefined && FIGURE_KINDS[figure].shows) return true;
   }
   return false;

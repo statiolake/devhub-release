@@ -225,6 +225,19 @@
   text-wrap: pretty;
 }
 
+/* On screen a notice is a glance: its words end after so many lines, and the
+   notification history has them whole. So none is taller than the window. */
+.toast-stack > .toast > :is(.toast-summary, .toast-detail) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.toast-stack > .toast > .toast-detail {
+  -webkit-line-clamp: 6;
+}
+
 /* What copies the detail: quiet, its words on the detail's edge. */
 .toast-more {
   grid-area: more;

@@ -47,11 +47,10 @@ import {
 	type DocumentTouch,
 } from "./documentGuard.js";
 import { keepClipboard } from "./clipboardKept.js";
-import type { AxNode } from "./snapshot.js";
+import { devhubWorld, handOf } from "./devhubWorlds.js";
+import { framesOf } from "./pagePoint.js";
+import { refOf, type AxNode } from "./snapshot.js";
 import type { BrowserTab } from "./types.js";
-
-/** The isolated world the fields are found and focused in. */
-const FILL_WORLD = "devhub-fill";
 
 /** Who asks for a fill, and how they may. */
 export interface FillContext {
@@ -164,14 +163,9 @@ export async function listLogins(context: FillContext): Promise<FillOutcome> {
 
 /** DevHub's world in the tab's top document, made afresh for each fill. */
 async function world(tab: BrowserTab): Promise<number> {
-	const { frameTree } = (await tab.mux.devhub("Page.getFrameTree")) as {
-		frameTree: { frame: { id: string } };
-	};
-	const { executionContextId } = (await tab.mux.devhub(
-		"Page.createIsolatedWorld",
-		{ frameId: frameTree.frame.id, worldName: FILL_WORLD },
-	)) as { executionContextId: number };
-	return executionContextId;
+	const send = handOf(tab.mux);
+	const [frameId] = await framesOf(send);
+	return devhubWorld(send, frameId, "fill");
 }
 
 /** Finds a login form's field, as a password manager does: the element, or null. */
@@ -242,7 +236,7 @@ function fieldProblem(
 	node: number,
 	role: LoginFieldRole,
 ): string | undefined {
-	const ref = `e${String(node)}`;
+	const ref = refOf(node);
 	switch (problem.problem) {
 		case undefined:
 			return undefined;
@@ -282,7 +276,7 @@ async function prepare(
 	}
 	if (objectId === undefined)
 		throw new NotTheAgentsTurn(
-			`e${String(node)} はこのページにない (消えたか、フレームの中にある)。snapshot を取り直して ref を確かめてください。`,
+			`${refOf(node)} はこのページにない (消えたか、フレームの中にある)。snapshot を取り直して ref を確かめてください。`,
 		);
 	try {
 		const answer = (await tab.mux.devhub("Runtime.callFunctionOn", {
@@ -444,7 +438,7 @@ export async function fillLogin(
 		textLength?: number,
 	) => {
 		credentials.record({
-			agentId: context.agentId,
+			by: { kind: "agent", agentId: context.agentId },
 			road: context.road,
 			tab: tab.id,
 			url: origin,
@@ -562,10 +556,8 @@ async function fillPassword(
 					passwordLength: value.length,
 					source: chosen.source,
 					approved: approved.via,
-					...(userNode === undefined
-						? {}
-						: { usernameRef: `e${String(userNode)}` }),
-					passwordRef: `e${String(passwordNode)}`,
+					...(userNode === undefined ? {} : { usernameRef: refOf(userNode) }),
+					passwordRef: refOf(passwordNode),
 				},
 			};
 		},
@@ -660,14 +652,14 @@ export async function fillSecret(
 	const credentials = checkGrant(context);
 	const { tab } = context;
 	const origin = originOf(tab);
-	const field = element ?? `e${String(node)}`;
+	const field = element ?? refOf(node);
 	const log = (
 		outcome: "ok" | "refused",
 		detail: string,
 		textLength?: number,
 	) => {
 		credentials.record({
-			agentId: context.agentId,
+			by: { kind: "agent", agentId: context.agentId },
 			road: context.road,
 			tab: tab.id,
 			url: origin,
@@ -710,7 +702,7 @@ export async function fillSecret(
 						message: `### Result\n${chosen.item} を ${field} に入力しました: ${maskOf(value.length)}。送信はしていない。このページが変わるまで evaluate と CDP の直接の命令は使えない${(await shownAsText(tab, node)) ? "。この欄は値を伏せずに表示するので、このページが変わるまでスクリーンショットも撮れない" : ""}。${askedWords(asking)}`,
 						data: {
 							ref: reference,
-							field: `e${String(node)}`,
+							field: refOf(node),
 							filled: true,
 							length: value.length,
 							approved: via,
@@ -755,15 +747,6 @@ async function shownAsText(tab: BrowserTab, node: number): Promise<boolean> {
 	}
 }
 
-interface FrameTree {
-	readonly frame: { readonly id: string };
-	readonly childFrames?: readonly FrameTree[];
-}
-
-function framesOf({ frame, childFrames = [] }: FrameTree): string[] {
-	return [frame.id, ...childFrames.flatMap(framesOf)];
-}
-
 /**
  * Whether the page draws a value DevHub handed out, anywhere: in another
  * field, or in the text of it or of an iframe. Asked only of a page a secret
@@ -771,10 +754,7 @@ function framesOf({ frame, childFrames = [] }: FrameTree): string[] {
  */
 async function secretDrawn(tab: BrowserTab): Promise<boolean> {
 	if (!tab.mux.guard.locked()) return false;
-	const { frameTree } = (await tab.mux.devhub("Page.getFrameTree")) as {
-		frameTree: FrameTree;
-	};
-	for (const frameId of framesOf(frameTree)) {
+	for (const frameId of await framesOf(handOf(tab.mux))) {
 		const { nodes } = (await tab.mux.devhub("Accessibility.getFullAXTree", {
 			frameId,
 		})) as { nodes: readonly AxNode[] };
@@ -799,7 +779,7 @@ export async function screenshotRefusal(
 		return "DevHub がシークレットを入力したページが、履歴から元のまま表示されています。どの欄に値があるかを確かめられないため、スクリーンショットは撮りません。ページを読み込み直すか、別のページに移ってから撮ってください。";
 	for (const node of filled)
 		if (await shownAsText(tab, node))
-			return `このページでシークレットを入力した欄 (e${String(node)}) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。欄を伏せた表示に戻すか (「パスワードを表示」を切る)、別のページに移ってから撮ってください。`;
+			return `このページでシークレットを入力した欄 (${refOf(node)}) が、いま値を伏せずに表示しているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。欄を伏せた表示に戻すか (「パスワードを表示」を切る)、別のページに移ってから撮ってください。`;
 	if (await secretDrawn(tab))
 		return "DevHub が入力したシークレットの値が、いまこのページに見えているため、スクリーンショットは撮りません (画像の中の値は伏せられないため)。値が見えない状態に戻すか、別のページに移ってから撮ってください。";
 	return undefined;

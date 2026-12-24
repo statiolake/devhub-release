@@ -8,14 +8,13 @@
  * which is all a running Agent needs.
  *
  * The switch is model state (`AppModel.keepAwake`), so the title bar draws
- * what the model says and main follows the same projection. Like
+ * what the model says and main follows the same switch. Like
  * `WindowAttention`, this is a state rather than a pair of events: told the
- * wanted answer every time the projection moves, it compares and acts only
+ * wanted answer every time the model moves, it compares and acts only
  * on a change.
  */
 
 import { electron } from "../electron.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
 
 /** As much of `powerSaveBlocker` as this needs, so a test can be the other half. */
 export interface PowerBlocker {
@@ -29,9 +28,8 @@ export class KeepAwake {
 
 	constructor(private readonly blocker: PowerBlocker) {}
 
-	/** The projection moved: the switch may have been flipped. */
-	observe(snapshot: AppSnapshotWire): void {
-		const wanted = snapshot.keepAwake === true;
+	/** The model moved: the switch (`AppModel.keepAwake`) is `wanted` now. */
+	observe(wanted: boolean): void {
 		if (wanted === (this.blockerId !== undefined)) return;
 		if (wanted) {
 			const id = this.blocker.start();

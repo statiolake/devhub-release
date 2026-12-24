@@ -53,10 +53,13 @@ export function serviceWith(
 	given: Pick<OrchestratorServicePorts, "store" | "settings"> & {
 		/** The open Agents, as the test says them now (`SaidAgents`). */
 		readonly agents: () => readonly AgentSaid[];
+		/** One of them, for a test that counts how often all are read. */
+		readonly agent?: ((id: string) => AgentSaid | undefined) | undefined;
 	} & {
-		readonly [K in Exclude<keyof OrchestratorServicePorts, "agents">]?:
-			| OrchestratorServicePorts[K]
-			| undefined;
+		readonly [K in Exclude<
+			keyof OrchestratorServicePorts,
+			"agent" | "agents"
+		>]?: OrchestratorServicePorts[K] | undefined;
 	},
 ): OrchestratorService {
 	const notHere = (what: string) => () =>
@@ -132,7 +135,8 @@ export function serviceWith(
 		finishTaskWork: () => Promise.resolve([]),
 		taskWorktrees: () => Promise.resolve([]),
 		readLeftovers: () => Promise.resolve([]),
-		limitResumeWhenTold: nothing,
+		limitResumeWords: () => "続けて",
+		membersAre: nothing,
 		closeAgent: () => Promise.resolve(),
 		retryAgent: () => Promise.resolve(),
 		declineCredentialQuestion: () => true,
@@ -143,6 +147,13 @@ export function serviceWith(
 			Object.entries(given).filter(([, port]) => port !== undefined),
 		) as Partial<OrchestratorServicePorts>),
 		agents,
+		agent: (id) => {
+			const said =
+				given.agent === undefined
+					? given.agents().find((one) => one.id === id)
+					: given.agent(id);
+			return said && open.one(said);
+		},
 		declining: (agentId, request) => {
 			open.agent(agentId)?.declineQuestion(request);
 		},

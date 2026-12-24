@@ -1,9 +1,4 @@
-import {
-  isWebHost,
-  WEB_HOST_CLOSED,
-  WEB_HOST_CLOSED_SAID,
-  webHostRefusal,
-} from "../webHost.js";
+import { isWebHost, WEB_HOST_CLOSED, webHostRefusal } from "../webHost.js";
 import {
   setting,
   type ConfigTable,
@@ -46,12 +41,12 @@ export const WEB = {
         rule: (host) => (isWebHost(host) ? undefined : notWebHost(host)),
         permission: {
           closed: () => WEB_HOST_CLOSED,
-          said: WEB_HOST_CLOSED_SAID,
+          said: "読み取れないあいだは、このマシンの中（ループバック）だけで待ち受けます。",
           unset:
             "ループバックとこのマシンの Tailscale のアドレスで待ち受けます",
         },
         means:
-          '待ち受けるアドレスを 1 つに固定する。なし: ループバックとこのマシンの Tailscale のアドレス（100.64.0.0/10 と fd7a:115c:a1e0::/48）だけで待ち受け、Tailscale の接続や切断、アドレスの変更に数秒で追従する。ループバック（"127.0.0.1"）ならこのマシンの中だけ（`tailscale serve` でだけ tailnet に出すとき）。書けるのはループバックと Tailscale のアドレスだけで、それより広いもの（"0.0.0.0"、LAN のアドレスなど）とホスト名は拒否し、直すまでこのマシンの中だけで待ち受ける。',
+          '待ち受けるアドレスを 1 つに固定する。なし: ループバックとこのマシンの Tailscale のアドレス（100.64.0.0/10 と fd7a:115c:a1e0::/48）だけで待ち受け、Tailscale の接続や切断、アドレスの変更に数秒で追従する。ループバック（"127.0.0.1"）ならこのマシンの中だけ（`tailscale serve` でだけ tailnet に出すとき）。書けるのはループバックと Tailscale のアドレスだけで、それより広いもの（"0.0.0.0"、LAN のアドレスなど）とホスト名は断る。',
         example: "127.0.0.1",
       },
     ),
@@ -59,7 +54,7 @@ export const WEB = {
       { type: "number", integer: true, minimum: 1, maximum: 65535 },
       {
         default: 8787,
-        means: "待ち受けるポート。1 から 65535。",
+        means: "待ち受けるポート。",
         example: 8787,
       },
     ),

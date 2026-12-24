@@ -1,3 +1,5 @@
+import type { AgentWaitUntil } from "./verbCards.js";
+
 /**
  * What an Agent is doing.
  *
@@ -115,4 +117,23 @@ export function agentTurnEnded(status: AgentStatus): boolean {
 /** Whether nothing of the Agent moves until the person acts. */
 export function agentAwaitsPerson(status: AgentStatus): boolean {
   return !STATUS[status].runs && STATUS[status].turn !== "unknown";
+}
+
+/**
+ * Whether an Agent of `status`, `requests` of its asks open, is where
+ * `agent wait` waits for it: `waiting` for somebody, `idle` with its turn
+ * over, a failure's too, or either.
+ */
+export function isWhere(
+  until: AgentWaitUntil,
+  status: AgentStatus,
+  requests: number,
+): boolean {
+  const waiting = status === "waiting" || requests > 0;
+  const idle = status === "idle" || status === "error";
+  return until === "idle"
+    ? idle
+    : until === "waiting"
+      ? waiting
+      : idle || waiting;
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	launcherPackage,
-	looksSecret,
 	mcpIdentity,
 	npmSpec,
 	pypiSpec,
@@ -79,13 +78,6 @@ describe("the package a launcher runs", () => {
 });
 
 describe("secrets", () => {
-	it("are told by their name or their shape, never a reference", () => {
-		expect(looksSecret("GITHUB_TOKEN", "abc")).toBe(true);
-		expect(looksSecret("X", "ghp_0123456789abcdef")).toBe(true);
-		expect(looksSecret("REGION", "eu-west-1")).toBe(false);
-		expect(looksSecret("API_KEY", "${API_KEY}")).toBe(false);
-	});
-
 	it("are hidden in the arguments, after a secret flag or by their shape", async () => {
 		const probe = fakeOf<McpProbe>("McpProbe", {
 			which: () => Promise.resolve(undefined),

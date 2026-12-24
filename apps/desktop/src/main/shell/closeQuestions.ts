@@ -106,7 +106,7 @@ export class CloseQuestions {
 		// (`Coordinator.closeWorkspace`), so there is no folder to ask about.
 		// Nor has one that is not open.
 		if ((workspace.pinned && workspace.managed) || !workspace.opened) {
-			this.#closeWorkspace(workspaceId, "keep", act);
+			await this.#closeWorkspace(workspaceId, "keep", act);
 			return;
 		}
 		// The same predicate the sidebar's button reads to decide what to call
@@ -116,11 +116,11 @@ export class CloseQuestions {
 			workspace.root,
 		);
 		if (folder === undefined) {
-			this.#closeWorkspace(workspaceId, "keep", act);
+			await this.#closeWorkspace(workspaceId, "keep", act);
 			return;
 		}
 		if (folder.dirty === false) {
-			this.#closeWorkspace(workspaceId, worktreeRemoval(folder), act);
+			await this.#closeWorkspace(workspaceId, worktreeRemoval(folder), act);
 			return;
 		}
 		shellWindow().modals.openModal(
@@ -187,13 +187,13 @@ export class CloseQuestions {
 		workspaceId: string,
 		worktree: WorktreeDisposition,
 		act: PersonsAct,
-	): void {
+	): Promise<void> {
 		// One intent, whatever state the workspace is in. Choosing between a
 		// fresh close and a retry used to happen here, from the workspace's own
 		// state — a branch in a caller, which every other caller then had to
 		// grow its own copy of or send the wrong one. A close that failed is
 		// the same close, asked for again (`Coordinator.closeWorkspace`).
-		void this.#asked(
+		return this.#asked(
 			{
 				type: "request_close_workspace",
 				workspaceId: parseWorkspaceId(workspaceId),
@@ -213,12 +213,12 @@ export class CloseQuestions {
 	 * `confirm_close_agent` — the chord is another way to press the row's button
 	 * and not a second way to close an Agent.
 	 */
-	closeAgent(agentId: string): void {
+	closeAgent(agentId: string): Promise<void> {
 		const act = shellWindow().modals.act();
 		// An idle Agent is closed without a question — the model decides
 		// that, from `closingInterruptsNothing` — and then there is no
 		// confirmation in the outcome and nothing to open.
-		void this.#asked(
+		return this.#asked(
 			{ type: "request_close_agent", agentId: parseAgentId(agentId) },
 			act,
 			agentId,

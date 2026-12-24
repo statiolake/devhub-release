@@ -10,6 +10,7 @@
  * - `thread/unsubscribe` once the turn is over.
  */
 
+import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { ThreadForkParams } from "./protocol/v2/ThreadForkParams.js";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
 import {
@@ -20,6 +21,9 @@ import {
 import {
 	errorNotification,
 	itemNotification,
+	threadOf,
+	threadOpenedResponse,
+	threadStarted,
 	turnNotification,
 } from "./decode.js";
 
@@ -37,7 +41,7 @@ export interface AsideThreadsPorts extends AsideForksPorts {
 }
 
 export class AsideThreads extends AsideForks<AsideTurn> {
-	protected readonly agent = "Codex";
+	protected readonly agent = AGENT_KIND_NAMES.codex;
 	protected readonly envelope = {};
 
 	constructor(private readonly ports: AsideThreadsPorts) {
@@ -78,9 +82,8 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 		return { method: "thread/unsubscribe", params: { threadId: thread } };
 	}
 
-	protected forkIn(result: unknown): unknown {
-		return (result as { readonly thread?: { readonly id?: unknown } } | null)
-			?.thread?.id;
+	protected forkIn(result: unknown): string {
+		return threadOpenedResponse(this.ports.reader(), result).thread.id;
 	}
 
 	protected refused(_step: "fork" | "turn", said: string): string {
@@ -89,24 +92,16 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 
 	/** What app-server says unasked; whether it was of a question's thread. Throws `ProtocolMismatch`. */
 	notified(method: string, params: unknown): boolean {
-		const said = params as {
-			readonly threadId?: unknown;
-			readonly thread?: {
-				readonly id?: unknown;
-				readonly ephemeral?: unknown;
-			};
-		} | null;
 		if (method === "thread/started") {
+			const { id, ephemeral } = threadStarted(this.ports.reader(), params);
 			// Before or after the fork's own answer.
-			const { id, ephemeral } = said?.thread ?? {};
-			if (typeof id !== "string") return false;
 			if (this.questionOf(id) !== undefined) return true;
 			const waiting = this.forking;
-			if (ephemeral !== true || waiting === undefined) return false;
+			if (!ephemeral || waiting === undefined) return false;
 			this.started(waiting, id);
 			return true;
 		}
-		const question = this.questionOf(said?.threadId);
+		const question = this.questionOf(threadOf(params));
 		if (question === undefined) return false;
 		const open = this.openOf(question);
 		if (open === undefined) return true;
@@ -137,10 +132,6 @@ export class AsideThreads extends AsideForks<AsideTurn> {
 
 	/** Whether a request of app-server's is of a question's thread: nobody is there to answer it. */
 	asks(params: unknown): boolean {
-		return (
-			this.questionOf(
-				(params as { readonly threadId?: unknown } | null)?.threadId,
-			) !== undefined
-		);
+		return this.questionOf(threadOf(params)) !== undefined;
 	}
 }

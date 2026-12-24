@@ -17,7 +17,7 @@ import type {
   BranchListWire,
   WorkspacePickerCandidate,
 } from "../../../ipc/workspaceOpening";
-import { relativeTime } from "./sessionRows";
+import { agoWords } from "../../../model/clockTime";
 
 /** A candidate row, and which source in Settings it came from. */
 interface PoolItem extends PickerItem {
@@ -141,7 +141,7 @@ export function branchItems(
 ): readonly PickerItem[] {
   if (list === undefined) return [];
   return list.branches.map((branch) => {
-    const when = relativeTime(branch.committedAt, now);
+    const when = agoWords(now - branch.committedAt);
     const where =
       branch.worktree !== undefined ? (
         <>

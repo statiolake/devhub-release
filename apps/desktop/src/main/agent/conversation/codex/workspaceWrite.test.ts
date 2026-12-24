@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { workspaceWriteOf } from "./workspaceWrite.js";
+import { CODEX, fakeRuntime, programSaying } from "../sessions.testKit.js";
+import {
+	codexProfileWorkspace,
+	codexWorkspaceWrite,
+} from "./workspaceWrite.js";
 
 const lines = (...messages: readonly object[]) =>
 	messages.map((one) => `${JSON.stringify(one)}\n`).join("");
+const machine = (stdout: string, stderr = "") =>
+	programSaying(fakeRuntime("/home/user"), stdout, stderr);
+const workspaceWriteOf = (stdout: string) =>
+	codexWorkspaceWrite(machine(stdout), CODEX, "/work");
+const profileWorkspaceOf = (stdout: string, stderr?: string) =>
+	codexProfileWorkspace(machine(stdout, stderr), CODEX, "/work");
 const greeted = { id: 1, result: { userAgent: "devhub/0.180.0" } };
 const config = (own: object | null) => ({
 	id: 2,
@@ -14,27 +24,26 @@ const profiles = (...ids: readonly string[]) => ({
 });
 
 describe("what a Codex's workspace-write sandbox gives", () => {
-	it("is what its configuration comes to, in whichever order it answers", () => {
+	it("is what its configuration comes to, in whichever order it answers", async () => {
 		const own = {
 			writable_roots: ["/data/x"],
 			network_access: true,
 			exclude_tmpdir_env_var: false,
 			exclude_slash_tmp: true,
 		};
-		expect(
-			workspaceWriteOf(
+		await expect(
+			profileWorkspaceOf(
 				lines(greeted, profiles(":workspace", "devhub"), config(own)),
-				"",
 			),
-		).toEqual({
+		).resolves.toEqual({
 			roots: ["/data/x"],
 			network: true,
 			withoutSlashTmp: true,
 			withoutTmpdir: false,
 		});
-		expect(
-			workspaceWriteOf(lines(greeted, config(null), profiles("devhub")), ""),
-		).toEqual({
+		await expect(
+			profileWorkspaceOf(lines(greeted, config(null), profiles("devhub"))),
+		).resolves.toEqual({
 			roots: [],
 			network: false,
 			withoutSlashTmp: false,
@@ -42,25 +51,41 @@ describe("what a Codex's workspace-write sandbox gives", () => {
 		});
 	});
 
-	it("is none for a Codex too old for permission profiles, or one that may not use DevHub's", () => {
+	it("is asked without the profiles where none is wanted, and a Codex that does not say is refused", async () => {
+		await expect(
+			workspaceWriteOf(lines(greeted, config({ writable_roots: ["/data/x"] }))),
+		).resolves.toEqual({
+			roots: ["/data/x"],
+			network: false,
+			withoutSlashTmp: false,
+			withoutTmpdir: false,
+		});
+		await expect(
+			workspaceWriteOf(
+				lines(greeted, {
+					id: 2,
+					error: { code: -32603, message: "no config" },
+				}),
+			),
+		).rejects.toThrow("no config");
+	});
+
+	it("is none for a Codex too old for permission profiles, or one that may not use DevHub's", async () => {
 		const unknown = {
 			id: 3,
 			error: { code: -32600, message: "Invalid request: unknown variant" },
 		};
-		expect(
-			workspaceWriteOf(lines(greeted, unknown, config(null)), ""),
-		).toBeUndefined();
-		expect(
-			workspaceWriteOf(
-				lines(greeted, config(null), profiles(":read-only")),
-				"",
-			),
-		).toBeUndefined();
+		await expect(
+			profileWorkspaceOf(lines(greeted, unknown, config(null))),
+		).resolves.toBeUndefined();
+		await expect(
+			profileWorkspaceOf(lines(greeted, config(null), profiles(":read-only"))),
+		).resolves.toBeUndefined();
 	});
 
-	it("throws, with what Codex said, when it did not answer", () => {
-		expect(() => workspaceWriteOf(lines(greeted), "error: bad config")).toThrow(
-			/サンドボックスの設定を読めませんでした.*bad config/u,
-		);
+	it("throws, with what Codex said, when it did not answer", async () => {
+		await expect(
+			profileWorkspaceOf(lines(greeted), "error: bad config"),
+		).rejects.toThrow(/サンドボックスの設定を読めませんでした.*bad config/u);
 	});
 });

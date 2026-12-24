@@ -34,9 +34,9 @@
  * Each fails where it finds no fold at all.
  */
 
+import { clampPos } from "../cursors";
 import type { ChangeContext, MotionContext } from "../context";
 import { defineAction, defineMotion } from "../registry";
-import { lastGraphemeStart } from "../text";
 import { isVisual, type Cursor, type Pos } from "../types";
 import type { FoldRegion } from "../view";
 
@@ -102,11 +102,11 @@ function keepCursorsShown(ctx: ChangeContext): void {
       (r) => r.collapsed && r.startLine < line && line <= r.endLine,
     );
     if (!hiding) return;
-    const text = ctx.buffer.getLineContent(hiding.startLine);
-    const head: Pos = {
-      lineNumber: hiding.startLine,
-      column: Math.min(cursor.head.column, lastGraphemeStart(text) + 1),
-    };
+    const head = clampPos(
+      ctx.buffer,
+      { lineNumber: hiding.startLine, column: cursor.head.column },
+      "normal",
+    );
     ctx.placeCursor(index, {
       head,
       anchor: visual ? cursor.anchor : head,

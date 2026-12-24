@@ -4,6 +4,7 @@
  * Pure.
  */
 
+import { entryName } from "./tomlPath.js";
 import { isTable, valuesEqual } from "./tomlValue.js";
 
 /** Where an entry a list is to have comes from. */
@@ -12,13 +13,6 @@ export interface PlacedEntry {
   readonly from: number | undefined;
   /** Whether that one stays where it is, the others of the list moving around it. */
   readonly stays: boolean;
-}
-
-/** The `id` of an entry of a list of things, for one that has it. */
-function idOf(entry: unknown): string | undefined {
-  return isTable(entry) && typeof entry["id"] === "string"
-    ? entry["id"]
-    : undefined;
 }
 
 /** How many values a table has, those of its tables among them. */
@@ -49,11 +43,11 @@ function alike(left: unknown, right: unknown): number {
 /**
  * Which of the entries `before` each of the entries `wanted` is.
  *
- * One with an `id` is the one of that `id`, whatever changed in it, and of
- * several the one equal to it (only the first of them is used, and the others
- * stay in the file); one without is the one equal to it. Of the rest, one is
- * the one that went and is most alike, wherever that was: an entry whose `id`
- * was changed is still the same entry. What is then left without an `id` is,
+ * One with a name (`entryName`) is the one of that name, whatever changed in
+ * it, and of several the one equal to it (only the first of them is used, and
+ * the others stay in the file); one without is the one equal to it. Of the
+ * rest, one is the one that went and is most alike, wherever that was: an entry
+ * given another name is still the same entry. What is then left without a name is,
  * where as many entries went as came between two that stay, each of those
  * changed.
  */
@@ -64,7 +58,7 @@ export function align(
   const claimed = new Set<number>();
   let last = -1;
   const from = wanted.map((entry) => {
-    const id = idOf(entry);
+    const name = entryName(entry);
     const find = (is: (one: unknown) => boolean): number => {
       const left = (one: unknown, index: number): boolean =>
         !claimed.has(index) && is(one);
@@ -76,7 +70,9 @@ export function align(
     };
     const same = find((one) => valuesEqual(one, entry));
     const at =
-      same === -1 && id !== undefined ? find((one) => idOf(one) === id) : same;
+      same === -1 && name !== undefined
+        ? find((one) => entryName(one) === name)
+        : same;
     if (at === -1) return undefined;
     claimed.add(at);
     last = at;
@@ -116,10 +112,10 @@ export function align(
   for (const index of [...longestRising(from), wanted.length]) {
     const at = from[index] ?? before.length;
     const those = went(firstBefore, at).filter(
-      (one) => idOf(before[one]) === undefined,
+      (one) => entryName(before[one]) === undefined,
     );
     const these = came(first, index).filter(
-      (one) => idOf(wanted[one]) === undefined,
+      (one) => entryName(wanted[one]) === undefined,
     );
     if (these.length === those.length)
       these.forEach((one, nth) => {

@@ -16,10 +16,10 @@ import {
 	type MachineId,
 	isThisMachine,
 } from "../../model/machineId.js";
-import { folderNotFile, fileNotFound } from "../../model/failure.js";
+import { folderNotFile } from "../../model/failure.js";
 import { rootsOn } from "./openNamed.js";
 import type { ResolvedPath } from "../cli/canonical.js";
-import { checkLinkedFile, notThereDetail } from "./fileGone.js";
+import { checkLinkedFile, requireThere } from "./fileGone.js";
 import type { FileSelection } from "../cli/fileSelection.js";
 import { workspaceRootFor } from "../cli/resolve.js";
 import type { FileRange } from "../../ipc/conversation.js";
@@ -37,7 +37,7 @@ import type { TreeLayout } from "../pane/treeLayout.js";
 import type { CliOpens } from "./cliOpens.js";
 import type { LeaderTurns } from "../orchestrator/leaderTurns.js";
 import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
-import { AgentNotOpen } from "../../model/notOpen.js";
+import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { machineCalled } from "../../model/machineName.js";
 
 export interface LinkedFilesPorts {
@@ -49,7 +49,7 @@ export interface LinkedFilesPorts {
 	readonly cliOpens: Pick<CliOpens, "openRouted" | "handToEditor">;
 	/** The machine an open Agent runs on. */
 	readonly machineOfAgent: (agentId: AgentId) => MachineId | undefined;
-	readonly isOrchestratorAgent: (agentId: string) => boolean;
+	readonly isOrchestratorAgent: (agentId: AgentId) => boolean;
 	readonly orchestrator: () => Pick<
 		OrchestratorService,
 		"orchestratorAgentId"
@@ -95,17 +95,7 @@ export class LinkedFiles {
 		const machine = this.agentMachine(agentId);
 		const workspace = this.#ports.model().workspaceForAgent(agentId);
 		if (!workspace) throw new AgentNotOpen(agentId);
-		const runtime = runtimeById(machine);
-		const target = await this.checkLinked(machine, path);
-		if (!target.exists) {
-			throw fileNotFound(
-				path,
-				await notThereDetail(runtime, path, {
-					base: workspace.root,
-					roots: rootsOn(this.#ports.model(), machine),
-				}),
-			);
-		}
+		const target = await this.#linked(machine, path, workspace.root);
 		if (target.isDirectory) {
 			throw folderNotFile(target.path);
 		}
@@ -169,17 +159,9 @@ export class LinkedFiles {
 	): Promise<void> {
 		const workspace = this.#ports.model().workspace(workspaceId);
 		if (workspace === undefined)
-			throw new Refusal("このファイルのワークスペースはもう開いていません");
+			throw new WorkspaceNotOpen(workspaceId, { of: "このファイル" });
 		const machine = workspace.machine;
-		const target = await this.checkLinked(machine, path);
-		if (!target.exists)
-			throw fileNotFound(
-				path,
-				await notThereDetail(runtimeById(machine), path, {
-					base: workspace.root,
-					roots: rootsOn(this.#ports.model(), machine),
-				}),
-			);
+		const target = await this.#linked(machine, path, workspace.root);
 		if (reveal)
 			await this.#ports.showWorkspacePage(workspaceId, "editor", {
 				focus: true,
@@ -205,17 +187,9 @@ export class LinkedFiles {
 			.model()
 			.workspaces.find((one) => one.id === workspaceId);
 		if (workspace === undefined)
-			throw new Refusal("このファイルのワークスペースはもう開いていません");
+			throw new WorkspaceNotOpen(workspaceId, { of: "このファイル" });
 		const machine = workspace.machine;
-		const target = await this.checkLinked(machine, path);
-		if (!target.exists)
-			throw fileNotFound(
-				path,
-				await notThereDetail(runtimeById(machine), path, {
-					base: workspace.root,
-					roots: rootsOn(this.#ports.model(), machine),
-				}),
-			);
+		const target = await this.#linked(machine, path, workspace.root);
 		if (target.isDirectory) throw folderNotFile(target.path);
 		if (
 			!this.#ports.model().workspaces.includes(workspace) ||
@@ -304,5 +278,19 @@ export class LinkedFiles {
 				? machineCalled(names, "のファイルシステム")
 				: machineCalled(names, "への接続"),
 		);
+	}
+
+	/** A linked file that is there, or the refusal saying why it is not; `base`: the folder it was named from. */
+	async #linked(
+		machine: MachineId,
+		path: string,
+		base: string,
+	): Promise<ResolvedPath> {
+		const target = await this.checkLinked(machine, path);
+		await requireThere(target, runtimeById(machine), path, {
+			base,
+			roots: rootsOn(this.#ports.model(), machine),
+		});
+		return target;
 	}
 }

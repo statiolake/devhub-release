@@ -8,13 +8,21 @@ import { type AgentId, agentIdWritten } from "../../ids.js";
 import { isNumbered, taskId, gateId } from "../../orchestrationIds.js";
 import { linkName } from "../../github.js";
 import { isRecord } from "../../escalationChecks.js";
-import { type GateTerm, type Satisfier } from "../../gateTerms.js";
+import { GATE_NOTE_LIMIT, gateNote } from "../../gateRules.js";
+import {
+  EXTERNAL_LIMIT,
+  GATE_CONDITIONS_MAX,
+  type GateTerm,
+  type Satisfier,
+} from "../../gateTerms.js";
 import {
   gateRef,
   taskRef,
   type Gate,
   type NodeRef,
   type PlanEdge,
+  isTaskRef,
+  refId,
 } from "../../plan.js";
 import type { Prioritized } from "../../priority.js";
 import { withOneOffs } from "../../row.js";
@@ -157,7 +165,10 @@ export function migrateTasksV1(
     if (at !== undefined) conditions.push({ kind: "time", at });
     const note = str(waitNote)?.trim();
     if (conditions.length === 0 && note !== undefined && note !== "")
-      conditions.push({ kind: "external", what: note.slice(0, 500) });
+      conditions.push({
+        kind: "external",
+        what: note.slice(0, EXTERNAL_LIMIT),
+      });
     if (conditions.length === 0) return { ...rest, rev: 1 };
     const item = conditions.find(
       (condition): condition is GateTerm & { item: string } =>
@@ -182,13 +193,13 @@ export function migrateTasksV1(
     // (`withGuessedSatisfier`): the clock and a linking task are not.
     const gate: Gate = {
       id: gateId(gates.length + 1),
-      conditions: conditions.slice(0, 8),
+      conditions: conditions.slice(0, GATE_CONDITIONS_MAX),
       by,
       ...(by.kind === "party"
         ? { note: withGuessedSatisfier(note) }
         : note === undefined || note === ""
           ? {}
-          : { note: note.slice(0, 500) }),
+          : { note: gateNote(note) }),
       createdAt: num(one["updatedAt"]) ?? num(one["createdAt"]) ?? 0,
     };
     gates.push(gate);
@@ -775,13 +786,12 @@ function laneGates(
       )
         return [];
       const tasks = list(file["edges"])
-        .filter(isRecord)
-        .flatMap((edge) => {
-          const to = /^t(\d+)$/u.exec(String(edge["to"]));
-          return edge["from"] === `g${String(id)}` && to !== null
-            ? [Number(to[1])]
-            : [];
-        });
+        .flatMap((one) => edgeFrom(one) ?? [])
+        .flatMap(({ from, to }) =>
+          !isTaskRef(from) && refId(from) === id && isTaskRef(to)
+            ? [refId(to)]
+            : [],
+        );
       return [{ id, tasks }];
     });
 }
@@ -840,16 +850,14 @@ function planV6(
     tasks.flatMap((one) => (isRecord(one) ? [one["id"]] : [])),
   );
   const there = (ref: NodeRef) =>
-    ref.startsWith("t")
-      ? taskIds.has(Number(ref.slice(1)))
-      : gateIds.has(Number(ref.slice(1)));
+    isTaskRef(ref) ? taskIds.has(refId(ref)) : gateIds.has(refId(ref));
   const edges = list(value["edges"]).filter((one) => {
     const edge = edgeFrom(one);
     if (edge !== undefined && there(edge.from) && there(edge.to)) return true;
     const lane =
       edge !== undefined &&
       [edge.from, edge.to].some(
-        (ref) => ref.startsWith("g") && lanes.has(Number(ref.slice(1))),
+        (ref) => !isTaskRef(ref) && lanes.has(refId(ref)),
       );
     if (!lane)
       said.push(
@@ -1049,9 +1057,9 @@ export function migrateTasksV5(
 export const GUESSED_SATISFIER_NOTE =
   "(made from a wait, its satisfier a guess: task gate edit --by names the real one)";
 
-/** `note`, with the guessed satisfier said after it, within a gate note's 500. */
+/** `note`, with the guessed satisfier said after it, within a gate note's limit. */
 export function withGuessedSatisfier(note: string | undefined): string {
-  const room = 500 - GUESSED_SATISFIER_NOTE.length - 1;
+  const room = GATE_NOTE_LIMIT - GUESSED_SATISFIER_NOTE.length - 1;
   return note === undefined || note === ""
     ? GUESSED_SATISFIER_NOTE
     : `${[...note].slice(0, room).join("")} ${GUESSED_SATISFIER_NOTE}`;

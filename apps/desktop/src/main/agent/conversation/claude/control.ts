@@ -2,10 +2,13 @@
  * What a conversation asks of its Claude Code by a control request: the one
  * list of them and of their fields, as the CLI takes them (the usage reader's
  * are of a CLI of its own, `usageSource.ts`). The adapter writes them, and
- * reads them back from `in.log`; the SDK bridge carries each out.
+ * reads them back from `in.log`.
+ *
+ * And the other way (`ClaudeAsk`): what a CLI asks of DevHub, which the
+ * decoder reads.
  */
 
-import type { JsonObject } from "../../../../model/jsonValue.js";
+import type { JsonObject, JsonValue } from "../../../../model/jsonValue.js";
 import type { Fields } from "./fields.js";
 
 export type ClaudeControl =
@@ -63,6 +66,73 @@ export function readControl(
 				serverName: text("serverName"),
 				enabled: f.boolean(request.enabled, `${at}.enabled`),
 			};
+		default:
+			subtype satisfies never;
+			return undefined;
+	}
+}
+
+/** What a CLI asks of DevHub by a control request. */
+export type ClaudeAsk =
+	| {
+			readonly subtype: "can_use_tool";
+			readonly tool_name: string;
+			readonly input: JsonObject;
+			readonly permission_suggestions?: readonly JsonObject[] | undefined;
+			readonly tool_use_id?: string | undefined;
+			/** No public document pins its shape down: a sentence, or anything else. */
+			readonly decision_reason?: JsonValue | undefined;
+	  }
+	| {
+			readonly subtype: "elicitation";
+			readonly mcp_server_name: string;
+			readonly message: string;
+			/** Absent: a form. */
+			readonly mode?: "form" | "url" | undefined;
+			readonly url?: string | undefined;
+			readonly requested_schema?: JsonValue | undefined;
+	  };
+
+/** What `request` asks of DevHub, its fields read by `f`; undefined for what DevHub does not answer. */
+export function readAsk(request: JsonObject, f: Fields): ClaudeAsk | undefined {
+	const at = "control_request.request";
+	const text = (key: string) => f.string(request[key], `${at}.${key}`);
+	const subtype = text("subtype") as ClaudeAsk["subtype"];
+	switch (subtype) {
+		case "can_use_tool": {
+			const suggestions = request.permission_suggestions;
+			return {
+				subtype,
+				tool_name: text("tool_name"),
+				input: f.object(request.input, `${at}.input`),
+				permission_suggestions:
+					suggestions === undefined || suggestions === null
+						? undefined
+						: f
+								.array(suggestions, `${at}.permission_suggestions`)
+								.map((each, index) =>
+									f.object(each, `${at}.permission_suggestions[${index}]`),
+								),
+				tool_use_id: f.optionalString(request.tool_use_id, `${at}.tool_use_id`),
+				decision_reason: request.decision_reason,
+			};
+		}
+		case "elicitation": {
+			const mode = f.optionalString(request.mode, `${at}.mode`);
+			if (mode !== undefined && mode !== "form" && mode !== "url")
+				return f.fail(
+					`${at}.mode`,
+					`"form" or "url", not ${JSON.stringify(mode)}`,
+				);
+			return {
+				subtype,
+				mcp_server_name: text("mcp_server_name"),
+				message: text("message"),
+				mode,
+				url: mode === "url" ? text("url") : undefined,
+				requested_schema: request.requested_schema ?? undefined,
+			};
+		}
 		default:
 			subtype satisfies never;
 			return undefined;

@@ -1,3 +1,4 @@
+import { taskMark } from "../../model/orchestrationIds.js";
 import {
 	gitHubUrlKey,
 	gitHubItemKey,
@@ -12,7 +13,7 @@ import {
 	type GitHubBlocker,
 	type IssuePair,
 } from "../../model/issueDependencies.js";
-import { taskRef, type PlanEdge } from "../../model/plan.js";
+import { refWords, taskRef, type PlanEdge } from "../../model/plan.js";
 import {
 	conditionOf,
 	type NotRead,
@@ -211,8 +212,8 @@ export class DependencySync {
 			const blocked = open.find((one) => one.id === blocker.before);
 			said.push(
 				syncCondition(
-					`untracked blocker ${blocker.issue} %${after}`,
-					`未追跡の Issue ${blocker.issue} が %${after} をブロックしています。task new --title "<題>" --before ${after} --issue ${blocker.issue} で追跡してください`,
+					`untracked blocker ${blocker.issue} ${taskMark(blocker.before)}`,
+					`未追跡の Issue ${blocker.issue} が ${taskMark(blocker.before)} をブロックしています。task new --title "<題>" --before ${after} --issue ${blocker.issue} で追跡してください`,
 					blocked === undefined ? undefined : issueOf(blocked),
 				),
 			);
@@ -236,7 +237,7 @@ export class DependencySync {
 					if (cycle !== undefined) {
 						const pair = pairOf(edge);
 						if (pair !== undefined) dropped.add(pairKey(pair));
-						const line = `GitHub の blocked-by (%${edge.from.slice(1)} が %${edge.to.slice(1)} をブロック) は計画で循環になる (${cycle.join(" → ")}) ので取り込んでいない`;
+						const line = `GitHub の blocked-by (${refWords(edge.from)} が ${refWords(edge.to)} をブロック) は計画で循環になる (${cycle.join(" → ")}) ので取り込んでいない`;
 						said.push(syncCondition(line, line, pair?.blocked));
 						continue;
 					}

@@ -18,6 +18,7 @@ import type {
 	EntryId,
 	ForegroundTask,
 	RunningTask,
+	RunningTaskKind,
 	StartedWorkState,
 } from "../../../../model/conversation.js";
 
@@ -36,13 +37,13 @@ interface BackgroundRun {
 	end: BackgroundTaskEnd | undefined;
 }
 
-/** The CLI's kinds of background task, by DevHub's name; any other goes by the CLI's own. */
-const TASK_KINDS: Readonly<Record<string, string>> = {
-	local_bash: "shell",
-	local_agent: "subagent",
-	local_workflow: "workflow",
-	remote_agent: "cloud",
-};
+/** The CLI's kinds of background task (its `task_type`), as DevHub's. */
+const TASK_KINDS: ReadonlyMap<string, RunningTaskKind> = new Map([
+	["local_bash", "shell"],
+	["local_agent", "subagent"],
+	["local_workflow", "workflow"],
+	["remote_agent", "cloud"],
+]);
 
 const TEAMMATE_UNSTOPPABLE = "チームメイトはここからは止められません。";
 
@@ -115,7 +116,7 @@ export class BackgroundTasks {
 			const ended = untold.includes(task);
 			tasks.push({
 				id: task.taskId,
-				kind: TASK_KINDS[task.taskType] ?? task.taskType,
+				kind: TASK_KINDS.get(task.taskType) ?? "other",
 				title: task.description,
 				call: tool?.id,
 				// The SDK's `stop_task` stops any task the CLI lists.

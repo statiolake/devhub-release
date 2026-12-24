@@ -42,6 +42,7 @@
  * `op` said.
  */
 
+import { cutTo } from "../../../model/cutText.js";
 import { programSaid } from "../../../model/programSaid.js";
 import type { SettingsResolvedRuntimeWire } from "../../../ipc/settings.js";
 import { runtimeUnavailableInJapanese } from "../../../model/runtimeMissing.js";
@@ -119,7 +120,7 @@ export function opSaid(stderr: string): string {
 		)
 		.filter((line) => line !== "")
 		.join(" ");
-	return said.length > 400 ? `${said.slice(0, 400)}…` : said;
+	return cutTo(said, 400);
 }
 
 /** Why `op` failed, by its words. */

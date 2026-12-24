@@ -3,6 +3,7 @@
  * its agents, their conversations and GitHub's reading faked (`world`), and
  * what the tests of its parts ask of it.
  */
+import { type RaisedByDevhub } from "./troubles.js";
 import { escalationsShown } from "./boardWire.testKit.js";
 import type { SessionId, AgentId } from "../../model/ids.js";
 import type { AgentLastTurn } from "../../model/agentReading.js";
@@ -63,7 +64,7 @@ import {
 	rowsOf,
 	type Row,
 } from "../../model/row.js";
-import { troubleOpen } from "../../model/troubles.js";
+import { troubleOpen, type Trouble } from "../../model/troubles.js";
 import { ConversationFake } from "./conversationFake.testKit.js";
 import { THIS_MACHINE, type MachineId } from "../../model/machineId.js";
 
@@ -552,7 +553,7 @@ export function world(
 		 */
 		conversations?: Map<string, ConversationFake>;
 		/** Ports besides, as the app gives them (`closeAgent`, …). */
-		ports?: Partial<Omit<OrchestratorServicePorts, "agents">>;
+		ports?: Partial<Omit<OrchestratorServicePorts, "agent" | "agents">>;
 	} = {},
 ) {
 	/** The wait commands run, each until the test settles it. */
@@ -633,7 +634,7 @@ export function world(
 					task.done === undefined &&
 					task.agents.some(
 						(record) =>
-							recordTakes(record, agentAs(one), (id) =>
+							recordTakes(record, { id: one.id, session: one.session }, (id) =>
 								agents.some((other) => other.id === id),
 							) !== undefined,
 					),
@@ -661,6 +662,10 @@ export function world(
 		branchHeads: options.branchHeads,
 		store,
 		agents: () => agents.map((one) => ({ managed: managed(one), ...one })),
+		agent: (id) => {
+			const one = agents.find((each) => each.id === id);
+			return one && { managed: managed(one), ...one };
+		},
 		workspacePull: (id) => invariant.pulls.get(id),
 		browserAsk: (id) => {
 			const ask = agents.find((one) => one.id === id)?.browserAsk;
@@ -1016,7 +1021,15 @@ export function world(
 }
 
 export function issue(overrides: Partial<KnownItem> = {}): KnownItem {
-	return knownItem(ISSUE_URL, {
+	return issueAt(ISSUE_URL, overrides);
+}
+
+/** The Issue at `url`, the person's own and on a Project: one of the population unless `overrides` say. */
+export function issueAt(
+	url: string,
+	overrides: Partial<KnownItem> = {},
+): KnownItem {
+	return knownItem(url, {
 		title: "API整理",
 		assignedToMe: true,
 		boards: [{ ref: "acme/7", lane: "Todo" }],
@@ -1136,3 +1149,9 @@ export const newAgent = (task: TaskId): StartCommand => ({
 	},
 	asker: "leader",
 });
+
+/** The trouble just raised (`Troubles.raiseByDevhub`), which none stood for yet. */
+export function raisedNow(raised: RaisedByDevhub): Trouble {
+	if (raised.kind !== "raised") throw new Error(`not raised: ${raised.kind}`);
+	return raised.trouble;
+}

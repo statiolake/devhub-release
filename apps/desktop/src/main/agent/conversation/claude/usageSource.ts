@@ -1,5 +1,6 @@
 /** Claude's plan limits, asked of `claude -p`. */
 
+import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { UsageReading } from "../../../../model/usage.js";
 import { Refusal } from "../../../../model/refusal.js";
 import {
@@ -64,7 +65,7 @@ export class ClaudeUsageSource implements UsageSource {
 		if (!outcome.ok) {
 			throw new Refusal(
 				`claude refused ${subtype}: ${outcome.error}`,
-				`Claude が使用量の問い合わせを断りました${saidBy("Claude", outcome.error)}。`,
+				`Claude が使用量の問い合わせを断りました${saidBy(AGENT_KIND_NAMES.claude, outcome.error)}。`,
 			);
 		}
 		return outcome.payload;

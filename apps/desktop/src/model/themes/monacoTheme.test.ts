@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { contrast, isDark } from "./color.js";
-import { editorRoles } from "./editorRoles.js";
-import {
-  editorTheme,
-  MONARCH_SCOPES,
-  SEMANTIC_SCOPES,
-  tokenColorFor,
-} from "./monacoTheme.js";
+import { editorRoles, tokenColorFor } from "./editorRoles.js";
+import { editorTheme, MONARCH_SCOPES, SEMANTIC_SCOPES } from "./monacoTheme.js";
 import { builtinThemes } from "./theme.js";
 
 const ruleFor = (theme: ReturnType<typeof editorTheme>, token: string) =>

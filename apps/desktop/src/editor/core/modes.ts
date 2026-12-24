@@ -6,6 +6,7 @@
  * table does not have is a bug in the caller and throws.
  */
 
+import type { EngineKeymapMode } from "./parser";
 import { isTyping, isVisual, type Mode, type VisualMode } from "./types";
 
 export type ModeEvent =
@@ -50,8 +51,6 @@ export function transition(mode: Mode, event: ModeEvent): Mode {
 }
 
 /** The keymap table a mode reads (`parser.ts`): the three visual modes share one. */
-export function keymapMode(
-  mode: Mode,
-): "normal" | "visual" | "insert" | "replace" {
+export function keymapMode(mode: Mode): EngineKeymapMode {
   return isVisual(mode) ? "visual" : mode;
 }

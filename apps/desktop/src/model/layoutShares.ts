@@ -10,6 +10,7 @@ import {
   fixedAlong,
   type LayoutChild,
   type LayoutNode,
+  type SplitAxis,
   type SplitNode,
   sum,
 } from "./layoutShape.js";
@@ -19,21 +20,18 @@ import {
  * pair laid along it two, anything else (a pane, a split the other way)
  * one.
  */
-export function panesAlong(node: LayoutNode, axis: "row" | "column"): number {
+export function panesAlong(node: LayoutNode, axis: SplitAxis): number {
   return node.kind === "split" && node.axis === axis ? node.children.length : 1;
 }
 
-function isEven(
-  children: readonly LayoutChild[],
-  axis: "row" | "column",
-): boolean {
+function isEven(children: readonly LayoutChild[], axis: SplitAxis): boolean {
   const each = children.map((one) => one.weight / panesAlong(one.node, axis));
   return Math.max(...each) - Math.min(...each) <= Math.max(...each) * 1e-6;
 }
 
 export function evened(
   children: readonly LayoutChild[],
-  axis: "row" | "column",
+  axis: SplitAxis,
 ): LayoutChild[] {
   return children.map((one) => ({
     ...one,
@@ -50,7 +48,7 @@ export function evened(
  */
 export function cameIn(
   children: readonly LayoutChild[],
-  axis: "row" | "column",
+  axis: SplitAxis,
   at: number,
   into: (old: LayoutChild) => readonly LayoutChild[],
   sizes: "asked" | "even",
@@ -69,7 +67,7 @@ export function cameIn(
 export function wentOut(
   children: readonly LayoutChild[],
   left: readonly LayoutChild[],
-  axis: "row" | "column",
+  axis: SplitAxis,
 ): LayoutChild[] {
   const sizes = (of: readonly LayoutChild[]) =>
     of.filter((one) => one.had !== undefined).length;
@@ -105,7 +103,7 @@ export function withNodes(
 /** `node`'s own children where a split of `axis` takes them for its (`normal`), else itself. */
 export function asChildren(
   node: LayoutNode,
-  axis: "row" | "column",
+  axis: SplitAxis,
 ): readonly LayoutChild[] {
   return node.kind === "split" && node.axis === axis && node.bound !== true
     ? node.children
@@ -115,7 +113,7 @@ export function asChildren(
 /** `node` as what comes into a split of `axis` (`cameIn`), `weight` in all. */
 export function coming(
   node: LayoutNode,
-  axis: "row" | "column",
+  axis: SplitAxis,
   weight: number,
 ): LayoutChild[] {
   const children = asChildren(node, axis);
@@ -205,7 +203,7 @@ export function splitShares(
 /** `node` (a pane) with its fixed size along `axis` set to `pixels`. */
 export function withFixed(
   node: LayoutNode,
-  axis: "row" | "column",
+  axis: SplitAxis,
   pixels: number,
 ): LayoutNode {
   if (node.kind !== "pane") return node;

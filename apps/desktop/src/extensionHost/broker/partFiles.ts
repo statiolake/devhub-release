@@ -12,7 +12,7 @@
 
 import type { PartRole } from "../../../../../packages/extension-api/devhub.js";
 import type { PartFile } from "../../ipc/extensionBroker.js";
-import { refused, type Caller } from "./access.js";
+import { refused, type Caller } from "../../ipc/extensionAccess.js";
 
 /**
  * How long an answer about a file coming out is kept. A buffer's changes and

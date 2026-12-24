@@ -78,7 +78,12 @@ import { WindowViews } from "./windowViews";
 import { LineOwner, type LineOwnerTarget } from "./lineOwner";
 import { HeldTyping, type HeldTypingTarget } from "./heldTyping";
 import { BufferFiles, type BufferFilesTarget } from "./bufferFiles";
-import { unwritable, type UnopenedFile } from "./files";
+import {
+  hearRead,
+  STILL_READING,
+  unwritable,
+  type UnopenedFile,
+} from "./files";
 import { BufferTexts, type BufferTextsTarget } from "./bufferTexts";
 import { isLargeModel } from "./loaded";
 import {
@@ -1102,7 +1107,7 @@ export class EditorController {
     if (m === undefined || m === from) return undefined;
     if (this.beingRead(m.buffer)) {
       return {
-        error: `E: "${this.nameOf(m.buffer)}" はまだ読み込み中です: 残りのキーは実行しません`,
+        error: `E: "${this.nameOf(m.buffer)}" は${STILL_READING}: 残りのキーは実行しません`,
       };
     }
     this.handedTo.add(m);
@@ -1399,7 +1404,12 @@ export class EditorController {
         applyLateEdits(edited, late, {
           apply: (edits) =>
             this.applyWorkspaceEdit([
-              { file: this.files.fileOf(buffer), edits },
+              {
+                file: this.files.fileOf(buffer),
+                // They were found to be for the text as it is now.
+                version: this.hosts.version(buffer),
+                edits,
+              },
             ]),
           report: (notice) => {
             this.report(notice);
@@ -2357,9 +2367,12 @@ export class EditorController {
         const read = new Promise<BufferNumber>((resolve, reject) => {
           const loaded = this.texts.models.get(added.buffer);
           if (loaded && loaded.file?.status !== "loading" && !effects.length) {
-            if (loaded.file?.status === "refused")
-              reject(new Refusal(loaded.file.reason ?? "読み込めませんでした"));
-            else resolve(added.buffer);
+            hearRead(loaded.file, {
+              resolve: () => {
+                resolve(added.buffer);
+              },
+              reject,
+            });
             return;
           }
           this.files.awaitRead(added.buffer, {
@@ -2592,7 +2605,7 @@ export class EditorController {
     // Read again since the menu opened: its model is an empty stand-in.
     if (this.beingRead(m.buffer)) {
       this.say(
-        `"${this.nameOf(m.buffer)}" はまだ読み込み中です。読み込みが終わってから、もう一度選んでください`,
+        `"${this.nameOf(m.buffer)}" は${STILL_READING}。読み込みが終わってから、もう一度選んでください`,
       );
       return;
     }

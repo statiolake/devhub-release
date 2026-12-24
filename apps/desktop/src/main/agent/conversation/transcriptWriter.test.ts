@@ -3,9 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { entryId, type TurnOutcome } from "../../../model/conversation.js";
 import { tool } from "../../../model/conversation.testKit.js";
-import { TranscriptWriter } from "./transcriptWriter.js";
+import { TranscriptWriter, type TurnEnded } from "./transcriptWriter.js";
 
-function writer(): TranscriptWriter {
+function writer(onPlan = true): TranscriptWriter {
 	const it = new TranscriptWriter({
 		agent: () => "Agent",
 		program: () => "agent",
@@ -13,6 +13,8 @@ function writer(): TranscriptWriter {
 		noticeId: () => entryId("notice"),
 		asked: () => [],
 		waits: () => false,
+		signIn: () => "Sign in.",
+		onPlan: () => onPlan,
 	});
 	it.setState({ phase: "ready", turn: "running" });
 	return it;
@@ -23,8 +25,12 @@ const stopped = (it: TranscriptWriter) => {
 	return last?.stopped;
 };
 
-function ended(outcome: TurnOutcome, detail: string): TranscriptWriter {
-	const it = writer();
+function ended(
+	outcome: TurnOutcome,
+	detail: string,
+	{ onPlan, ...said }: Partial<TurnEnded> & { readonly onPlan?: boolean } = {},
+): TranscriptWriter {
+	const it = writer(onPlan);
 	it.turnEnd({
 		id: entryId("t1"),
 		outcome,
@@ -33,6 +39,8 @@ function ended(outcome: TurnOutcome, detail: string): TranscriptWriter {
 		durationMs: undefined,
 		stopped: undefined,
 		answers: [],
+		when: "live",
+		...said,
 	});
 	return it;
 }
@@ -52,6 +60,43 @@ describe("why a turn stopped", () => {
 			"unexpected status 500 Internal Server Error",
 		])
 			expect(stopped(ended("failed", other)), other).toBeUndefined();
+	});
+
+	it("is no limit on an API key, nor in a session's past, whether a signal or the words said it", () => {
+		const words = "You've hit your usage limit.";
+		const limit = { kind: "limit", resetsAt: undefined } as const;
+		for (const said of [{ onPlan: false }, { when: "history" }] as const)
+			for (const stopped_ of [limit, undefined])
+				expect(
+					stopped(ended("failed", words, { ...said, stopped: stopped_ })),
+				).toBeUndefined();
+		expect(
+			stopped(
+				ended("failed", words, { onPlan: false, stopped: { kind: "credit" } }),
+			),
+		).toEqual({ kind: "credit" });
+	});
+
+	it("is a missing sign-in, which stops the conversation and stays, by a signal or by the words of a failure", () => {
+		const phase = (it: TranscriptWriter) => {
+			it.turnNow(false);
+			return it.current.state.phase;
+		};
+		const words = "Your refresh token has expired. Please sign in again.";
+		const broken = ended("failed", words);
+		expect(phase(broken)).toBe("broken");
+		expect(broken.current.state).toMatchObject({
+			failure: {
+				code: "not_signed_in",
+				detail: `agent の応答: “${words}”。Sign in.`,
+			},
+		});
+		expect(phase(ended("failed", "401", { signedOut: true }))).toBe("broken");
+		expect(phase(ended("completed", words))).toBe("ready");
+		expect(phase(ended("failed", "Overloaded"))).toBe("ready");
+		expect(
+			phase(ended("failed", words, { when: "history", signedOut: true })),
+		).toBe("ready");
 	});
 
 	it("is the end of its program, for the turn that was running", () => {

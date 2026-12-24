@@ -28,6 +28,7 @@ import {
 	withPulls,
 	world,
 	issue,
+	issueAt,
 	REC,
 	BODY,
 	troubles,
@@ -142,7 +143,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.service.tasks.bindTask(task.id, [WORKER], "primary");
 		const pull = (unresolved: number, head: string) => {
 			run.invariant.items = [
-				issue({ ...knownItem(ISSUE1) }),
+				issueAt(ISSUE1),
 				knownItem(PR, {
 					title: "決済",
 					assignedToMe: true,
@@ -257,8 +258,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const OTHER = "https://github.com/acme/app/pull/77";
 		// In a lane its workflow waits in: what a gate may stand before.
 		const blocked = [{ ref: "acme/7", lane: "Blocked" }];
-		const theIssue = issue({
-			...knownItem(ISSUE1),
+		const theIssue = issueAt(ISSUE1, {
 			title: "API整理",
 			boards: blocked,
 		});
@@ -319,7 +319,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			unresolved: number,
 			checks: "failing" | "passing" = "failing",
 		): KnownItem[] => [
-			issue({ ...knownItem(ISSUE1), title: "API整理" }),
+			issueAt(ISSUE1, { title: "API整理" }),
 			pr(unresolved, checks),
 		];
 		const run = world({ items: [] });
@@ -417,7 +417,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		await tick();
 		expect(filed(run.service, task.id)).toBe("answer");
 		run.invariant.items = [
-			issue({ ...knownItem(ISSUE1), title: "API整理" }),
+			issueAt(ISSUE1, { title: "API整理" }),
 			knownItem(PR, {
 				title: "決済",
 				assignedToMe: true,
@@ -485,7 +485,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("no_progress waiting for a slot gives way to an observed event for the member: the event goes, one at a time, no_progress last (F15)", async () => {
 		const run = world({
 			maxRunning: 1,
-			items: [issue({ ...knownItem(ISSUE1) })],
+			items: [issueAt(ISSUE1)],
 		});
 		const busy = run.service.tasks.newTask({ title: "動いている" });
 		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
@@ -680,8 +680,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const unassigned = issue({ assignedToMe: false, assignees: [] });
-		const reviewing = issue({
-			...knownItem("https://github.com/acme/app/issues/9"),
+		const reviewing = issueAt("https://github.com/acme/app/issues/9", {
 			title: "レビュー",
 			assignedToMe: false,
 			boards: [{ ref: "acme/7", lane: "Review" }],

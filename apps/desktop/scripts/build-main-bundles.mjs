@@ -18,14 +18,13 @@
  *
  * - `tsc` still emits the module tree into `out/main`, `out/model` and
  *   `out/ipc` (`build:main`), and it ships: the scripts started by path
- *   (`profilePaths.js`, the Claude SDK bridge) run from it.
+ *   (`profilePaths.js`) run from it.
  * - A module's `import.meta.url` is still its own: each one is rewritten to
  *   the URL of that module's file in the tree, relative to the bundle, so
  *   `new URL("x", import.meta.url)` and `APP_ROOT` (`shell/appRoot.ts`) find
  *   what they found before, in a checkout and in a packaged app alike.
- * - Native and self-locating packages stay outside, loaded by Node as before:
- *   `electron`, `node-pty` (`createRequire`, a `.node` file) and the Claude
- *   Agent SDK (it starts its own CLI from its package directory).
+ * - Native packages stay outside, loaded by Node as before: `electron` and
+ *   `node-pty` (`createRequire`, a `.node` file).
  *
  * Stacks stay readable: each bundle has a source map back to `src/` (no
  * sources inside, so it stays small), and a stack read in these processes
@@ -59,7 +58,7 @@ export const ENTRIES = [
   { name: "processHost", entry: "main/processHost/entry.ts" },
 ];
 
-const EXTERNAL = ["electron", "node-pty", "@anthropic-ai/claude-agent-sdk"];
+const EXTERNAL = ["electron", "node-pty"];
 
 // A CommonJS dependency folded into an ES module bundle still calls
 // `require` (esbuild's shim throws "Dynamic require of … is not supported"

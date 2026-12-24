@@ -20,9 +20,8 @@ import { baseName } from "../../../model/pathNames";
 import { monaco } from "../../monaco/load";
 import { unopenedOf, type UnopenedFile } from "../files";
 import { layoutOnResize } from "../layoutOnResize";
-import { editorOptions, fontOptions, wrappingFor } from "../../monaco/options";
+import { readingOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath } from "../../monaco/languageConfig";
-import { THEME_NAME } from "../../monaco/theme";
 import { failureWords } from "../../../shell/failure";
 
 /** What the preview shows: a file (absolute), and where in it. */
@@ -90,16 +89,9 @@ export class ItemPreview {
     private readonly say: (said: PreviewSaid | undefined) => void,
   ) {
     this.editor = monaco.editor.create(host, {
-      ...editorOptions(null),
-      readOnly: true,
-      domReadOnly: true,
-      theme: THEME_NAME,
-      ...fontOptions(ports.font),
-      wordWrap: "off",
+      ...readingOptions(ports.font),
       lineNumbers: "on",
       lineNumbersMinChars: 3,
-      renderLineHighlight: "none",
-      scrollBeyondLastLine: false,
       model: null,
     });
     this.decorations = this.editor.createDecorationsCollection();

@@ -3,21 +3,22 @@
  * of it.
  */
 
-import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
+import { checkMarkdown } from "../../../../model/escalationChecks.js";
+import type { Task } from "../../../../model/tasks.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
 import { timeLength } from "../../../../model/amounts.js";
 import { escalationRef } from "../../../../model/raised.js";
 import type { RowKind } from "../../../../model/condition.js";
-import type {
-	TaskId,
-	EscalationId,
+import {
+	taskMark,
+	type TaskId,
+	type EscalationId,
 } from "../../../../model/orchestrationIds.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
 import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { visualRule } from "../../../../model/escalationVisuals.js";
-import type { EscalationTold } from "../../../../ipc/orchestratorBoard.js";
 import { callerKey } from "../caller.js";
 import type { TellCommand, TellAttachment } from "../command.js";
 import { checkedLinks } from "./link.js";
@@ -32,7 +33,12 @@ import {
 	screenedKind,
 	type EscalationKind,
 } from "../../../../model/escalationKinds.js";
-import { causeWords } from "../../../../model/escalations.js";
+import {
+	causeWords,
+	escalationState,
+	type Escalation,
+	isPending,
+} from "../../../../model/escalations.js";
 import {
 	type AttachmentFile,
 	AttachmentError,
@@ -48,6 +54,7 @@ import { baseName } from "../../../../model/pathNames.js";
 type Ports = Pick<
 	TellPorts,
 	| "orchestrator"
+	| "taskStore"
 	| "sessionAgent"
 	| "pathKind"
 	| "workspaces"
@@ -85,43 +92,40 @@ export function escalationVerbs(
 			),
 		"escalation-edit": (command, call) => {
 			const one = call.escalation(command.id);
-			if (command.body !== undefined && command.body.trim() === "")
-				throw new Refusal("本文が空です。書くことを --body に渡してください。");
+			if (command.body !== undefined) checkMarkdown(command.body);
 			const attachments = attachedFiles(command.attachments);
-			const edited = escalationTold(
-				ports.orchestrator.escalations.editEscalation(
-					command.id,
-					{
-						...(command.agent === undefined
-							? {}
-							: {
-									agentId: boundAgentId(call, one.taskId, command.agent),
-								}),
-						...(command.title === undefined ? {} : { title: command.title }),
-						...(command.body === undefined
-							? {}
-							: {
-									markdown: command.body,
-									visual: visualRule(command.noVisualAppropriate === true),
-									place: (markdown: string) =>
-										withPictures(
-											ports,
-											markdown,
-											one.id,
-											call.task(one.taskId),
-											attachments,
-										),
-								}),
-					},
-					call.caller?.agentId,
-				),
+			const edited = ports.orchestrator.escalations.editEscalation(
+				command.id,
+				{
+					...(command.agent === undefined
+						? {}
+						: {
+								agentId: boundAgentId(ports, call, one.taskId, command.agent),
+							}),
+					...(command.title === undefined ? {} : { title: command.title }),
+					...(command.body === undefined
+						? {}
+						: {
+								markdown: command.body,
+								visual: visualRule(command.noVisualAppropriate === true),
+								place: (markdown: string) =>
+									withPictures(
+										ports,
+										markdown,
+										one.id,
+										call.task(one.taskId),
+										attachments,
+									),
+							}),
+				},
+				call.caller?.agentId,
 			);
 			return {
 				message: [
 					...(command.title === undefined && command.body === undefined
 						? []
 						: [
-								`下書き ${escalationRef(edited.id)}「${edited.title}」を直しました。あなたの番が終わると出ます。`,
+								`下書き ${escalationRef(edited.id)}「${edited.title}」を直しました。あなたのターンが終わると出ます。`,
 							]),
 					...(command.agent === undefined
 						? []
@@ -129,7 +133,7 @@ export function escalationVerbs(
 								`${escalationRef(edited.id)}「${edited.title}」の窓口を ${edited.agentId ?? "なし"} にしました。答えはそのエージェントに届きます。`,
 							]),
 				].join(" "),
-				data: edited,
+				data: escalationTold(edited),
 			};
 		},
 		"escalation-screen": (command, call) =>
@@ -137,17 +141,19 @@ export function escalationVerbs(
 				? answerFor(ports, call, command)
 				: screenEscalation(ports, call, command),
 		"escalation-withdraw": (command, call) => {
-			const withdrawn = escalationTold(
-				ports.orchestrator.escalations.withdraw(command.id, command.note, {
+			const withdrawn = ports.orchestrator.escalations.withdraw(
+				command.id,
+				command.note,
+				{
 					who: call.who(),
 					...(call.caller?.agentId === undefined
 						? {}
 						: { agentId: call.caller.agentId }),
-				}),
+				},
 			);
 			return {
-				message: `${escalationRef(withdrawn.id)}「${withdrawn.title}」(%${String(withdrawn.taskId)}) を取り下げました。`,
-				data: withdrawn,
+				message: `${escalationRef(withdrawn.id)}「${withdrawn.title}」(${taskMark(withdrawn.taskId)}) を取り下げました。`,
+				data: escalationTold(withdrawn),
 			};
 		},
 		decoy: (command, call) => {
@@ -166,7 +172,7 @@ export function acknowledgeEscalation(
 	ports: Ports,
 	memory: TellMemory,
 	call: TellCall,
-	one: EscalationTold,
+	one: Pick<Escalation, "id" | "answer">,
 ): void {
 	memory.markAnswerSeen(callerKey(call.caller), one.id);
 	// A fork handling the answer reads it for the orchestrator.
@@ -199,12 +205,12 @@ async function answerFor(
 			text: markdown,
 		},
 	);
-	const answered = escalationTold(done.escalation);
-	const id = `#${String(answered.id)} 「${answered.title}」`;
+	const answered = done.escalation;
+	const id = `${escalationRef(answered.id)} 「${answered.title}」`;
 	if (done.outcome.kind === "unchanged")
 		return {
-			message: `${id} はもう閉じています (${answered.state})。何も変えていません。`,
-			data: answered,
+			message: `${id} はもう閉じています (${escalationState(answered)})。何も変えていません。`,
+			data: escalationTold(answered),
 		};
 	const undo = answered.recommendation?.undo;
 	return {
@@ -214,7 +220,7 @@ async function answerFor(
 			(answered.agentId === undefined || answered.agentId === agentId
 				? "答えの残りは自分で進めてください。"
 				: `${answered.agentId} に伝えました。`),
-		data: answered,
+		data: escalationTold(answered),
 	};
 }
 
@@ -235,10 +241,7 @@ async function raise(
 	call: TellCall,
 	command: Extract<TellCommand, { verb: "escalation-new" }>,
 ): Promise<TellAnswer> {
-	if (command.body.trim() === "")
-		throw new Refusal(
-			"本文が空です。何をなぜしていたか、何が起きたか (証拠つき)、いま何が要るか、答えのあと何をするかを書いてください。",
-		);
+	checkMarkdown(command.body);
 	const origin = call.origin();
 	// The contact by default: a member is asking for itself.
 	const memberId = origin === "member" ? call.caller?.agentId : undefined;
@@ -250,75 +253,61 @@ async function raise(
 		command.body,
 	);
 	const attachments = attachedFiles(command.attachments);
-	// A task already done has no board to show it on: never refused —
-	// its leader is given it to decide what comes of it.
-	if (task.state.kind === "done") {
-		ports.orchestrator.lines.tellLeader(
-			task.id,
-			[
-				`${callerWords(call)} が、完了した %${String(task.id)} についてマスターへの問いを上げようとしました。続きの作業ならタスクを作り (task new)、マスターに聞くことならそのタスクで上げてください。`,
-				`題: ${command.title}`,
-				...(command.step === undefined ? [] : [`工程: ${command.step}`]),
-				...(command.suppress === undefined
-					? []
-					: [
-							`止める通知: ${command.suppress.event} ${command.suppress.pr ?? ""}`.trim(),
-						]),
-				...(command.options === undefined
-					? []
-					: [`ボタン: ${command.options.join("、")}`]),
-				...(links.length === 0 ? [] : [`リンク: ${links.join(" ")}`]),
-				"本文:",
-				command.body,
-			].join("\n"),
-		);
+	if (
+		ports.orchestrator.escalations.askedOfDone(task.id, {
+			by: callerWords(call),
+			title: command.title,
+			markdown: command.body,
+			step: command.step,
+			suppress: command.suppress,
+			options: command.options,
+			links,
+		})
+	)
 		return {
-			message: `%${String(task.id)} は完了しているので、マスターへの問いにはせず、リーダーに伝えました。${attachments.length === 0 ? "" : `添付の画像 ${String(attachments.length)} 枚は渡していません (要るならリーダーに置き場所を伝えてください)。`}リーダーが続きを決めます。この番を終えるか、ほかの作業を続けてください。`,
+			message: `${taskMark(task.id)} は完了しているので、マスターへの問いにはせず、リーダーに伝えました。${attachments.length === 0 ? "" : `添付の画像 ${String(attachments.length)} 枚は渡していません (要るならリーダーに置き場所を伝えてください)。`}リーダーが続きを決めます。このターンを終えるか、ほかの作業を続けてください。`,
 			data: null,
 		};
-	}
-	const made = escalationTold(
-		ports.orchestrator.escalations.raise({
-			taskId: task.id,
-			kind: command.kind,
-			...(command.step === undefined ? {} : { step: command.step }),
-			...(command.options === undefined ? {} : { options: command.options }),
-			...(command.suppress === undefined
-				? {}
-				: {
-						suppress: {
-							event: command.suppress.event as RowKind,
-							subject: command.suppress.pr ?? "",
-						},
-					}),
-			origin,
-			title: command.title,
-			markdown: withPictures(
-				ports,
-				command.body,
-				ports.orchestrator.escalations.nextEscalationId(),
-				task,
-				attachments,
-			),
-			links,
-			...labelsFor(command.links, links, command.linkLabels),
-			// The contact: the member itself by default.
-			...(command.agent !== undefined
-				? { agentId: boundAgentId(call, task.id, command.agent) }
-				: memberId !== undefined
-					? { agentId: memberId }
-					: {}),
-			...(call.caller?.agentId === undefined
-				? {}
-				: { raisedBy: call.caller.agentId }),
-			...(dropped.length === 0 ? {} : { checks: dropped }),
-			visual: visualRule(command.noVisualAppropriate === true),
-		}),
-	);
+	const made = ports.orchestrator.escalations.raise({
+		taskId: task.id,
+		kind: command.kind,
+		...(command.step === undefined ? {} : { step: command.step }),
+		...(command.options === undefined ? {} : { options: command.options }),
+		...(command.suppress === undefined
+			? {}
+			: {
+					suppress: {
+						event: command.suppress.event as RowKind,
+						subject: command.suppress.pr ?? "",
+					},
+				}),
+		origin,
+		title: command.title,
+		markdown: withPictures(
+			ports,
+			command.body,
+			ports.orchestrator.escalations.nextEscalationId(),
+			task,
+			attachments,
+		),
+		links,
+		...labelsFor(command.links, links, command.linkLabels),
+		// The contact: the member itself by default.
+		...(command.agent !== undefined
+			? { agentId: boundAgentId(ports, call, task.id, command.agent) }
+			: memberId !== undefined
+				? { agentId: memberId }
+				: {}),
+		...(call.caller?.agentId === undefined
+			? {}
+			: { raisedBy: call.caller.agentId }),
+		...(dropped.length === 0 ? {} : { checks: dropped }),
+		visual: visualRule(command.noVisualAppropriate === true),
+	});
 	memory.markAnswerSeen(callerKey(call.caller), made.id);
 	return {
-		message: `${escalationRef(made.id)}「${made.title}」(${made.kind}) を %${String(task.id)} の下書きとして上げました。${draftWords(made.id, made.origin, screenedKind(made.kind), call.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
-		data: made,
+		message: `${escalationRef(made.id)}「${made.title}」(${made.kind}) を ${taskMark(task.id)} の下書きとして上げました。${draftWords(made.id, made.origin, screenedKind(made.kind), call.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
+		data: escalationTold(made),
 	};
 }
 
@@ -328,16 +317,18 @@ async function raise(
  * the newest first.
  */
 export function withPictures(
-	ports: Pick<TellPorts, "escalationFolders">,
+	ports: Pick<TellPorts, "escalationFolders" | "orchestrator">,
 	markdown: string,
 	id: EscalationId,
-	task: Pick<TaskWire, "agents">,
+	task: Task,
 	attachments: readonly AttachmentFile[],
 ): string {
 	return ports.escalationFolders.withFiles(
 		markdown,
 		id,
-		[...task.agents].reverse().map((agent) => agent.agentId),
+		[...ports.orchestrator.members.agentsOf(task)]
+			.reverse()
+			.map((agent) => agent.id),
 		attachments,
 	);
 }
@@ -353,16 +344,14 @@ async function screenEscalation(
 ): Promise<TellAnswer> {
 	// The leader's alone (its card): one of its sessions.
 	const agentId = call.caller!.agentId!;
-	const done = escalationTold(
-		ports.orchestrator.escalations.screen(command.id, {
-			by: agentId,
-			reason: command.reason,
-		}),
-	);
+	const done = ports.orchestrator.escalations.screen(command.id, {
+		by: agentId,
+		reason: command.reason,
+	});
 	const id = `${escalationRef(done.id)} 「${done.title}」`;
 	return {
 		message: `${id} をそのままマスターのボードに出しました (${done.kind})。`,
-		data: done,
+		data: escalationTold(done),
 	};
 }
 
@@ -412,20 +401,19 @@ function showEscalation(
 			data: { markdown: one.question.markdown },
 		};
 	acknowledgeEscalation(ports, memory, call, one);
+	const told = escalationTold(one);
 	return {
 		message: [
 			`task: ${(() => {
 				// A closed one may name a task closed since.
-				const task = ports.orchestrator.board
-					.taskWires()
-					.find((each) => each.id === one.taskId);
+				const task = ports.taskStore.task(one.taskId);
 				return task === undefined
-					? `%${String(one.taskId)} (closed)`
-					: taskLine(task);
+					? `${taskMark(one.taskId)} (closed)`
+					: taskLine(ports.orchestrator.board.taskRef(task));
 			})()}`,
-			...escalationLines(one),
+			...escalationLines(told),
 		].join("\n"),
-		data: one,
+		data: told,
 	};
 }
 
@@ -439,15 +427,13 @@ function reraiseEscalation(
 	call: TellCall,
 	command: Extract<TellCommand, { verb: "escalation-reraise" }>,
 ): TellAnswer {
-	const raised = escalationTold(
-		ports.orchestrator.escalations.reraiseEscalation(
-			command.id,
-			call.caller?.agentId,
-		),
+	const raised = ports.orchestrator.escalations.reraiseEscalation(
+		command.id,
+		call.caller?.agentId,
 	);
 	return {
 		message: `${escalationRef(command.id)} を下書き ${escalationRef(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, raised.origin, screenedKind(raised.kind), call.caller?.agentId !== undefined)}`,
-		data: raised,
+		data: escalationTold(raised),
 	};
 }
 
@@ -464,12 +450,10 @@ function listEscalations(
 	// board yet, so a list that left it out hid it.
 	const all = ports.orchestrator.escalations
 		.all()
-		.map(escalationTold)
+		.map((one) => ({ one, stands: escalationState(one) }))
 		.filter(
-			(one) =>
-				(state === undefined
-					? one.state === "open" || one.state === "screening"
-					: one.state === state) &&
+			({ one, stands }) =>
+				(state === undefined ? isPending(one) : stands === state) &&
 				(task === undefined || one.taskId === task) &&
 				(kind === undefined || one.kind === kind) &&
 				(cause === undefined ||
@@ -482,10 +466,10 @@ function listEscalations(
 				? `${cause === undefined ? "" : `${cause} で上がった`}${state === undefined ? "" : `${state} の`}エスカレーションはありません (${ESCALATION_IS}。困りごとは trouble list です)。`
 				: all
 						.map(
-							(one) =>
-								`${escalationRef(one.id)}  ${one.state}  %${String(one.taskId)}  ${one.kind}  ${timeLength(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at), { language: "en" })}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener, one.origin, "message")})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
+							({ one, stands }) =>
+								`${escalationRef(one.id)}  ${stands}  ${taskMark(one.taskId)}  ${one.kind}  ${timeLength(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at), { language: "en" })}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener, one.origin, "message")})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
 						)
 						.join("\n"),
-		data: { escalations: all },
+		data: { escalations: all.map(({ one }) => escalationTold(one)) },
 	};
 }

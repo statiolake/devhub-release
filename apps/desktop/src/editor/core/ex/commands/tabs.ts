@@ -16,7 +16,7 @@
  * argument form `:tabclose 2` works), `:tab {cmd}` and `+cmd`.
  */
 
-import { vimError } from "../../../../model/vimErrors";
+import { countArgument } from "../dispatch";
 import { openPath } from "../../../session/open";
 import { tabWindow } from "../../../session/windows";
 import {
@@ -89,17 +89,6 @@ export const tabclose = defineEx({
     ),
 });
 
-/** `:tabn [N]` `:tabp [N]`: the argument is a count (`N`), not a page index with a sign. */
-function countArg(ctx: ExContext, arg: string): number | undefined | false {
-  const a = arg.trim();
-  if (a === "") return undefined;
-  if (!/^\d+$/u.test(a)) {
-    ctx.error(vimError.trailing(a));
-    return false;
-  }
-  return Number(a);
-}
-
 export const tabnext = defineEx({
   name: "tabnext",
   title: "次のタブページ",
@@ -109,15 +98,15 @@ export const tabnext = defineEx({
   bar: true,
   args: "raw",
   run(ctx, command) {
-    const count = countArg(ctx, command.args);
-    if (count === false) return;
+    const count = countArgument(ctx, command.args);
+    if (count === "refused") return;
     ctx.session.apply(nextTab(ctx.session.state, ctx.session.tabs(), count));
   },
 });
 
 function previous(ctx: ExContext, arg: string): void {
-  const count = countArg(ctx, arg);
-  if (count === false) return;
+  const count = countArgument(ctx, arg);
+  if (count === "refused") return;
   ctx.session.apply(previousTab(ctx.session.state, ctx.session.tabs(), count));
 }
 

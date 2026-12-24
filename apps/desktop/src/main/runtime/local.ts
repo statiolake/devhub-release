@@ -224,7 +224,7 @@ export class LocalRuntime implements Runtime {
 
 	/**
 	 * DevHub's own Electron as Node (`ELECTRON_RUN_AS_NODE=1`), as the
-	 * login-environment printer and the SDK bridge run it: the Node inside the
+	 * login-environment printer runs it: the Node inside the
 	 * app, whose permission model `scripts/node-permission-probe.mjs` checks.
 	 * Electron's RunAsNode fuse is left on (packaging flips no fuse).
 	 */

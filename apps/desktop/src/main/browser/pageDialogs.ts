@@ -22,6 +22,8 @@
  * The words here are pure, so they are tested without a window.
  */
 
+import { timeLength } from "../../model/amounts.js";
+import { cutTo } from "../../model/cutText.js";
 import type { PageDialogType } from "../../model/browserStates.js";
 import { type AgentRoad } from "./audit.js";
 import type { QuestionRow } from "../questions/questions.js";
@@ -40,6 +42,15 @@ export interface PageDialog {
 	/** The Agent whose page it is, by id (`WorkspaceBrowserImpl.agentOf`); absent: the person's. */
 	readonly agentId?: string;
 }
+
+/**
+ * How long a 離れる answer lets a page's next ask to stay go unheeded: the
+ * leave repeated, or made again by whoever answered.
+ */
+export const MAY_LEAVE_MS = 60_000;
+
+/** What an Agent that answered 離れる is told of it. */
+export const MAY_LEAVE_WORDS = `${timeLength(MAY_LEAVE_MS)}以内の次の移動 (同じ navigate をもう一度) は止められない。`;
 
 /** Who answered a dialog, and by which road. */
 export type DialogAnswerer =
@@ -145,7 +156,7 @@ export function dialogModalLine(dialog: PageDialog): string {
 		case "prompt":
 			return `- [ダイアログ] ${from}: ${JSON.stringify(dialog.message)} (既定の入力 ${JSON.stringify(dialog.defaultText ?? "")}) — 答えるまでページは止まっている。'devhub --tell browser handle-dialog --accept --prompt-text T' で T を入れて OK (--prompt-text なしなら既定の入力のまま)、キャンセルなら --dismiss`;
 		case "beforeunload":
-			return `- [ダイアログ] ${from}: ページが離れるのを止めた (入力した内容が失われるかもしれないため)。ページはそのまま。離れてよいなら 'devhub --tell browser handle-dialog --accept' のあと、1 分以内に同じ移動をもう一度する (今度は止められない)。とどまるなら --dismiss`;
+			return `- [ダイアログ] ${from}: ページが離れるのを止めた (入力した内容が失われるかもしれないため)。ページはそのまま。離れてよいなら 'devhub --tell browser handle-dialog --accept' のあと、${timeLength(MAY_LEAVE_MS)}以内に同じ移動をもう一度する (今度は止められない)。とどまるなら --dismiss`;
 		case "resend":
 			return `- [ダイアログ] ${from}: 答えるのはマスターだけ。ペーンでの答えを待つ`;
 	}
@@ -193,9 +204,5 @@ export function dialogAnswererWords(by: DialogAnswerer): string {
 
 /** What a dialog is, in one line for the browser log: its kind and its words. */
 export function dialogAuditTarget(dialog: PageDialog): string {
-	const words =
-		dialog.message.length > 200
-			? `${dialog.message.slice(0, 200)}…`
-			: dialog.message;
-	return `${dialog.type} ${dialogHost(dialog.site)} ${JSON.stringify(words)}`;
+	return `${dialog.type} ${dialogHost(dialog.site)} ${JSON.stringify(cutTo(dialog.message, 200))}`;
 }

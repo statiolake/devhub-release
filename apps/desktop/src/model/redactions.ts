@@ -62,9 +62,22 @@ function formsOf(value: string): string[] {
   return [...forms].filter((form) => form.length >= MIN_MASKED);
 }
 
+/** What a text is searched with, made once for the forms there are. */
+interface Search {
+  /** Longest first. */
+  readonly forms: readonly (readonly [form: string, mask: string])[];
+  /**
+   * What each form begins with: a text with none of them has no form. Most
+   * have none, and an import of saved passwords adds thousands of forms.
+   */
+  readonly heads: RegExp;
+}
+
 export class Redactions {
-  /** Each form matched, with the mask of the value it is a form of, longest first. */
-  #forms: ReadonlyMap<string, string> = new Map();
+  /** Each form matched, with the mask of the value it is a form of. */
+  readonly #forms = new Map<string, string>();
+  /** `#forms` as a text is searched for them; none: a value was added since. */
+  #search: Search | undefined;
 
   /**
    * A value handed out (a secret): never in a line from now on. Whether it
@@ -73,10 +86,9 @@ export class Redactions {
   add(value: string): boolean {
     if (value.length < MIN_MASKED) return false;
     const mask = maskOf(value.length);
-    const forms = new Map(this.#forms);
     for (const form of formsOf(value))
-      if (!forms.has(form)) forms.set(form, mask);
-    this.#forms = new Map([...forms].sort(([a], [b]) => b.length - a.length));
+      if (!this.#forms.has(form)) this.#forms.set(form, mask);
+    this.#search = undefined;
     return true;
   }
 
@@ -86,8 +98,7 @@ export class Redactions {
    * head of a value cut by the cap would stand unmatched.
    */
   longest(): number {
-    for (const form of this.#forms.keys()) return form.length;
-    return 0;
+    return this.#searched().forms[0]?.[0].length ?? 0;
   }
 
   /**
@@ -105,11 +116,29 @@ export class Redactions {
     return this.#forms.size === 0 ? value : (this.#masked(value, []) as T);
   }
 
+  #searched(): Search {
+    this.#search ??= {
+      forms: [...this.#forms].sort(([a], [b]) => b.length - a.length),
+      heads: new RegExp(
+        [
+          ...new Set(
+            [...this.#forms.keys()].map((form) => form.slice(0, MIN_MASKED)),
+          ),
+        ]
+          .map((head) => head.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"))
+          .join("|"),
+      ),
+    };
+    return this.#search;
+  }
+
   /** `within`: what `value` is a member of, outermost first. */
   #masked(value: unknown, within: readonly object[]): unknown {
     if (typeof value === "string") {
+      const { forms, heads } = this.#searched();
+      if (!heads.test(value)) return value;
       let out: string = value;
-      for (const [form, mask] of this.#forms) out = out.replaceAll(form, mask);
+      for (const [form, mask] of forms) out = out.replaceAll(form, mask);
       return out;
     }
     if (typeof value !== "object" || value === null) return value;

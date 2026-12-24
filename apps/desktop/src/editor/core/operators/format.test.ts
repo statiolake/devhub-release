@@ -4,6 +4,12 @@ import { describe, expect, it } from "vitest";
 import { vimWithVimKeys as vim } from "../vimKeys.testKit";
 
 describe("gq and gw", () => {
+  it("only spaces and tabs make a line blank: a full-width space is text", () => {
+    vim("|aa\n\u3000\nbb", { options: { "editor.text_width": 20 } })
+      .keys("gqG")
+      .is("|aa \u3000 bb");
+  });
+
   it("gqq breaks a line at 'textwidth'", () => {
     vim("|aaa bbb ccc ddd eee", { options: { "editor.text_width": 10 } })
       .keys("gqq")

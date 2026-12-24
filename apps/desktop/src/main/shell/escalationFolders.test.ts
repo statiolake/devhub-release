@@ -76,7 +76,7 @@ describe("the pictures an escalation's body names", () => {
 		const body = files.withFiles("![一覧](shot.png)", escalationId(7), [AGENT]);
 		expect(body).toContain(join(userData, "devhub", "escalations", "7"));
 		expect(kept(7)).toEqual([project]);
-		expect(files.fileCount(7)).toBe(1);
+		expect(files.fileCount(escalationId(7))).toBe(1);
 	});
 
 	it("are read in the orchestrator's folder when it is about no Agent that is open", () => {
@@ -101,7 +101,7 @@ describe("the pictures an escalation's body names", () => {
 				AGENT,
 			]),
 		).toThrow(EscalationFileError);
-		expect(files.fileCount(7)).toBe(0);
+		expect(files.fileCount(escalationId(7))).toBe(0);
 	});
 
 	it("are the ones a command attached, before a file of the same name in the folder", () => {
@@ -112,7 +112,7 @@ describe("the pictures an escalation's body names", () => {
 			[AGENT],
 			[{ name: "shot.png", bytes: PNG }],
 		);
-		expect(files.fileCount(7)).toBe(1);
+		expect(files.fileCount(escalationId(7))).toBe(1);
 		expect(kept(7)).toEqual([""]);
 	});
 });

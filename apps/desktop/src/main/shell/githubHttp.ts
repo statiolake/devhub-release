@@ -114,7 +114,7 @@ export function answeredWith(
 			shown:
 				status >= 500
 					? "GitHub 側でエラーが起きています。"
-					: `GitHub が要求を断りました${said === undefined ? "" : `: ${said}`}。`,
+					: `${gitHubRefused(said)}。`,
 		},
 		{ status },
 	);
@@ -331,4 +331,9 @@ export async function refusalSentence(
 	} catch {
 		return undefined;
 	}
+}
+
+/** GitHub answered with an error: `said`, its own words, when it had any. */
+export function gitHubRefused(said: string | undefined): string {
+	return `GitHub が要求を断りました${said === undefined ? "" : `: ${said}`}`;
 }

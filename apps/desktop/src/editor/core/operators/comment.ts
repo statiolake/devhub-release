@@ -18,17 +18,18 @@
  * when uncommented becomes empty. Each target is toggled on its own; a line
  * of two targets (N cursors) is toggled once, with the first.
  *
- * The cursor goes to the first line of the target: keeping its screen
- * column ('nostartofline', as `>`) for a linewise one (`gcc`, `gcip`, visual
- * `V`), else to that line's first non-blank. Left out: Neovim's `gc` text object
+ * The cursor goes to the first line of the target: where `>` leaves it
+ * (`startOfLine`) for a linewise one (`gcc`, `gcip`, visual `V`), else to
+ * that line's first non-blank. Left out: Neovim's `gc` text object
  * (`dgc`, and `gcgc` uncommenting the comment block around the cursor, as
  * vim-commentary's `gcu`): `gcgc` is `gcc` here.
  */
 
 import type { ChangeContext } from "../context";
 import type { Language } from "../languageFeatures";
+import { startOfLine } from "../options/startofline";
 import { defineOperator } from "../registry";
-import { indentOf } from "../text";
+import { indentOf, isBlankLine } from "../text";
 import { firstNonBlankOf, linesOf } from "../targets";
 
 /** The comment that opens (and, for a block comment, closes) a line. */
@@ -44,8 +45,6 @@ function partsOf(language: Language): Parts | undefined {
     return { left: language.blockComment[0], right: language.blockComment[1] };
   return undefined;
 }
-
-const isBlank = (line: string) => /^[ \t]*$/u.test(line);
 
 /**
  * Where `line`'s comment strings are, as 0-based `[from, to)` spans to
@@ -79,7 +78,7 @@ function toggle(
   parts: Parts,
 ): void {
   const text = lines.map((l) => ctx.buffer.getLineContent(l));
-  const filled = text.filter((t) => !isBlank(t));
+  const filled = text.filter((t) => !isBlankLine(t));
   if (filled.length === 0) return;
   const range = (
     lineNumber: number,
@@ -98,7 +97,7 @@ function toggle(
       if (!spans) return;
       const close = spans.close;
       const rest = line.slice(spans.open[1], close ? close[0] : line.length);
-      if (isBlank(rest)) {
+      if (isBlankLine(rest)) {
         // Nothing left of the line: empty, no trailing indent.
         ctx.edit(range(lineNumber, 0, line.length), "");
         return;
@@ -114,7 +113,7 @@ function toggle(
     .reduce((a, b) => (b.length < a.length ? b : a));
   lines.forEach((lineNumber, i) => {
     const line = text[i];
-    if (isBlank(line)) return;
+    if (isBlankLine(line)) return;
     ctx.edit(range(lineNumber, indent.length, indent.length), `${parts.left} `);
     if (parts.right !== "")
       ctx.edit(range(lineNumber, line.length, line.length), ` ${parts.right}`);
@@ -138,9 +137,11 @@ export const commentOperator = defineOperator({
       for (const l of lines) done.add(l);
       toggle(ctx, lines, parts);
       if (target.type === "line") {
-        // 'nostartofline': the text moves under the cursor's screen column.
         const cursor = ctx.cursors.cursors[target.cursor];
-        ctx.placeCursor(target.cursor, { lineNumber: first, x: cursor.wantX });
+        ctx.placeCursor(target.cursor, {
+          lineNumber: first,
+          x: startOfLine(ctx, cursor),
+        });
       } else {
         ctx.placeCursor(target.cursor, (after) =>
           firstNonBlankOf(after.buffer, first),

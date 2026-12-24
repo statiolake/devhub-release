@@ -19,7 +19,6 @@ import {
   CHECK_WORDS,
   CLOSE_REASON_WORDS,
   ITEM_STATE_WORDS,
-  closedUndone,
   fromFork,
   gitHubItemUrl,
   issueName,
@@ -27,7 +26,11 @@ import {
   type NamedItem,
   repositoryName,
 } from "../../model/github";
-import { itemGlyph } from "../components/itemGlyph";
+import {
+  itemGlyph,
+  itemLinkMark,
+  type ItemLinkState,
+} from "../components/itemGlyph";
 import type { TaskPullWire } from "../../ipc/orchestratorBoard";
 import { raisedMark } from "../../model/raised";
 import type { KeyboardEventHandler, MouseEventHandler, ReactNode } from "react";
@@ -246,24 +249,6 @@ export function ItemRowsView({
   );
 }
 
-/** An item's state as an item link's glyph is coloured (`.mac-item-link`). */
-export type ItemLinkState = "open" | "done" | "closed" | undefined;
-
-/** An item's state for its link: a draft, and an Issue closed undone, are quiet. */
-function itemLinkState(item: NamedItem): ItemLinkState {
-  switch (item.state) {
-    case "open":
-      return "open";
-    case "merged":
-      return "done";
-    case "closed":
-      if (item.kind === "pull") return "closed";
-      return closedUndone(item) ? undefined : "done";
-    default:
-      return undefined;
-  }
-}
-
 /**
  * The item link (`docs/design-language.md`, "An item link"): the row set in
  * a line of other things. Its state's glyph in the state's colour, its
@@ -354,8 +339,7 @@ export function IssueItemLink({
   return (
     <ItemLink
       url={gitHubItemUrl(issue)}
-      glyph={itemGlyph(issue)}
-      state={itemLinkState(issue)}
+      {...itemLinkMark(issue)}
       number={`#${String(issue.number)}`}
       title={issue.title}
       menu={menu}
@@ -389,8 +373,7 @@ export function PullItemLink({
   return (
     <ItemLink
       url={gitHubItemUrl(pull)}
-      glyph={itemGlyph(pull)}
-      state={itemLinkState(pull)}
+      {...itemLinkMark(pull)}
       number={`#${String(pull.number)}`}
       title={pull.title}
       says={base === undefined ? undefined : `マージ先: ${base}`}

@@ -68,6 +68,15 @@ describe("the registry of previewable kinds", () => {
     expect(of("md", DECK)).toBe("marp");
   });
 
+  it("takes an xml block for a picture only when it is one <svg>", () => {
+    const picture = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    const of = (code: string) => previewKindOfFence("xml", code)?.id;
+    expect(of(`<?xml version="1.0"?>\n${picture}`)).toBe("svg");
+    expect(of(`<!-- a -->\n${picture}`)).toBe("svg");
+    expect(of("<project><svg/></project>")).toBeUndefined();
+    expect(of(`${picture}<other/>`)).toBeUndefined();
+  });
+
   it("leaves code, and an empty block, as code", () => {
     expect(previewKindOfFence("ts", "# not markdown")).toBeUndefined();
     expect(previewKindOfFence(undefined, "# Title")).toBeUndefined();
@@ -119,6 +128,10 @@ describe("a Marp deck", () => {
   it("is named by its title when saved", () => {
     expect(deckName(DECK)).toBe("Atlas pitch");
     expect(deckName("# untitled")).toBe("slides");
+    // Whatever is front matter to say it is a deck is to name it too.
+    const spaced = "\uFEFF--- \nmarp: true\ntitle: Plan\n...\n# A";
+    expect(isMarpDeck(spaced)).toBe(true);
+    expect(deckName(spaced)).toBe("Plan");
   });
 
   it("is rendered with no HTML, no script and nothing fetched", () => {

@@ -4,6 +4,14 @@
  * at once (`agent wait` is answered minutes later) share nothing.
  */
 
+import { openAgent, openAgents } from "./agents.js";
+import {
+	taskMark,
+	parseMarkedTaskId,
+	type EscalationId,
+	type TaskId,
+} from "../../../model/orchestrationIds.js";
+import type { WorkspaceId, AgentId } from "../../../model/ids.js";
 import { joined } from "../../../model/japaneseSpacing.js";
 import {
 	namesOfMachine,
@@ -12,13 +20,11 @@ import {
 } from "../../../model/machineId.js";
 import { machineCalled } from "../../../model/machineName.js";
 import { type Numbered } from "../../../model/archive.js";
-import { escalationTold } from "../../orchestrator/boardWire.js";
-import type { EscalationId, TaskId } from "../../../model/orchestrationIds.js";
 import { escalationRef } from "../../../model/raised.js";
 import type { Agent } from "../../../model/agent.js";
-import type { AgentId } from "../../../model/ids.js";
 import type { RaisedBy } from "../../../model/screening.js";
-import type { StartAsker } from "../../../model/tasks.js";
+import { primaryOf } from "../../../model/taskAgents.js";
+import type { StartAsker, Task } from "../../../model/tasks.js";
 import { leaderTo } from "../../orchestrator/memberMessages.js";
 import type { Closed } from "../../../model/archive.js";
 import { closedRefusal } from "../../../model/archiveForAgents.js";
@@ -26,10 +32,7 @@ import {
 	memberContext,
 	type SessionContext,
 } from "../../orchestrator/sessionContext.js";
-import type {
-	EscalationTold,
-	TaskTold,
-} from "../../../ipc/orchestratorBoard.js";
+import type { Escalation } from "../../../model/escalations.js";
 import type { TellVerb, TellCommand } from "./command.js";
 import {
 	findWorkspace,
@@ -42,8 +45,9 @@ import { noProfile } from "./words/profile.js";
 import type { WorkspacePlace } from "./words/workspace.js";
 import { stripSlashes } from "../../../model/pathNames.js";
 import { Refusal } from "../../../model/refusal.js";
+import type { StartSide } from "../../../model/startRules.js";
 import type { VerbCaller } from "../../../model/verbCards.js";
-import { parseMarkedTaskId } from "../../../model/plan.js";
+import { named } from "../../../model/idNames.js";
 
 /** The command of verb `V`. */
 export type CommandOf<V extends TellVerb, C = TellCommand> = C extends {
@@ -68,7 +72,7 @@ export interface StartCommand {
 	 * Workspace of a new agent. The Workspace is held open until then
 	 * (`MemberRuns.startsIn`).
 	 */
-	readonly prepared?: PreparedIssue | { readonly workspaceId: string };
+	readonly prepared?: PreparedIssue | { readonly workspaceId: WorkspaceId };
 	/** Who asked: the command runs as theirs. */
 	readonly caller?: TellCaller;
 	/** Who asked and in what context, in words, for the agent it starts (`starts.ts`, `tag`). */
@@ -125,22 +129,21 @@ export class TellCall {
 	}
 
 	/**
-	 * What the caller's session is for, the live state first: the router;
+	 * What the caller's session is for, as DevHub has it now: the router;
 	 * a running leader turn, from its delivery; an agent bound to an open task,
-	 * that task's member (whatever its environment said at its start); else
-	 * its `DEVHUB_CONTEXT` hint; else none (a person's terminal, an outside
-	 * caller), which the rule table does not limit.
+	 * that task's member; else none (a person's terminal, an outside caller),
+	 * which the rule table does not limit. Never what the caller says of
+	 * itself: its environment is its own to write.
 	 */
 	sessionContext(): SessionContext | undefined {
-		const caller = this.caller;
-		const id = caller?.agentId;
+		const id = this.caller?.agentId;
 		if (id === undefined) return undefined;
 		const o = this.ports.orchestrator;
 		if (id === o.orchestratorAgentId) return o.leaderTurns.routerContext();
 		const fork = o.leaderTurns.forkContext(id);
 		if (fork !== undefined) return fork;
 		const bound = o.members.taskOf(id);
-		return bound === undefined ? caller?.context : memberContext(bound);
+		return bound === undefined ? undefined : memberContext(bound);
 	}
 
 	/**
@@ -154,11 +157,7 @@ export class TellCall {
 		if (this.callerIsOrchestrator() || this.callerIsFork()) return "leader";
 		const id = this.caller?.agentId;
 		if (id === undefined) return "person";
-		const agent = this.ports
-			.workspaces()
-			.flatMap((workspace) => workspace.agents)
-			.find((one) => one.id === id);
-		return agent?.managed === true ? "managed" : "person";
+		return openAgent(this.ports, id)?.managed === true ? "managed" : "person";
 	}
 
 	/** Who runs this, as the verbs' cards name them (`VerbCard.by`). */
@@ -177,12 +176,16 @@ export class TellCall {
 	/**
 	 * Whether the caller is the orchestrator's side: the orchestrator agent,
 	 * or an agent it manages (a helper it started, `--managed`). A folder it
-	 * opens for its work is managed (`Workspace.managed`); any other caller's
-	 * is not.
+	 * opens for its work is managed (`Workspace.managed`), and a start from it
+	 * is GUI only (`leaderStarts`); any other caller's is not.
 	 */
 	callerIsOrchestratorSide(): boolean {
-		const asker = this.asker();
-		return asker === "leader" || asker === "managed";
+		return this.asker() !== "person";
+	}
+
+	/** Whose what it starts is (`model/startRules.ts`). */
+	startSide(): StartSide {
+		return this.callerIsOrchestratorSide() ? "leader" : "person";
 	}
 
 	/** `name`'s agent id, or undefined when it names none running. */
@@ -211,10 +214,7 @@ export class TellCall {
 			{
 				ephemeral:
 					this.ports.orchestrator.members.taskOf(agentId)?.ephemeral === true,
-				kind: this.ports
-					.workspaces()
-					.flatMap((workspace) => workspace.agents)
-					.find((one) => one.id === agentId)?.profile.kind,
+				kind: openAgent(this.ports, agentId)?.profile.kind,
 			},
 			text,
 		);
@@ -224,8 +224,7 @@ export class TellCall {
 	 * Whether the caller is the orchestrator agent itself: the main leader,
 	 * and the subagents of its CLI (they run in its process, so their
 	 * commands carry the `DEVHUB_ORIGIN` DevHub gave it at its start). Read
-	 * against the live orchestrator's id, never a role the caller states
-	 * (`DEVHUB_CONTEXT`, an argument). A fork is an agent of its own.
+	 * against the live orchestrator's id, never a role the caller states. A fork is an agent of its own.
 	 */
 	callerIsOrchestrator(): boolean {
 		const id = this.caller?.agentId;
@@ -238,10 +237,9 @@ export class TellCall {
 	 * Escalation `id` as DevHub holds it; one closed and no longer held is
 	 * refused with what it was (`closedRefusal`: the archive is read only).
 	 */
-	escalation(id: EscalationId): EscalationTold {
+	escalation(id: EscalationId): Escalation {
 		const found = this.ports.orchestrator.escalations
 			.all()
-			.map(escalationTold)
 			.find((one) => one.id === id);
 		if (found !== undefined) return found;
 		const closed = this.ports.orchestrator.closed({ kind: "escalation", id });
@@ -256,16 +254,14 @@ export class TellCall {
 	 * Task `id`, open; one closed is refused with what it was
 	 * (`closedRefusal`: the archive is read only).
 	 */
-	task(id: TaskId): TaskTold {
-		const found = this.ports.orchestrator.board
-			.taskWires()
-			.find((one) => one.id === id);
+	task(id: TaskId): Task {
+		const found = this.ports.taskStore.task(id);
 		if (found !== undefined) return found;
 		const closed = this.ports.orchestrator.closed({ kind: "task", id });
 		throw new Refusal(
 			closed !== undefined
 				? closedRefusal(closed)
-				: `%${String(id)} はありません。devhub --tell task list で番号を確かめてください。`,
+				: `${taskMark(id)} はありません。devhub --tell task list で番号を確かめてください。`,
 		);
 	}
 
@@ -275,12 +271,9 @@ export class TellCall {
 	): Closed | undefined {
 		const open =
 			ref.kind === "task"
-				? this.ports.orchestrator.board
-						.taskWires()
-						.some((one) => one.id === ref.id)
+				? this.ports.taskStore.task(ref.id) !== undefined
 				: this.ports.orchestrator.escalations
 						.all()
-						.map(escalationTold)
 						.some((one) => one.id === ref.id);
 		return open ? undefined : this.ports.orchestrator.closed(ref);
 	}
@@ -305,10 +298,8 @@ export class TellCall {
 			throw new Refusal(
 				`${command} はエージェントのものです。エージェント自身のペーンから実行してください（ここはターミナルで、エージェントではありません）。${instead}`,
 			);
-		for (const workspace of this.ports.workspaces()) {
-			const agent = workspace.agents.find((one) => one.id === caller.agentId);
-			if (agent) return agent;
-		}
+		const agent = openAgent(this.ports, caller.agentId);
+		if (agent !== undefined) return agent;
 		throw new Refusal(
 			`尋ねているエージェント (${caller.agentId}) は、もう DevHub で開いていません。`,
 		);
@@ -368,9 +359,7 @@ export class TellCall {
 	}
 
 	agent(name: string): Agent {
-		const all = this.ports
-			.workspaces()
-			.flatMap((workspace) => workspace.agents);
+		const all = openAgents(this.ports);
 		// `%T`: the task's primary member (`primaryOf`), open now.
 		const id = parseMarkedTaskId(name);
 		if (id !== undefined) {
@@ -383,28 +372,23 @@ export class TellCall {
 			if (found === undefined)
 				throw new Refusal(
 					task.agents.length === 0
-						? `%${String(id)} にはエージェントがいません。主担当を始めてください (agent new --task ${String(id)} --primary …)。`
-						: task.primaryAgentId === undefined
-							? `%${String(id)} には主担当がいません。エージェントから選ぶ (task primary ${String(id)} <agent>) か、始めてください (agent new --task ${String(id)} --primary …)。`
-							: `%${String(id)} の主担当はいま開いていません。devhub --tell agent resume %${String(id)} で戻してください。`,
+						? `${taskMark(id)} にはエージェントがいません。主担当を始めてください (agent new --task ${String(id)} --primary …)。`
+						: primaryOf(task) === undefined
+							? `${taskMark(id)} には主担当がいません。エージェントから選ぶ (task primary ${String(id)} <agent>) か、始めてください (agent new --task ${String(id)} --primary …)。`
+							: `${taskMark(id)} の主担当はいま開いていません。devhub --tell agent resume ${taskMark(id)} で戻してください。`,
 				);
 			return found;
 		}
-		const exact = all.filter(
-			(agent) => agent.id === name || agent.name === name,
+		const found = named(
+			all,
+			name,
+			(agent) => agent.id,
+			(agent) => agent.name === name,
 		);
-		if (exact.length === 1) return exact[0]!;
-		if (exact.length > 1)
+		if (found.length === 1) return found[0]!;
+		if (found.length > 1)
 			throw new Refusal(
-				`${JSON.stringify(name)} は ${String(exact.length)} 人のエージェントに当たります。id で指定してください: ${exact.map((agent) => agent.id).join(", ")}。`,
-			);
-		const prefixed = all.filter(
-			(agent) => name.length >= 4 && agent.id.startsWith(name),
-		);
-		if (prefixed.length === 1) return prefixed[0]!;
-		if (prefixed.length > 1)
-			throw new Refusal(
-				`${JSON.stringify(name)} は複数のエージェントの id の先頭に当たります。もっと長く指定してください。`,
+				`${JSON.stringify(name)} は ${String(found.length)} 人のエージェントに当たります。id で指定してください: ${found.map((agent) => agent.id).join(", ")}。`,
 			);
 		throw new Refusal(
 			`${JSON.stringify(name)} というエージェントはいません。devhub --tell agent list で確かめてください。`,
@@ -430,12 +414,9 @@ export class TellCall {
 		return workspace;
 	}
 
-	/** What an Agent may do to others and not to itself. */
-	notSelf(agent: Agent, act: string): void {
-		if (this.caller?.agentId !== undefined && this.caller.agentId === agent.id)
-			throw new Refusal(
-				`エージェントは自分自身を ${act} できません。マスターかほかのエージェントに頼んでください。`,
-			);
+	/** What an Agent may do to others and not to itself: refused, as `said`, where the caller is `agent`. */
+	notSelf(agent: Agent, said: string): void {
+		if (this.caller?.agentId === agent.id) throw new Refusal(said);
 	}
 
 	/** The machine a folder named by path (or `--all`) is on: the asking `devhub`'s. */

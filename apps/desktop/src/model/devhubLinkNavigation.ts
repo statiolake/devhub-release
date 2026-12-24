@@ -32,6 +32,7 @@ import type {
   LinkPlaces,
   ResolvedLink,
 } from "./devhubLink.js";
+import { taskRef } from "./plan.js";
 import { Refusal } from "./refusal.js";
 
 /**
@@ -98,7 +99,7 @@ export async function navigateLink(
     case "task":
       await ports.dispatch({
         type: "show_orchestrator_view",
-        view: { kind: "graph", popover: `t${String(target.task.id)}` },
+        view: { kind: "graph", popover: taskRef(target.task.id) },
         reason: "explicit",
       });
       return;

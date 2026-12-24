@@ -35,8 +35,6 @@ export const DEVHUB_VARIABLES = {
 	 * `model/paneOrigin.ts`'s.
 	 */
 	origin: "DEVHUB_ORIGIN",
-	/** The asking session's role and subject (`orchestrator/sessionContext.ts`). */
-	context: "DEVHUB_CONTEXT",
 	/** How DevHub is started when nothing answers: a JSON array of words. */
 	launchCommand: "DEVHUB_LAUNCH_COMMAND",
 } as const;

@@ -55,7 +55,7 @@ export function recordsUnread(
 	copy: string,
 ): FileSaid {
 	return {
-		summary: `DevHub の記録 ${basename(path)} のうち ${String(records.length)} 件を読めませんでした（番号が正しくありません）。`,
+		summary: `DevHub の記録 ${basename(path)} のうち ${String(records.length)} 件を読めませんでした。`,
 		detail: `読めなかったもの: ${records.join("、")}。残りはすべて読めていて、DevHub はこのまま使えます。元のファイルの写しは ${copy} に残します。`,
 	};
 }

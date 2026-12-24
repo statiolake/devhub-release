@@ -69,6 +69,25 @@ describe("a read-only buffer", () => {
     expect(v.engine.message).toEqual(E21);
   });
 
+  it.each([
+    ["u", "u"],
+    [":undo", ":undo<CR>"],
+  ])("refuses %s of a change made before it was read-only", (_, keys) => {
+    const session = new SessionStore({
+      session: openPath(emptySession("/work").session, {
+        file: machineFile("a.txt"),
+      }).session,
+      effects: [],
+    });
+    const v = vim("|ab", { session }).keys("x").is("|b");
+    session.apply({
+      session: updateBuffer(session.state, 1, { readOnly: true }),
+      effects: [],
+    });
+    v.keys(keys).is("|b");
+    expect(v.engine.message).toEqual(E21);
+  });
+
   it("refuses :r", () => {
     const store = readOnly();
     const v = vim("|ab", { session: store }).keys(":r other.txt<CR>");

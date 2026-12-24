@@ -1,3 +1,4 @@
+import { cutTo, lineTo } from "./cutText.js";
 import { timeLength } from "./amounts.js";
 import type {
   RunningTask,
@@ -165,7 +166,7 @@ export function accountAfter(
             ? `: ${firstLine(toolErrorText(one) ?? "")}`.replace(/: $/u, "")
             : "";
         return [
-          `[tool] ${call.length > ACCOUNT_CALL_CHARS ? `${call.slice(0, ACCOUNT_CALL_CHARS)}…` : call} (${one.status}${failure})`,
+          `[tool] ${cutTo(call, ACCOUNT_CALL_CHARS)} (${one.status}${failure})`,
         ];
       }
       case "notice":
@@ -202,12 +203,7 @@ export function activityExcerpt(
   now: number,
   runningFor: (entry: ToolEntry) => number | undefined,
 ): string | undefined {
-  const cut = (text: string): string => {
-    const line = text.trim().replace(/\s+/gu, " ");
-    return line.length > ACTIVITY_FIELD_CHARS
-      ? `${line.slice(0, ACTIVITY_FIELD_CHARS)}…`
-      : line;
-  };
+  const cut = (text: string): string => lineTo(text, ACTIVITY_FIELD_CHARS);
   const main = entries
     .filter((one) => !("parent" in one) || one.parent === null)
     .slice(-ACTIVITY_ENTRIES);

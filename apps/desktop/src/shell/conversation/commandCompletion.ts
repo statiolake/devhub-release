@@ -17,16 +17,19 @@ import {
   type TranscriptEntry,
 } from "../../model/conversation";
 
-/** A name being typed after a trigger, and where its trigger starts in the text. */
-export interface CompletionQuery {
+/** A run of the text that is a command's or a skill's name after its trigger, known or not. */
+export interface NameToken {
   readonly trigger: SlashCommand["trigger"];
   readonly name: string;
   readonly start: number;
-  /** Where the typed name ends: the caret. */
+  /** Where the name ends. */
   readonly end: number;
   /** Whether the trigger is the message's first word. */
   readonly leading: boolean;
 }
+
+/** The name being typed: it ends at the caret. */
+export type CompletionQuery = NameToken;
 
 const JAPANESE =
   "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff00-\\uffef";
@@ -45,35 +48,45 @@ export function opensCommand(before: string): boolean {
   return /[\s([{]/u.test(last) || JAPANESE_CHAR.test(last);
 }
 
-/** How much of `rest` is a name typed after a trigger: up to whitespace, a `/` or `$`, or Japanese text. */
-export function nameLength(rest: string): number {
-  const end = rest.search(NAME_END);
-  return end === -1 ? rest.length : end;
+/**
+ * Every name in `text`, in order: a `/` where a command can start
+ * (`opensCommand`), a `$` at the start or after whitespace, and what follows it
+ * up to whitespace, a `/` or `$`, or Japanese text.
+ */
+export function nameTokens(text: string): readonly NameToken[] {
+  return [...text.matchAll(/[/$]/gu)].flatMap(({ 0: found, index: start }) => {
+    const trigger = found as SlashCommand["trigger"];
+    const opens =
+      trigger === "/"
+        ? opensCommand(text.slice(Math.max(0, start - 2), start))
+        : start === 0 || /\s/u.test(text[start - 1]!);
+    if (!opens) return [];
+    const rest = text.slice(start + 1);
+    const length = rest.search(NAME_END);
+    const name = length === -1 ? rest : rest.slice(0, length);
+    const end = start + 1 + name.length;
+    return [{ trigger, name, start, end, leading: start === 0 }];
+  });
+}
+
+/** Whether `command` may be where the name is: inside a message, only one that may stand there. */
+export function mayStandAt(
+  command: SlashCommand,
+  { leading }: Pick<NameToken, "leading">,
+): boolean {
+  return leading || mayStandInside(command);
 }
 
 /**
  * The name being typed at the caret (default: the end), or `undefined` when
- * the composer is not typing one. A completion is offered while the word
- * before the caret is a trigger and a name: a `/` as the first word or
- * anywhere a command can start (see `opensCommand`), a `$` after any
- * whitespace or at the start.
+ * the composer is not typing one.
  */
 export function completionQuery(
   text: string,
   caret: number = text.length,
 ): CompletionQuery | undefined {
-  const before = text.slice(0, caret);
-  const found = /[/$][^\s/$]*$/u.exec(before);
-  if (!found) return undefined;
-  const start = found.index;
-  const trigger = found[0][0] as SlashCommand["trigger"];
-  const head = before.slice(0, start);
-  const opens =
-    trigger === "/" ? opensCommand(head) : head === "" || /\s$/u.test(head);
-  if (!opens) return undefined;
-  const name = found[0].slice(1);
-  if (nameLength(name) !== name.length) return undefined;
-  return { trigger, name, start, end: caret, leading: start === 0 };
+  const last = nameTokens(text.slice(0, caret)).at(-1);
+  return last?.end === caret ? last : undefined;
 }
 
 /**
@@ -103,8 +116,7 @@ export function completions(
 ): readonly SlashCommand[] {
   const offered = commands.filter(
     (command) =>
-      command.trigger === query.trigger &&
-      (query.leading || query.trigger === "$" || mayStandInside(command)),
+      command.trigger === query.trigger && mayStandAt(command, query),
   );
   return bestFirst(
     matching(query.name, offered, { text: (command) => command.name }),

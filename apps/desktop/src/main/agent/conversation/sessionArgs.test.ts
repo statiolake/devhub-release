@@ -7,12 +7,10 @@ import {
 	resumedSession,
 	resumedWord,
 	pickedSession,
-	forkArgs,
-	forksClaudeSession,
-	codexStructuredArgs,
-	codexForkArgs,
 	withSession,
 } from "./sessionArgs.js";
+import { forkArgs, forksClaudeSession } from "./claude/sessionArgs.js";
+import { codexForkArgs, codexStructuredArgs } from "./codex/sessionArgs.js";
 
 describe("the one spelling of a resume", () => {
 	it("is the terminal mode's arguments, and reads back from the end of an argv", () => {
@@ -144,6 +142,24 @@ describe("the CLI's argv for a session", () => {
 		expect(
 			withSession("codex", ["resume", "--last", "-m", "x"], ["resume", "t"]),
 		).toEqual(["-m", "x", "resume", "t"]);
+	});
+
+	it("takes a flag out with its value, and leaves no word of it behind", () => {
+		const id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+		for (const picks of [
+			["--resume-drops-turn", "u1", "--resume", "old"],
+			["--resume-drops-turn=u1", "--resume=old"],
+			["--session-id", id],
+			[`--session-id=${id}`],
+			["--resume", "old", "--fork-session", "--session-id", id],
+		])
+			expect(
+				withSession(
+					"claude",
+					["--model", "x", ...picks, "--verbose"],
+					["--resume", "new"],
+				),
+			).toEqual(["--model", "x", "--verbose", "--resume", "new"]);
 	});
 
 	it("starts a new session when nothing picks one", () => {

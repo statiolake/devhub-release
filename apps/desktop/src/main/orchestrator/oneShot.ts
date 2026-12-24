@@ -4,7 +4,7 @@
  * steps"): one process per question — the question in on stdin, the answer
  * out on stdout — with no pane, host, app-server handshake, row or
  * injection queue around it. What its CLI is told (`oneShotArgs`) and how
- * its output is read (`oneShotReply`) are `bare.ts`'s, beside what a bare
+ * its output is read (`oneShotReply`) are `bareOneShot.ts`'s, beside what a bare
  * GUI session is told; this module only runs the process, under one
  * deadline (`QUICK_ASK_TIMEOUT_MS`), and says why when it fails: it could
  * not start, it outran the deadline, it wrote more than a reply, or its

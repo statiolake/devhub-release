@@ -220,23 +220,24 @@ describe("the tooltip page", () => {
     expect(past!.querySelector(".tooltip-meter-reset")).toHaveTextContent(
       /以降の報告なし$/u,
     );
-    expect(unknown).toHaveTextContent("weekly報告なし");
+    expect(unknown).toHaveTextContent("weekly不明");
     expect(unknown).toHaveTextContent("リセット時刻の報告なし");
     expect(unknown).toHaveAttribute("data-level", "calm");
   });
 
-  /** The status colour rides on the line, because the row's mark is coloured. */
-  it("carries an Agent's status colour onto the line that says it", () => {
+  it("draws an Agent's status with the row's own mark", () => {
     render(<Tooltip />);
     send({
       lines: [
         { text: "Codex 1", style: "name" },
-        { icon: "statusWaiting", text: "Waiting", tone: "waiting" },
+        { status: "asking", text: "Waiting" },
       ],
     });
     expect(
-      document.querySelectorAll(".tooltip-line")[1]?.getAttribute("data-tone"),
-    ).toBe("waiting");
+      document
+        .querySelectorAll(".tooltip-line")[1]
+        ?.querySelector(".mac-status[data-status=asking] [data-shape=disc]"),
+    ).not.toBeNull();
   });
 
   /**
@@ -661,7 +662,7 @@ describe("the tooltip page", () => {
       });
       expect(copied).toEqual(["/Users/me/src/widget-tooltips"]);
       expect(own).toHaveAttribute("data-copied", "true");
-      expect(glyph(own)).toBe("statusIdle");
+      expect(glyph(own)).toBe("copied");
       expect(glyph(main)).toBe("copy");
       act(() => {
         vi.advanceTimersByTime(COPIED_SHOWN_MS);

@@ -81,11 +81,14 @@
  */
 
 import {
+  taskMark,
+  gateMark,
   gateId,
   type GateId,
   type TaskId,
-  isNumbered,
   taskId,
+  parseTaskId,
+  parseGateId,
 } from "./orchestrationIds.js";
 import type { DecoyName } from "./ruleCards.js";
 import {
@@ -93,6 +96,7 @@ import {
   checkedGate,
   isPerson,
   GATE_LANE_KINDS,
+  termWords,
   type GateTerm,
   type Satisfier,
 } from "./gateTerms.js";
@@ -253,33 +257,17 @@ export function gateRef(id: GateId): GateRef {
   return `g${id}`;
 }
 
-/** A task as it is typed (`12`, `#12`, `%12`, `T12`, `t12`, `task=12`): its id. */
-export function parseTaskId(text: string): TaskId | undefined {
-  return /^\d+$/u.test(text.trim()) ? taskIdIn(text) : parseMarkedTaskId(text);
-}
-
-/**
- * The same where a bare number is no task, or not surely one: an Agent's id
- * may begin with digits.
- */
-export function parseMarkedTaskId(text: string): TaskId | undefined {
-  const marked = /^(?:%|#|t|T|task=)(\d+)$/u.exec(text.trim());
-  return marked === null ? undefined : taskIdIn(marked[1]!);
-}
-
-function taskIdIn(digits: string): TaskId | undefined {
-  const id = Number(digits);
-  return isNumbered(id) && id <= 999_999_999 ? taskId(id) : undefined;
-}
-
-/** A task (`parseTaskId`); `g3`, `gate=3` a gate. */
+/** A task (`parseTaskId`: a bare number is one), or a gate as marked (`parseGateId`: `g3`, `gate=3`). */
 export function parseNodeRef(text: string): NodeRef | undefined {
-  const trimmed = text.trim();
-  const gate = /^(?:g|gate=)(\d{1,9})$/u.exec(trimmed);
-  if (gate !== null && Number(gate[1]) >= 1)
-    return gateRef(gateId(Number(gate[1])));
-  const task = parseTaskId(trimmed);
-  return task === undefined ? undefined : taskRef(task);
+  const task = parseTaskId(text);
+  if (task !== undefined) return taskRef(task);
+  const gate = parseGateId(text);
+  return gate === undefined ? undefined : gateRef(gate);
+}
+
+/** Whether `text` is a node as DevHub writes it (`t12`, `g3`), not as one may type it. */
+export function isNodeRef(text: string): text is NodeRef {
+  return parseNodeRef(text) === text;
 }
 
 /** A node's number, whichever it is: a task's or a gate's. */
@@ -301,9 +289,7 @@ export function isTaskRef(ref: NodeRef): ref is TaskRef {
 
 /** `%12` or `gate=3`, as a line says it. */
 export function refWords(ref: NodeRef): string {
-  return isTaskRef(ref)
-    ? `%${String(refId(ref))}`
-    : `gate=${String(refId(ref))}`;
+  return isTaskRef(ref) ? taskMark(refId(ref)) : gateMark(refId(ref));
 }
 
 export function estimateMs(estimate: Estimate | undefined): number {
@@ -398,6 +384,36 @@ export interface Urgency {
   readonly infeasible?: NodeRef;
   /** When it becomes behind, if it is not yet (the timer's moment). */
   readonly at?: number;
+}
+
+/** The risk a task's own deadline is at. */
+export type DeadlineRisk = "overdue" | "late" | "behind";
+
+/** The risk a task's place in the plan is at. */
+export type PlanRisk = DeadlineRisk | "scope_conflict";
+
+/**
+ * How `urgency` puts its deadline at risk: past, impossible for a time gate
+ * that opens too late, or behind; undefined: it does not.
+ */
+export function deadlineRisk(urgency: Urgency): DeadlineRisk | undefined {
+  if (urgency.overdue) return "overdue";
+  if (urgency.infeasible !== undefined) return "late";
+  return urgency.behind ? "behind" : undefined;
+}
+
+/**
+ * The worst of what puts a task at risk. `finishPassed`: the latest it can
+ * finish for a deadline after it is gone, which is as bad as its own being
+ * past. Time comes before scopes: two that overlap can still be ordered.
+ */
+export function planRisk(of: {
+  readonly deadline: DeadlineRisk | undefined;
+  readonly finishPassed: boolean;
+  readonly conflicted: boolean;
+}): PlanRisk | undefined {
+  if (of.finishPassed) return "overdue";
+  return of.deadline ?? (of.conflicted ? "scope_conflict" : undefined);
 }
 
 export interface StalledRoot {
@@ -510,8 +526,8 @@ export class Plan {
       const ids = new Set(own.map(refId));
       if (gate.by.kind === "task" && ids.has(gate.by.task))
         return gate.by.task === refId(after)
-          ? `満たす者 (--by %${String(gate.by.task)}) が、ゲートが止めるタスクそのものです`
-          : `満たす者 (--by %${String(gate.by.task)}) が、ゲートが止めるタスク (%${String(refId(after))}) の後にあります`;
+          ? `満たす者 (--by ${taskMark(gate.by.task)}) が、ゲートが止めるタスクそのものです`
+          : `満たす者 (--by ${taskMark(gate.by.task)}) が、ゲートが止めるタスク (${taskMark(refId(after))}) の後にあります`;
     }
     return undefined;
   }
@@ -542,24 +558,61 @@ export class Plan {
       if (condition.kind.startsWith("checks"))
         return `${condition.kind}: はなくなりました。PR のチェックは決まると通知されるので、待ちません。${GATE_LANE_KINDS}`;
     for (const task of held) {
-      const cards = this.input.cards(task);
-      if (cards === undefined) continue;
-      if (cards.unread.length > 0)
-        return `%${String(task)} のカード ${cards.unread[0]!} はまだ GitHub から読めていないので、タスクが止まっているか分かりません。少ししてからやり直してください`;
-      // A fact of its step not read yet (a pull request's details): being
-      // read now, never a verdict either way.
-      if (cards.state.kind === "unknown")
-        return `%${String(task)} のワークフローの工程を決める事実 (PR の詳細など) をまだ GitHub から読み込み中なので、タスクが止まっているか分かりません。少ししてからやり直してください`;
-      if (cards.state.kind === "workable")
-        return `%${String(task)} には進められるカード (開いていて、ワークフローの状態が止めていない) があります。待つのではなく進めてください`;
-      if (cards.state.kind === "closed")
-        return `%${String(task)} のカードはすべて閉じているか、ワークフローの状態が done = "auto" (完了判定がそこで閉じる) です。止まっていません`;
-      if (cards.state.kind === "undecided")
-        return `%${String(task)} のワークフローの工程が決まっていません (ステップ未確定)。止まっているとは言えないので、先に工程を決めてください (task workflow enter)`;
-      if (cards.state.kind === "held")
-        return `%${String(task)} は止まっていません。ワークフローの状態「${cards.state.state}」が一時停止 (ゲートなしでそれ自体が待ち) です`;
+      const no = this.cardsRefuse(task);
+      if (no !== undefined) return no.why;
     }
     return undefined;
+  }
+
+  /**
+   * Why no gate may stand before task `task`, by its cards: they do not
+   * block it. `read` false: they are not read, so none may be added yet, and
+   * one that stands stays. Undefined: one may (blocked, a task with no card,
+   * or nothing wired to read cards from).
+   */
+  cardsRefuse(
+    task: TaskId,
+  ): { readonly why: string; readonly read: boolean } | undefined {
+    const cards = this.input.cards?.(task);
+    if (cards === undefined) return undefined;
+    const ref = taskMark(task);
+    const notRead = (what: string) => ({
+      read: false,
+      why: `${what}ので、タスクが止まっているか分かりません。少ししてからやり直してください`,
+    });
+    const no = (why: string) => ({ read: true, why });
+    if (cards.unread.length > 0)
+      return notRead(
+        `${ref} のカード ${cards.unread[0]!} はまだ GitHub から読めていない`,
+      );
+    const { state } = cards;
+    switch (state.kind) {
+      // A fact of its step not read yet (a pull request's details): being
+      // read now, never a verdict either way.
+      case "unknown":
+        return notRead(
+          `${ref} のワークフローの工程を決める事実 (PR の詳細など) をまだ GitHub から読み込み中な`,
+        );
+      case "workable":
+        return no(
+          `${ref} には進められるカード (開いていて、ワークフローの状態が止めていない) があります。待つのではなく進めてください`,
+        );
+      case "closed":
+        return no(
+          `${ref} のカードはすべて閉じているか、ワークフローの状態が done = "auto" (完了判定がそこで閉じる) です。止まっていません`,
+        );
+      case "undecided":
+        return no(
+          `${ref} のワークフローの工程が決まっていません (ステップ未確定)。止まっているとは言えないので、先に工程を決めてください (task workflow enter)`,
+        );
+      case "held":
+        return no(
+          `${ref} は止まっていません。ワークフローの状態「${state.state}」が一時停止 (ゲートなしでそれ自体が待ち) です`,
+        );
+      case "blocked":
+      case "none":
+        return undefined;
+    }
   }
 
   /**
@@ -589,7 +642,7 @@ export class Plan {
       for (const ref of next) {
         if (ref === gateRef(gate.id)) continue;
         if (isTaskRef(ref) && want.has(refId(ref)))
-          return `満たす者 (--by %${String(gate.by.task)}) 自身が、ゲートが止める %${String(refId(ref))} を待っています。これでは誰も満たせません`;
+          return `満たす者 (--by ${taskMark(gate.by.task)}) 自身が、ゲートが止める ${taskMark(refId(ref))} を待っています。これでは誰も満たせません`;
         if (!seen.has(ref)) {
           seen.add(ref);
           todo.push(ref);
@@ -603,6 +656,13 @@ export class Plan {
   satisfiedAt(ref: NodeRef): number | undefined {
     if (isTaskRef(ref)) return this.#tasks.get(refId(ref))?.done?.at;
     return this.#gates.get(refId(ref))?.satisfied?.at;
+  }
+
+  /** `%12`, or a gate with what it waits for, as a line says it. */
+  words(ref: NodeRef): string {
+    return isTaskRef(ref)
+      ? refWords(ref)
+      : `${refWords(ref)} ${(this.gate(refId(ref))?.conditions ?? []).map(termWords).join("; ")}`;
   }
 
   /** Its predecessors not satisfied yet. */
@@ -918,8 +978,8 @@ export class Plan {
    * each one derived from a deadline after it, with the deadline it comes
    * from.
    */
-  latestFinish(): Map<NodeRef, { readonly at: number; readonly from: number }> {
-    const out = new Map<NodeRef, { at: number; from: number }>();
+  latestFinish(): Map<NodeRef, { readonly at: number; readonly from: TaskId }> {
+    const out = new Map<NodeRef, { at: number; from: TaskId }>();
     for (const root of this.deadlineRoots())
       for (const [ref, at] of this.#latestFrom(root)) {
         const before = out.get(ref);

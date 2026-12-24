@@ -1,5 +1,13 @@
+import type { SessionContext } from "./sessionContext.js";
+import { ephemeralRefusal, ROUTER_KEY } from "./sessionContext.js";
+import {
+	taskMark,
+	parseMarkedTaskId,
+	type GateId,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
+import { shortId, named } from "../../model/idNames.js";
 import { type AgentId } from "../../model/ids.js";
-import type { GateId, TaskId } from "../../model/orchestrationIds.js";
 import { gitHubUrlKey, isPullKey, linkName } from "../../model/github.js";
 import { terminalAgentRefusal, turnReadable } from "../../model/turns.js";
 import type { PlanReview } from "./planReview.js";
@@ -9,6 +17,7 @@ import type {
 	TaskAgentPick,
 } from "../../model/taskAgents.js";
 import type { Task } from "../../model/tasks.js";
+import { pullKeysOf } from "../../model/cardTree.js";
 import {
 	Plan,
 	normalizeScope,
@@ -21,7 +30,6 @@ import {
 	type Ownership,
 	CardStateRefusal,
 	PlanError,
-	parseMarkedTaskId,
 } from "../../model/plan.js";
 import type { NewPlannedTask, TaskStore } from "./taskStore.js";
 import { Refusal } from "../../model/refusal.js";
@@ -43,14 +51,17 @@ export interface ResumeTarget {
 	readonly task: Task;
 	readonly agent: TaskAgent;
 	/** The agent running that conversation now. */
-	readonly live?: string;
+	readonly live?: AgentId;
 	/** `%T`'s primary (`primaryOf`), and the others. */
 	readonly pick?: TaskAgentPick;
 }
 
 export interface TaskPlanPorts {
 	/** What the service was handed. */
-	readonly host: Pick<OrchestratorServicePorts, "log" | "setTimer" | "agents">;
+	readonly host: Pick<
+		OrchestratorServicePorts,
+		"log" | "setTimer" | "agent" | "agents"
+	>;
 	readonly store: Pick<
 		TaskStore,
 		| "bind"
@@ -127,7 +138,7 @@ export class TaskPlan {
 	setPinned(id: TaskId, pinned: boolean): void {
 		this.ports.store.setPinned(id, pinned);
 		this.ports.host.log(
-			`[run.pin] %${String(id)}: ${pinned ? "pinned" : "unpinned"}`,
+			`[run.pin] ${taskMark(id)}: ${pinned ? "pinned" : "unpinned"}`,
 		);
 		this.ports.observe();
 	}
@@ -152,7 +163,7 @@ export class TaskPlan {
 	}
 
 	/** The net pairs crossed by the person's recent graph moves. */
-	readonly #priorityChanges = new Map<string, readonly [number, number]>();
+	readonly #priorityChanges = new Map<string, readonly [TaskId, TaskId]>();
 
 	#priorityChangeTimer: { cancel(): void } | undefined;
 
@@ -172,7 +183,7 @@ export class TaskPlan {
 		this.ports.reviews().personActed();
 
 		for (const other of crossed) {
-			const pair: readonly [number, number] = before
+			const pair: readonly [TaskId, TaskId] = before
 				? [task, other]
 				: [other, task];
 			const key = `${String(Math.min(task, other))}:${String(Math.max(task, other))}`;
@@ -250,9 +261,43 @@ export class TaskPlan {
 			.find((one) => one.a === id || one.b === id);
 		if (conflict !== undefined) {
 			const other = conflict.a === id ? conflict.b : conflict.a;
-			return `スコープ (${conflict.scopes.join(", ")}) が %${String(other)} と重なり、2 つに順序がありません。同じパスで同時に動きかねないので、そのタスクの後か前に置くか (--after ${String(other)} / --before ${String(other)})、スコープを変えてください`;
+			return `スコープ (${conflict.scopes.join(", ")}) が ${taskMark(other)} と重なり、2 つに順序がありません。同じパスで同時に動きかねないので、そのタスクの後か前に置くか (--after ${String(other)} / --before ${String(other)})、スコープを変えてください`;
 		}
 		return undefined;
+	}
+
+	/**
+	 * A task as `task new` asks for it, `context` who asks: an ephemeral one
+	 * only where a timer is handled (`ephemeralRefusal`), and none that may
+	 * not stand where it is put (`placementProblem`). A leader turn's is its
+	 * own until its pass ends (`newTask`).
+	 */
+	askedTask(
+		request: NewPlannedTask,
+		context: SessionContext | undefined,
+	): Task {
+		const inside =
+			context?.task === undefined
+				? undefined
+				: this.ports.store.task(context.task);
+		const refused =
+			request.ephemeral === true
+				? ephemeralRefusal(context, inside)
+				: undefined;
+		if (refused !== undefined) throw new Refusal(refused);
+		const problem = this.placementProblem(request);
+		if (problem !== undefined)
+			throw new Refusal(
+				`task new を断りました: ${problem}。何も作っていません。`,
+			);
+		return this.newTask(
+			request,
+			context?.role === "router"
+				? ROUTER_KEY
+				: context?.role === "handler"
+					? context.delivery
+					: undefined,
+		);
 	}
 
 	/**
@@ -282,7 +327,7 @@ export class TaskPlan {
 			const facts = (one: string) =>
 				laneItem(this.ports.cards.cardFacts(), one);
 			if (
-				task.pulls.some((one) => gitHubUrlKey(one) === key) &&
+				pullKeysOf(task).includes(key) &&
 				(facts(issue)?.related?.includes(key) === true ||
 					facts(key)?.related?.includes(issue) === true)
 			)
@@ -306,7 +351,7 @@ export class TaskPlan {
 				this.ports.leaderTurns.isFork(agentId)
 			)
 				throw new Refusal(
-					`エージェント ${agentId.slice(0, 8)} はリーダー (リーダーかその fork) で、タスクのエージェントにはなりません。`,
+					`エージェント ${shortId(agentId)} はリーダー (リーダーかその fork) で、タスクのエージェントにはなりません。`,
 				);
 		const live = this.ports.host.agents();
 		for (const agentId of agentIds) {
@@ -314,18 +359,18 @@ export class TaskPlan {
 			if (agent !== undefined && !turnReadable(agent))
 				throw new Refusal(
 					terminalAgentRefusal(
-						`${agent.name} (${agentId.slice(0, 8)}) を %${String(id)} に付けていません`,
+						`${agent.name} (${shortId(agentId)}) を ${taskMark(id)} に付けていません`,
 					),
 				);
 		}
-		const names = new Map<string, string>(
+		const names = new Map<AgentId, string>(
 			live.map((one) => [one.id, one.name]),
 		);
 		const bound = this.ports.store.bind(
 			id,
 			agentIds.map((agentId) => ({
 				agentId,
-				name: names.get(agentId) ?? agentId.slice(0, 8),
+				name: names.get(agentId) ?? shortId(agentId),
 			})),
 			this.ports.now(),
 			role,
@@ -340,9 +385,7 @@ export class TaskPlan {
 	 * entry beside the old one.
 	 */
 	succeedTaskAgent(id: TaskId, was: string, agentId: AgentId): Task {
-		const name =
-			this.ports.host.agents().find((one) => one.id === agentId)?.name ??
-			agentId.slice(0, 8);
+		const name = this.ports.host.agent(agentId)?.name ?? shortId(agentId);
 		const bound = this.ports.store.succeed(
 			id,
 			was,
@@ -362,12 +405,12 @@ export class TaskPlan {
 	/**
 	 * The agent `agent resume <task|agent>` brings back: the latest of the
 	 * task's bound agents (`text` a task: `%12`, `#12`, `12`), or the
-	 * bound agent `text` names (its id, a 4+ prefix, or its name), newest
+	 * bound agent `text` names (`named`), newest
 	 * task first. Undefined: `text` names neither (it may be a session id).
 	 * `live` is the agent running that conversation now, when one is.
 	 */
 	resumeTarget(text: string): ResumeTarget | undefined {
-		const liveIds = new Set<string>(
+		const liveIds = new Set<AgentId>(
 			this.ports.host.agents().map((one) => one.id),
 		);
 		const answer = (task: Task, agent: TaskAgent) => ({
@@ -382,21 +425,20 @@ export class TaskPlan {
 			if (pick === undefined)
 				throw new Refusal(
 					task.agents.length === 0
-						? `%${String(task.id)} にはエージェントがいません。主担当を始めてください (agent new --task ${String(task.id)} --primary … / issue assign … --task ${String(task.id)} --primary)。`
-						: `%${String(task.id)} には主担当がいません。エージェントから選ぶか (task primary ${String(task.id)} <agent>: ${task.agents.map((one) => `${one.agentId.slice(0, 8)} ${one.name}`).join(", ")})、id で再開してください (agent resume <agent>)。`,
+						? `${taskMark(task.id)} にはエージェントがいません。主担当を始めてください (agent new --task ${String(task.id)} --primary … / issue assign … --task ${String(task.id)} --primary)。`
+						: `${taskMark(task.id)} には主担当がいません。エージェントから選ぶか (task primary ${String(task.id)} <agent>: ${task.agents.map((one) => `${shortId(one.agentId)} ${one.name}`).join(", ")})、id で再開してください (agent resume <agent>)。`,
 				);
 			return { ...answer(task, pick.agent), pick };
 		}
 		const id = text.trim();
-		const matches: { task: Task; agent: TaskAgent }[] = [];
-		for (const task of [...this.ports.store.tasks()].reverse())
-			for (const agent of task.agents)
-				if (
-					agent.agentId === id ||
-					(id.length >= 4 && agent.agentId.startsWith(id)) ||
-					agent.name === id
-				)
-					matches.push({ task, agent });
+		const matches = named(
+			[...this.ports.store.tasks()]
+				.reverse()
+				.flatMap((task) => task.agents.map((agent) => ({ task, agent }))),
+			id,
+			(one) => one.agent.agentId,
+			(one) => one.agent.name === id,
+		);
 		if (matches.length === 0) return undefined;
 		if (new Set(matches.map((one) => one.agent.agentId)).size > 1)
 			throw new Refusal(
@@ -410,7 +452,9 @@ export class TaskPlan {
 	 * those open now (to send to or read). Undefined: none.
 	 */
 	pickAgent(taskId: TaskId, liveOnly = false): TaskAgentPick | undefined {
-		const live = new Set<string>(this.ports.host.agents().map((one) => one.id));
+		const live = new Set<AgentId>(
+			this.ports.host.agents().map((one) => one.id),
+		);
 		return this.ports.store.pickAgent(
 			taskId,
 			liveOnly ? (agent) => live.has(agent.agentId) : undefined,

@@ -52,7 +52,7 @@ import {
 	MIGRATE_SECRETS,
 	parseSecretRef,
 	reservedRefProblem,
-	SECRET_NAME_MAX,
+	SECRET_NAME_WORDS,
 	SECRETS_PAGE,
 	type DevhubRef,
 } from "../../model/secretRef.js";
@@ -65,6 +65,7 @@ import {
 } from "./keychainStatus.js";
 import { readSecretFile, SECRET_FILE_BYTES } from "./secretFile.js";
 import type { LoginBook } from "./logins.js";
+import type { SecretValue } from "./secretValue.js";
 import { meansAbsent } from "../runtime/meansAbsent.js";
 import { STATE_FOLDERS } from "../storage/recordFiles.js";
 
@@ -94,19 +95,32 @@ export async function storeSecret(
 	store: Pick<SecretStore, "set">,
 	logins: Pick<LoginBook, "look"> | undefined,
 	ref: DevhubRef,
-	value: string,
+	value: SecretValue,
 ): Promise<void> {
 	const reserved = reservedRefProblem(ref);
 	if (reserved !== undefined) throw new Refusal(reserved);
 	// The resolver reads it trimmed.
-	if (value.trim().length < MIN_MASKED) {
+	if (value.reveal("store").trim().length < MIN_MASKED) {
 		const seen = logins?.look();
-		if (seen?.records.some((one) => one.ref === ref.uri) !== true)
+		if (seen?.records.some((one) => one.ref.uri === ref.uri) !== true)
 			throw new Refusal(
 				`値が ${String(MIN_MASKED)} 文字より短いので、保存していません。この短さでは、エージェントが見る出力に出たときに伏せ字にできません。値が途中で切れていないか確かめてください。${seen?.unread === undefined ? "" : `ログインのパスワードなら短くても保存できますが、そうなのかを今は確かめられません。${seen.unread}`}`,
 			);
 	}
-	await store.set(ref, value);
+	await putSecret(store, ref, value);
+}
+
+/**
+ * `value` into the store at `ref`: where every value typed, piped in or
+ * imported becomes the text a store writes. The store itself takes and gives
+ * text, as the Keychain and a file have it.
+ */
+export async function putSecret(
+	store: Pick<SecretStore, "set">,
+	ref: DevhubRef,
+	value: SecretValue,
+): Promise<void> {
+	await store.set(ref, value.reveal("store"));
 }
 
 /** Which store it is: the macOS Keychain, or files of DevHub's own. */
@@ -177,7 +191,7 @@ function checkValue(ref: DevhubRef, value: string): void {
 function checkLegacyName(name: string): void {
 	if (!isSecretName(name))
 		throw new Refusal(
-			`${JSON.stringify(name)} は以前のシークレットの名前ではありません（英小文字・数字・. _ - で ${String(SECRET_NAME_MAX)} 文字まで）`,
+			`${JSON.stringify(name)} は以前のシークレットの名前ではありません（${SECRET_NAME_WORDS}）`,
 		);
 }
 

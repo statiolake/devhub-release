@@ -94,7 +94,7 @@ export class FakePtyServer implements PtyServer {
 					: {}),
 				...(one.spec.context === undefined
 					? {}
-					: { context: one.spec.context }),
+					: { context: "container" as const }),
 			}),
 		);
 		return listed.map((pty) => {

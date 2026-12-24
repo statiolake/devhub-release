@@ -36,7 +36,7 @@ export function extensionInfoText(info: ExtensionInfoWire): string {
       part.approved === null
         ? "未確認"
         : part.approved.length === 0
-          ? "nothing"
+          ? "なし"
           : part.approved.join(" ");
     const wants =
       part.capabilities.length === 0 ? "-" : part.capabilities.join(" ");
@@ -67,7 +67,7 @@ export function extensionInfoText(info: ExtensionInfoWire): string {
   return [
     `${info.title} ${info.version} (${info.name}, ${info.repository} ${info.tag})`,
     ...columns([header, ...rows]),
-    ...grants.map((g) => `grant ${g}`),
+    ...grants.map((g) => `許可 ${g}`),
   ].join("\n");
 }
 

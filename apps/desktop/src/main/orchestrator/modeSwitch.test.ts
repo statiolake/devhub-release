@@ -16,7 +16,7 @@ describe("the nightly switch to off (auto_off)", () => {
 		run.pass(at(20) + 30_000 - run.clock.now);
 		expect(run.service.modes.mode).toBe("off");
 		expect(run.service.board.wire()).toMatchObject({
-			paused: true,
+			mode: "off",
 			autoOff: { at: at(20) },
 		});
 		// Listed with the events, never delivered.

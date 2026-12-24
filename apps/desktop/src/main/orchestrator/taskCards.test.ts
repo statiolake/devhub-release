@@ -35,6 +35,7 @@ import {
 	withPulls,
 	world,
 	issue,
+	issueAt,
 	REC,
 	BODY,
 	REVIEW_BODY,
@@ -72,9 +73,13 @@ describe("observed Project workflows", () => {
 		const workflow = () =>
 			run.service.board.taskWire(run.store.task(task.id)!).workflow;
 		run.service.observe();
-		expect(workflow()).toMatchObject({ status: "matched", name: "implement" });
+		expect(workflow()).toMatchObject({
+			reading: { kind: "matched", state: { name: "implement" } },
+		});
 		withPulls(run, run.store.task(task.id)!, [url]);
-		expect(workflow()).toMatchObject({ status: "matched", name: "draft" });
+		expect(workflow()).toMatchObject({
+			reading: { kind: "matched", state: { name: "draft" } },
+		});
 	});
 
 	it("reads a step through: no pull request is each pull fact's absence, and details not read leave the task 未読 with why, never an undecided step", () => {
@@ -109,13 +114,17 @@ describe("observed Project workflows", () => {
 		run.service.observe();
 		// No pull request linked: pull.review is none, so a step is read.
 		expect(wire().workflow).toMatchObject({
-			status: "matched",
-			name: "unreviewed",
+			reading: {
+				kind: "matched",
+				state: {
+					name: "unreviewed",
+				},
+			},
 		});
 		// Linked, its details not read: a card not read — 未読, being read.
 		withPulls(run, run.store.task(task.id)!, [url]);
 		expect(wire().workflow).toMatchObject({
-			status: "unread",
+			reading: { kind: "notRead" },
 			unread: { kind: "github" },
 		});
 		expect(wire().state.kind).toBe("unread");
@@ -256,7 +265,9 @@ describe("observed Project workflows", () => {
 		await expect(
 			run.service.moves.enterWorkflow(task.id, "publish"),
 		).resolves.toBe("publish");
-		expect(workflow()).toMatchObject({ status: "matched", name: "publish" });
+		expect(workflow()).toMatchObject({
+			reading: { kind: "matched", state: { name: "publish" } },
+		});
 	});
 
 	it("an escalation with no --step is a plain question, even with one step in the workflow: no button of its own, and 「すすめてよい」 in words records nothing", async () => {
@@ -530,7 +541,7 @@ describe("observed Project workflows", () => {
 			moveHead("abc1234", "Publishing");
 			return run.raiseDraft({ ...asking("deliverable"), agentId: WORKER });
 		});
-		expect(workflow()).toMatchObject({ status: "unmatched" });
+		expect(workflow()).toMatchObject({ reading: { kind: "unmatched" } });
 		await new Promise<void>((done) => setImmediate(done));
 		run.later(1_000);
 		await new Promise<void>((done) => setImmediate(done));
@@ -582,19 +593,25 @@ describe("observed Project workflows", () => {
 		const report = await ask();
 		await run.service.answers.give(report.id, "すすめてよい", "すすめてよい");
 		moveHead("abc1234", "Publishing");
-		expect(workflow()).toMatchObject({ status: "matched", name: "publish" });
+		expect(workflow()).toMatchObject({
+			reading: { kind: "matched", state: { name: "publish" } },
+		});
 		expect(run.store.task(task.id)?.approvals?.["deliverable"]).toMatchObject({
 			entered: true,
 		});
 		// A new head while there: it stays.
 		moveHead("def5678", "Publishing");
-		expect(workflow()).toMatchObject({ status: "matched", name: "publish" });
+		expect(workflow()).toMatchObject({
+			reading: { kind: "matched", state: { name: "publish" } },
+		});
 		// Leaving every state of the step consumes it: back needs a new one.
 		moveHead("def5678", "Blocked");
-		expect(workflow()).toMatchObject({ status: "matched", name: "blocked" });
+		expect(workflow()).toMatchObject({
+			reading: { kind: "matched", state: { name: "blocked" } },
+		});
 		expect(run.store.task(task.id)?.approvals?.["deliverable"]).toBeUndefined();
 		moveHead("def5678", "Publishing");
-		expect(workflow()).toMatchObject({ status: "unmatched" });
+		expect(workflow()).toMatchObject({ reading: { kind: "unmatched" } });
 	});
 
 	it("直してほしい and words record nothing: the answer goes to the leader", async () => {
@@ -745,7 +762,12 @@ describe("observed Project workflows", () => {
 		const task = run.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
 		run.service.observe();
 		expect(run.service.board.taskWire(task).workflow).toMatchObject({
-			name: "work",
+			reading: {
+				kind: "matched",
+				state: {
+					name: "work",
+				},
+			},
 		});
 		run.invariant.items = [
 			{ ...working, state: "closed", assignedToMe: false },
@@ -788,7 +810,12 @@ describe("observed Project workflows", () => {
 			run.service.moves.enterWorkflow(task.id, "work"),
 		).resolves.toBe("work");
 		expect(run.service.board.taskWire(task).workflow).toMatchObject({
-			name: "work",
+			reading: {
+				kind: "matched",
+				state: {
+					name: "work",
+				},
+			},
 		});
 	});
 
@@ -805,8 +832,7 @@ describe("observed Project workflows", () => {
 			assignedToMe: false,
 			boards: [{ ref: "acme/7", lane: "Inbox" }],
 		});
-		const bobs = issue({
-			...knownItem(OTHER_URL),
+		const bobs = issueAt(OTHER_URL, {
 			title: "B",
 			assignedToMe: false,
 			assignees: ["bob"],
@@ -838,7 +864,7 @@ describe("observed Project workflows", () => {
 		expect(entered).toEqual([ISSUE_URL]);
 		expect(
 			run.service.board.taskWire(run.store.task(a.id)!).workflow,
-		).toMatchObject({ name: "work" });
+		).toMatchObject({ reading: { kind: "matched", state: { name: "work" } } });
 		const said = run.logs.filter((one) =>
 			one.startsWith("[devhub] workflow reset at start:"),
 		);
@@ -941,7 +967,12 @@ describe("observed Project workflows", () => {
 		run.service.observe();
 		await new Promise<void>((done) => setImmediate(done));
 		expect(run.service.board.taskWire(task).workflow).toMatchObject({
-			name: "second",
+			reading: {
+				kind: "matched",
+				state: {
+					name: "second",
+				},
+			},
 		});
 		expect(prompts).toHaveLength(1);
 	});
@@ -1251,7 +1282,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		expect(run.service.gates.all()).toEqual([]);
 		expect(run.logs).toContainEqual(
 			expect.stringMatching(
-				/を %1 から外しました \(カードがもうブロックされていない \(作業できるカードがある\)\)/u,
+				/を %1 から外しました \(カードがもうブロックされていない: %1 には進められるカード .*\)$/u,
 			),
 		);
 	});
@@ -1918,7 +1949,7 @@ describe("before GitHub's first complete pass", () => {
 		});
 		run.invariant.cards = [
 			blockedIssue(),
-			issue({ ...knownItem("https://github.com/acme/app/issues/5") }),
+			issueAt("https://github.com/acme/app/issues/5"),
 		];
 		for (let pass = 0; pass < 3; pass += 1) run.later(61_000);
 		const wire = run.service.board.taskWire(run.store.task(workable.id)!);
@@ -1931,9 +1962,8 @@ describe("before GitHub's first complete pass", () => {
 		// The pass lands, with an Issue of the person's no task covers.
 		run.invariant.items = [
 			blockedIssue(),
-			issue({ ...knownItem("https://github.com/acme/app/issues/5") }),
-			issue({
-				...knownItem("https://github.com/acme/app/issues/77"),
+			issueAt("https://github.com/acme/app/issues/5"),
+			issueAt("https://github.com/acme/app/issues/77", {
 				title: "新しい",
 			}),
 		];

@@ -153,9 +153,9 @@ describe("the API part of the Usage popup", () => {
       "使用不可 · API キーを読めない",
     );
     expect(say({ limitUsd: 0 })).toBe("上限に到達 · 月間上限 $0");
-    expect(say({})).toBe("今月 ~$23.40 / $100（DevHub）");
+    expect(say({})).toBe("今月 ~$23.40 / $100.00（DevHub）");
     expect(say({ credit: { ...facts.credit, countedUsd: 100 } })).toBe(
-      "今月 ~$100.00 / $100（DevHub） · 上限に到達",
+      "今月 ~$100.00 / $100.00（DevHub） · 上限に到達",
     );
     expect(say({ credit: { ...facts.credit, exhausted: { at: NOW } } })).toBe(
       "クレジット切れ · API が拒否",
@@ -166,10 +166,10 @@ describe("the API part of the Usage popup", () => {
       unpricedModels: ["claude-opus-5-99"],
     };
     expect(say({ credit: unpriced })).toBe(
-      "今月 ~$60.00 / $100（DevHub） · 価格のない claude-opus-5-99 は最も高い価格で計算",
+      "今月 ~$60.00 / $100.00（DevHub） · 価格のない claude-opus-5-99 は最も高い価格で計算",
     );
     expect(say({ credit: { ...unpriced, countedUsd: 100 } })).toBe(
-      "今月 ~$100.00 / $100（DevHub） · 上限に到達 · 価格のない claude-opus-5-99 は最も高い価格で計算",
+      "今月 ~$100.00 / $100.00（DevHub） · 上限に到達 · 価格のない claude-opus-5-99 は最も高い価格で計算",
     );
   });
 
@@ -199,7 +199,7 @@ describe("the API part of the Usage popup", () => {
     const meter = container.querySelector(".tooltip-meter")!;
     expect(meter).toHaveAttribute("data-estimate", "true");
     expect(meter).toHaveTextContent("~23%");
-    expect(meter).toHaveTextContent("今月 ~$23.40 / $100（DevHub）");
+    expect(meter).toHaveTextContent("今月 ~$23.40 / $100.00（DevHub）");
     expect(
       container
         .querySelector(".tooltip-meter-track")!

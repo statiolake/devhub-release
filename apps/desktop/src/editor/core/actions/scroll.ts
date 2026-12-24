@@ -21,14 +21,19 @@
  * `View.windowRows` too.
  */
 
-import type { ChangeContext, CommandContext, Placement } from "../context";
+import { clampPos } from "../cursors";
+import type {
+  ChangeContext,
+  CommandContext,
+  LineX,
+  Placement,
+} from "../context";
 import { positionAtWantX, wantedX } from "../change";
 import { defineAction, defineState } from "../registry";
-import { startofline } from "../options/startofline";
+import { startOfLine } from "../options/startofline";
 import { scrolloff } from "../options/window";
-import { lastGraphemeStart } from "../text";
 import { isVisual, type Cursor, type Pos } from "../types";
-import { cursorRows, rowOf } from "../view";
+import { cursorRows, rowOf, type ScrollPlace } from "../view";
 import { firstNonBlankOf } from "../targets";
 
 /** `CTRL-D` / `CTRL-U`'s amount: the last count given, 0 for half a window. */
@@ -52,25 +57,20 @@ function onRow(
   cursor: Cursor,
   viewLine: number,
 ): Placement {
+  const x = startOfLine(ctx, cursor);
   let pos: Pos;
-  if (ctx.option(startofline)) {
+  if (x === "nonBlank") {
     const { lineNumber } = ctx.view.viewToModel({ viewLine, column: 1 });
     pos = firstNonBlankOf(ctx.buffer, lineNumber);
   } else {
-    pos = ctx.view.positionAtX(viewLine, wantedX(cursor.wantX));
+    pos = ctx.view.positionAtX(viewLine, wantedX(x));
   }
   const visual = isVisual(ctx.mode);
-  if (!visual) {
-    const text = ctx.buffer.getLineContent(pos.lineNumber);
-    pos = {
-      lineNumber: pos.lineNumber,
-      column: Math.min(pos.column, lastGraphemeStart(text) + 1),
-    };
-  }
+  if (!visual) pos = clampPos(ctx.buffer, pos, "normal");
   return {
     head: pos,
     anchor: visual ? cursor.anchor : pos,
-    wantX: cursor.wantX,
+    ...(x === "nonBlank" ? {} : { wantX: x }),
   };
 }
 
@@ -215,14 +215,16 @@ export const scrollPageUp = defineAction({
 
 // ---- zt zz zb ------------------------------------------------------------------
 
-type At = "top" | "center" | "bottom";
-
 /**
  * Put the primary's line (or line `count`) at `at` in the window. With a
  * count the cursors collapse to that line; `firstNonBlank` (`z<CR>`, `z.`,
  * `z-`) moves every cursor to the first non-blank of its line.
  */
-function scrollLine(ctx: ChangeContext, at: At, firstNonBlank: boolean): void {
+function scrollLine(
+  ctx: ChangeContext,
+  at: ScrollPlace,
+  firstNonBlank: boolean,
+): void {
   const index = ctx.cursors.primary;
   const primary = ctx.cursors.cursors[index];
   let line = primary.head.lineNumber;
@@ -258,7 +260,7 @@ function placeOnLine(
   ctx: ChangeContext,
   cursor: Cursor,
   lineNumber: number,
-  x: number | "eol" | "nonBlank",
+  x: LineX,
 ): Placement {
   const visual = isVisual(ctx.mode);
   if (x !== "nonBlank") {

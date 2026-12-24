@@ -65,18 +65,18 @@ import {
   type PaneNode,
 } from "../../model/layoutShape";
 import { lockedAt, receivesBroadcast, unitOf } from "../../model/layoutTree";
-import { pageHeld, pageTouchKey, type PageLook } from "../../model/pageKinds";
-import { tabName, toldApart } from "../../model/tabNames";
+import {
+  pageHeld,
+  pageKey,
+  pageOfRef,
+  type PageLook,
+} from "../../model/pageKinds";
+import { tabName, tabTitle, toldApart } from "../../model/tabNames";
 import { renderings } from "../../model/layoutRenderings";
-import { PANE_LEAST_WIDTH } from "../../model/layoutPlaces";
+import { PANE_LEAST_WIDTH, pathKey } from "../../model/layoutPlaces";
 import { GROUP_COLOUR_COUNT } from "../../model/innerTabs";
 import { placedAt } from "../../model/geometry";
-import {
-  dividedSizes,
-  pageKey,
-  PANE_INSET,
-  treePanes,
-} from "../../model/windowLayout";
+import { dividedSizes, PANE_INSET, treePanes } from "../../model/windowLayout";
 import type { PaneBridge } from "../../ipc/contract";
 import { treeOf } from "../../ipc/window";
 import { paneKeyWords } from "../../model/paneCommands";
@@ -94,6 +94,7 @@ import {
   PageKindGlyph,
 } from "./PaneHandle";
 import { tabKeys, type KeyedTab } from "./tabKeys";
+import { handleTop } from "./handleZone";
 import { useHandleAsk } from "./useHandleAsk";
 import { usePaneDrag } from "./usePaneDrag";
 import { Empty, Failure } from "../components/shell/SurfaceState";
@@ -149,7 +150,7 @@ function toucher(
   touches: Readonly<Record<string, string>> | undefined,
   agents: readonly TabAgent[],
 ): { readonly label: string; readonly colour: string } | undefined {
-  const id = touches?.[pageTouchKey(pane.of, pageHeld(pane))];
+  const id = touches?.[pageOfRef(pane)];
   const agent =
     id === undefined ? undefined : agents.find((one) => one.id === id);
   if (agent === undefined) return undefined;
@@ -393,7 +394,7 @@ function TreeView({
     const tabsOf = new Map<string, Set<number>>();
     layout.tabs.forEach((tab, index) => {
       for (const pane of allPanes({ tabs: [tab], active: 0 })) {
-        const key = `${pane.of}\u0000${pageHeld(pane)}`;
+        const key = pageOfRef(pane);
         const at = tabsOf.get(key) ?? new Set<number>();
         at.add(index);
         tabsOf.set(key, at);
@@ -488,7 +489,7 @@ function TreeView({
             key: tabsKeyed[index]!.key,
             // The kind of its focused page.
             icon: <PageKindGlyph of={looks?.[tab.focused] ?? kind} />,
-            label: title === "" ? `タブ ${number}` : title,
+            label: tabTitle(tab, labels, index),
             lead: lead.length,
             file: kind === "editor" && tab.name === undefined,
             ...(of === undefined ? {} : { details: [{ text: String(of) }] }),
@@ -698,14 +699,14 @@ function TreeView({
           <PaneHandle
             key={`handle:${pane.id}`}
             pane={pane.id}
-            // At the inset from the card's top and right edges.
+            // Centred on the gap over the card, where its grip is seen.
             style={{
-              top: box.y + PANE_INSET,
+              top: handleTop(box),
               right: size.width - (box.x + box.width) + PANE_INSET,
             }}
             near={near === pane.id}
             beneath={under && (looks?.[under.id] ?? under.of)}
-            shared={sharedPages.has(`${pane.of}\u0000${pageHeld(pane)}`)}
+            shared={sharedPages.has(pageOfRef(pane))}
             zoomed={zoomed}
             broadcast={broadcast}
             locked={locked}
@@ -745,7 +746,7 @@ function TreeView({
       })}
       {(shown?.seams ?? []).map((seam) => {
         if (layout === undefined) return null;
-        const path = seam.path.join(".");
+        const path = pathKey(seam.path);
         const tab = layout.active;
         return (
           <PaneSeam

@@ -122,7 +122,8 @@ can be read, and what to do.
   the secret is listed as registered, a use of it is refused, and so is a new
   value for it. Repair the file (0600), or remove the secret on the シークレット
   page and register it again.
-- **`logins.json`, `ssh-passphrases.json`** (not JSON, or not their shape),
+- **`logins.json`, `ssh-passphrases.json`** (not JSON, or not their shape, a
+  record whose reference is none of DevHub's store's among it),
   which say what the values are for: a notice says so when one is first met,
   and the シークレット page for as long as it is so. No login or remembered
   passphrase is used, added or removed meanwhile, no record of one is changed,
@@ -224,8 +225,8 @@ page: it is told not to ask for the value.
 
 The one resolver (`apps/desktop/src/main/secrets/resolver.ts`) turns a
 reference into a value at the moment of use: an Agent's start (each
-variable of its profile's `secret_env`), the SDK backend's start (its API
-key), an extension's `secrets.get`. A reference with no value is refused,
+variable of its profile's `secret_env`, and a Claude Agent's API key while it
+is on the key), an extension's `secrets.get`. A reference with no value is refused,
 naming the page it is registered on (above; or, for a
 `devhub://local/<name>` whose item is still in the store under its bare name,
 `secrets migrate`, which moves it); an `op://` reference is read from
@@ -235,12 +236,13 @@ The value is a `SecretValue` (`secretValue.ts`): every way of printing it
 (`String`, a template, `JSON.stringify`, `util.inspect`) gives its mask, and
 it crosses no IPC (structured clone copies no private field, so it arrives
 as `{}`). The one read is `reveal(use)`, called only where a value leaves
-for a program or an extension.
+for a program, an extension, a page's field, ssh or DevHub's store. What the
+person types, pipes in or imports is one too, from where main is given it.
 
 **Delivery to a program.** A program DevHub starts with a profile (an
-Agent's CLI, a quick answer, a session listing, a usage reader, the SDK
-backend) gets each value in a file of DevHub's own on the machine it runs
-on: `~/.devhub/secrets/<slot>.<VARIABLE>`, 0600 in a 0700 directory, written
+Agent's CLI, a quick answer, a session listing, a usage reader) gets each
+value, and a Claude Agent's CLI its API key, in a file of DevHub's own on the
+machine it runs on: `~/.devhub/secrets/<slot>.<VARIABLE>`, 0600 in a 0700 directory, written
 over the connection's stdin on a host. A few lines of shell in front of the
 program read it into its variable and delete the file just before the
 program starts. So the value is on that machine's disk only from its write
@@ -377,10 +379,11 @@ None of this has been run against a real 1Password yet. On a Mac with the
 
 ## Masking
 
-Every value read for use is added to main's one set
+Every value read for use, typed, piped in, set by an extension or imported
+(those DevHub's are compared with too) is added to main's one set
 (`apps/desktop/src/main/secrets/handedOut.ts`) as it becomes a `SecretValue`,
-a login's one-time code as any other, and
-whatever leaves main for a reader goes through its `masked`
+a login's one-time code as any other, and stays in it until DevHub quits.
+Whatever leaves main for a reader goes through its `masked`
 (`model/redactions.ts`) as a whole, never field by field, so a field added to
 an answer or an error cannot be forgotten:
 
@@ -513,7 +516,7 @@ is in. What each command does to a document is one table (`MethodEffect`,
 **A site an Agent touched.** What an Agent did in one document may outlive it
 with the site: a service worker, a cache one serves from, a cookie, storage the
 site turns into markup. No reload takes that away, and nothing says whether it
-is there. So the site (the registrable domain) of every document either kind of
+is there. So the site (the registrable domain, `model/site.ts`: the same as for a login) of every document either kind of
 command reached, and of every cookie or storage it named, is remembered for the
 whole profile (`SiteTouches`, `documentGuard.ts`): a secret container's while it
 is there, the full session's in `browser.json`, across restarts, as long as that
@@ -769,9 +772,9 @@ owned by none of those places (`docs/decisions/secrets.md`, record 14).
   with the same answers, and the field to type into when it asks for
   something typed.
 - For an Agent on an Orchestrator's task, an escalation as well, that says
-  who asks and what for, opens the card, and can only refuse (「断る」):
-  nothing is approved or typed there (`docs/orchestrator.md`, "A question
-  about a secret").
+  who asks and what for and draws the same form on its task. What is typed
+  there goes the card's way, never into the escalation's answer, which can
+  only refuse (「断る」; `docs/orchestrator.md`, "A question about a secret").
 
 A question stands until you answer it or its asker goes away: there is no
 time limit, since you may not have been there to see it. Two questions

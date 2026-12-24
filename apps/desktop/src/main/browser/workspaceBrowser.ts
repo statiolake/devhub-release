@@ -250,6 +250,8 @@ interface Tab extends BrowserTab {
 	 * whatever its first load does.
 	 */
 	awaitingFirstPage?: true;
+	/** The person typed in the page shown: what they wrote may be nowhere else (`mayRest`). */
+	typedIn?: true;
 }
 
 /**
@@ -1037,6 +1039,7 @@ export class WorkspaceBrowserImpl {
 				isKeyInteraction(input) &&
 				!(event as { defaultPrevented?: boolean }).defaultPrevented
 			) {
+				tab.typedIn = true;
 				this.options.personInput(tab, false);
 			}
 		});
@@ -1056,6 +1059,7 @@ export class WorkspaceBrowserImpl {
 		});
 		contents.on("did-navigate", () => {
 			delete tab.awaitingFirstPage;
+			delete tab.typedIn;
 			// A blank tab's first page takes the blank one's place in its
 			// history, however it was asked for (an address typed, an Agent,
 			// a script): Back from it does not show the empty page again.
@@ -1074,7 +1078,9 @@ export class WorkspaceBrowserImpl {
 		// The page closed itself (`window.close()`): its tab goes, as the
 		// person's close does (`closeTab`). A popup's window closes itself.
 		contents.on("close" as "destroyed", () => {
-			if (tab.popupWindow === undefined) this.closeTab(tab.id);
+			// One put to sleep has left its id to the tab in its place.
+			if (tab.popupWindow === undefined && this.tabList.includes(tab))
+				this.closeTab(tab.id);
 		});
 		// The link under the pointer: where it leads, in the window's status
 		// bar (empty when the pointer leaves the link).
@@ -1329,7 +1335,8 @@ export class WorkspaceBrowserImpl {
 		if (tab.unloaded !== undefined) this.shown(tab);
 		else if (!tab.contents.isDestroyed())
 			this.overHung(tab, () => {
-				if (!readAgain(tab.contents))
+				void readAgain(tab.contents).then((begun) => {
+					if (begun || tab.contents.isDestroyed()) return;
 					this.dialogs.sendAgain(tab, () => {
 						void tab.mux.devhub("Page.reload").catch((error: unknown) => {
 							console.error(
@@ -1337,6 +1344,7 @@ export class WorkspaceBrowserImpl {
 							);
 						});
 					});
+				});
 			});
 	}
 
@@ -1381,12 +1389,7 @@ export class WorkspaceBrowserImpl {
 		const index = this.tabList.indexOf(tab);
 		if (index < 0) return;
 		this.tabList.splice(index, 1);
-		this.cursor.forget(tab);
-		this.pins.forget(tab);
-		this.choosers.delete(tab.id);
-		this.dialogs.gone(tab, "タブが閉じた");
-		tab.mux.dispose();
-		applyHolds(this.tabList, this.operated(), [tab]);
+		this.letGo(tab);
 		const wasActive = this.active === tab;
 		if (wasActive) {
 			// The tab beside it: the next one, else the one before (a popup's
@@ -1399,6 +1402,80 @@ export class WorkspaceBrowserImpl {
 		}
 		this.closed.tell(tab);
 		this.options.changed();
+	}
+
+	/** `tab`, out of the strip, is followed no more, and what waited on its page is told so. */
+	private letGo(tab: Tab): void {
+		this.cursor.forget(tab);
+		this.pins.forget(tab);
+		this.choosers.delete(tab.id);
+		this.dialogs.gone(tab, "タブが閉じた");
+		tab.mux.dispose();
+		applyHolds(this.tabList, this.operated(), [tab]);
+	}
+
+	/**
+	 * Whether `tab`'s page can go and be loaded again with nothing lost or cut
+	 * short: a page of the full session, whose tabs come back as they were
+	 * kept, that is loaded and whole, with no Agent on it, no debugger or
+	 * window of its own, no dialog, no sound, no download under way, no secret filled
+	 * in and nothing the person typed in it.
+	 */
+	mayRest(tab: BrowserTab): boolean {
+		const own = this.tabList.find((one) => one === tab);
+		if (own === undefined) return false;
+		const { contents } = own;
+		return (
+			own.unloaded === undefined &&
+			own.container === FULL_SESSION &&
+			own.popupWindow === undefined &&
+			own.problem === undefined &&
+			own.typedIn === undefined &&
+			this.handedOut(own) &&
+			this.agentOf(own) === undefined &&
+			!own.mux.hasClients() &&
+			!own.mux.guard.locked() &&
+			this.dialogs.of(own) === undefined &&
+			!this.choosers.has(own.id) &&
+			!this.tabList.some(
+				(one) => one.openerId === own.id && one.popupWindow !== undefined,
+			) &&
+			!this.downloads.all().some((one) => one.state === "progressing") &&
+			!contents.isDestroyed() &&
+			!isBlankTab(contents.getURL()) &&
+			!contents.isLoading() &&
+			!contents.isCurrentlyAudible() &&
+			!contents.isBeingCaptured() &&
+			!contents.isDevToolsOpened()
+		);
+	}
+
+	/**
+	 * Put `tab` to sleep (`tabSleep.ts`): in its place, under its id, a tab
+	 * not loaded yet that is kept as one is over a restart, and its page ended.
+	 * A page's Back and Forward can be given only to contents that have
+	 * loaded nothing, so they are others.
+	 */
+	rest(tab: BrowserTab): void {
+		const at = this.tabList.findIndex((one) => one === tab);
+		const own = this.tabList[at];
+		if (own === undefined || !this.mayRest(own)) return;
+		const kept = { ...this.shownPage(own), trail: this.trail(own) };
+		// In front, so is the one in its place (`make`: none is).
+		if (this.active === own) this.active = undefined;
+		this.tabList.splice(at, 1);
+		this.letGo(own);
+		this.closed.tell(own);
+		this.make({
+			container: own.container,
+			disposition: "background",
+			id: own.id,
+			at,
+			url: kept.url,
+			kept,
+		});
+		this.placeOverlay();
+		this.options.pages.end(own.contents);
 	}
 
 	/** End every tab: its Workspace was closed. */
@@ -1557,8 +1634,12 @@ export class WorkspaceBrowserImpl {
 						});
 						// A load is told as failed when the one before it is ended by
 						// it, so what it says is not whether the page went.
+						// An empty page a page opened is of that one's origin; the
+						// one loaded here is of none.
 						const there = () =>
-							!contents.isDestroyed() && isBlankTab(contents.getURL());
+							!contents.isDestroyed() &&
+							isBlankTab(contents.getURL()) &&
+							originsOf(contents).every((one) => one === "null");
 						for (let i = 0; i < LEAVES && !there(); i += 1)
 							await contents.loadURL("about:blank").catch(() => undefined);
 						// It outlives the documents of a tab.

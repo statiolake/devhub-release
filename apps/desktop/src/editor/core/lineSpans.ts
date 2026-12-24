@@ -46,6 +46,16 @@ export function fromEnds(
   });
 }
 
+/** The part of a buffer of `lines` lines a range is, or `undefined` for all of it: no range, or one from its first line to its last. */
+export function partOf(
+  spans: readonly LineSpan[] | undefined,
+  lines: number,
+): readonly LineSpan[] | undefined {
+  return spans?.length === 1 && spans[0].start <= 1 && spans[0].end >= lines
+    ? undefined
+    : spans;
+}
+
 /** The runs of consecutive lines in `lines` (sorted, distinct). */
 export function spansOfLines(lines: readonly number[]): LineSpan[] {
   return mergeTouching(lines.map((line) => ({ start: line, end: line })));

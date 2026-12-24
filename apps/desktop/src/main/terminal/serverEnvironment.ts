@@ -4,7 +4,7 @@
  * the commands and the `source-file` text that make them so.
  */
 
-import { PTY_SESSION } from "../pty/tmux/names.js";
+import { PTY_SESSION_TARGET } from "../pty/tmux/names.js";
 import { tmuxArgument, tmuxConfigWord } from "./tmuxWords.js";
 
 /** How much history every PTY of a server keeps, those that are open too. */
@@ -85,7 +85,7 @@ export function sessionEnvironmentSource(names: readonly string[]): string {
 		.sort()
 		.map(
 			(name) =>
-				`set-environment -t ${tmuxConfigWord(`=${PTY_SESSION}:`)} -u ${tmuxConfigWord(name)}\n`,
+				`set-environment -t ${tmuxConfigWord(PTY_SESSION_TARGET)} -u ${tmuxConfigWord(name)}\n`,
 		)
 		.join("");
 }
@@ -105,7 +105,7 @@ export function sessionEnvironmentRemoved(names: readonly string[]): string[] {
 			";",
 			"set-environment",
 			"-t",
-			`=${PTY_SESSION}:`,
+			PTY_SESSION_TARGET,
 			"-u",
 			name,
 		]);

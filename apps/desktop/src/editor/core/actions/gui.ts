@@ -141,14 +141,7 @@ function copied(ctx: ChangeContext): RegisterValue {
   }
   const size = ctx.option(tabstop);
   const targets = ctx.cursors.cursors.map((c) =>
-    selectionTarget(
-      ctx.buffer,
-      c.anchor,
-      c.head,
-      mode,
-      size,
-      c.wantX === "eol",
-    ),
+    selectionTarget(ctx.buffer, c, mode, size),
   );
   return {
     type: targets[0].type,

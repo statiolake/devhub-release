@@ -10,7 +10,11 @@
 
 import type { CommandContext } from "../context";
 import type { Diagnostic } from "../../../model/languageRequests";
-import { diagnosticWho, SEVERITY_WORDS } from "../../../model/languageRequests";
+import {
+  diagnosticWho,
+  hoverSections,
+  SEVERITY_WORDS,
+} from "../../../model/languageRequests";
 import { noLanguageServer } from "../languageFeatures";
 import { defineAction } from "../registry";
 import { lastLineOf } from "../targets";
@@ -31,7 +35,7 @@ export function plainMarkdown(text: string): string {
 
 /** Several diagnostics as one float's Markdown, a rule between them. */
 export function diagnosticsMarkdown(list: readonly Diagnostic[]): string {
-  return list.map(diagnosticMarkdown).join("\n\n---\n\n");
+  return hoverSections(list.map(diagnosticMarkdown));
 }
 
 /** The diagnostics of `at`'s line. */

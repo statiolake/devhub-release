@@ -28,12 +28,19 @@
  */
 
 import { asRecord } from "./record.js";
-import type { TokenCounts } from "./tokenPrices.js";
+import { allTokens, type TokenCounts } from "./tokenPrices.js";
 
 /** What a message Claude Code wrote itself (an error, an interruption) names as its model. */
 export const SYNTHETIC_MODEL = "<synthetic>";
 
-export type TokenCli = "claude" | "codex";
+/** The CLIs whose transcripts say what tokens they used. */
+const TOKEN_CLIS = ["claude", "codex"] as const;
+export type TokenCli = (typeof TOKEN_CLIS)[number];
+
+/** Whether the CLI of `kind` keeps transcripts tokens are counted from. */
+export function isTokenCli(kind: string): kind is TokenCli {
+  return (TOKEN_CLIS as readonly string[]).includes(kind);
+}
 
 /** One request's usage, as a transcript says it. */
 export interface UsageEvent {
@@ -122,12 +129,7 @@ export function claudeCounts(usage: Record<string, unknown>): TokenCounts {
 
 /** Whether nothing was used. */
 export const emptyCounts = (counts: TokenCounts): boolean =>
-  counts.input +
-    counts.output +
-    counts.cacheRead +
-    counts.cacheWrite5m +
-    counts.cacheWrite1h ===
-  0;
+  allTokens(counts) === 0;
 
 /** The usage in a chunk of Claude's lines (whole lines only). */
 export function claudeUsage(

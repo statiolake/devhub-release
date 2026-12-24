@@ -90,6 +90,7 @@ export function hostFor(
 		workspaceExists: (id) => pages.has(id),
 		agentName: () => "claude 1",
 		workspaceOfAgent: (agentId) => agents[agentId],
+		sleepMinutes: () => 0,
 		defaultGrants: () =>
 			defaultGrants(
 				options.settings?.browser ?? [],

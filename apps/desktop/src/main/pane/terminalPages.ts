@@ -21,6 +21,7 @@ import type {
 	PageKindPort,
 	PageEntry,
 } from "./ports.js";
+import type { ContainerTerminalWindow } from "../shell/containers.js";
 import type { TerminalNames } from "./terminalNames.js";
 import type { TerminalPlaces } from "./terminalPlaces.js";
 import type { MachineId } from "../../model/machineId.js";
@@ -51,11 +52,7 @@ export interface TerminalPagesHost {
 	containerShell(
 		workspaceId: string,
 		folder: string | undefined,
-	): Promise<{
-		readonly argv: readonly string[];
-		readonly env: Readonly<Record<string, string>>;
-		readonly title: string;
-	}>;
+	): Promise<ContainerTerminalWindow>;
 }
 
 /**
@@ -142,7 +139,7 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 						command: shell.argv,
 						env: shell.env,
 						keep: asked.keep,
-						title: asked.title ?? shell.title,
+						title: asked.title ?? shell.name,
 					};
 		const [file, ...args] = terminal.command;
 		const spec: PtySpec = {
@@ -150,7 +147,7 @@ export function terminalPages(host: TerminalPagesHost): PageKindPort {
 			owner: { kind: "terminal" },
 			workspaceId,
 			root: terminal.cwd ?? host.root(workspaceId),
-			...(shell === undefined ? {} : { context: "container" as const }),
+			...(shell === undefined ? {} : { context: shell.terminal }),
 			...(file === undefined
 				? terminal.env === undefined
 					? {}

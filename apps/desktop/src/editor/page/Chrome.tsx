@@ -22,7 +22,9 @@ import {
 } from "../../shell/statusBar/registry";
 import { CommandLine } from "./CommandLine";
 import { SearchGlyph } from "../../shell/components/shell/PickerParts";
-import { ADD_SERVER } from "../core/languageFeatures";
+import { diagnostics as listDiagnostics } from "../core/ex/commands/diagnostics";
+import { ADD_SERVER, SERVER_INFO } from "../core/languageFeatures";
+import { placeWords } from "../core/search";
 import type { EditorController } from "./controller";
 import type { StatusBar as StatusBarState, StatusLine } from "./frames";
 import { Float } from "./Float";
@@ -253,7 +255,7 @@ export function statusItems(
   if (status.diagnostics !== undefined) {
     const diagnostics = status.diagnostics;
     const press = () => {
-      run("diagnostics");
+      run(listDiagnostics.name);
     };
     left.push(
       {
@@ -263,7 +265,7 @@ export function statusItems(
         icon: <span className="mac-severity mac-severity-error" />,
         tone: "error",
         count: diagnostics.errors,
-        tooltip: `${diagnostics.detail}（:diagnostics）`,
+        tooltip: `${diagnostics.detail}（:${listDiagnostics.name}）`,
         press,
       },
       {
@@ -273,7 +275,7 @@ export function statusItems(
         icon: <span className="mac-severity mac-severity-warning" />,
         tone: "warning",
         count: diagnostics.warnings,
-        tooltip: `${diagnostics.detail}（:diagnostics）`,
+        tooltip: `${diagnostics.detail}（:${listDiagnostics.name}）`,
         press,
       },
     );
@@ -299,9 +301,9 @@ export function statusItems(
       icon: <span className={SERVER_ICONS[worst]} />,
       ...toneOf(worst),
       text: `言語サーバー ${String(folded.length)}`,
-      tooltip: `言語サーバー ${String(folded.length)}: ${SERVER_STATE_LABELS[worst]}。${servers?.detail ?? ""}（:lsp info）`,
+      tooltip: `言語サーバー ${String(folded.length)}: ${SERVER_STATE_LABELS[worst]}。${servers?.detail ?? ""}（:${SERVER_INFO}）`,
       press: () => {
-        run("lsp info");
+        run(SERVER_INFO);
       },
     });
   for (const one of [...items].reverse()) {
@@ -317,9 +319,10 @@ export function statusItems(
       ...(card !== undefined
         ? { tooltip: said, card }
         : {
-            tooltip: command === undefined ? `${said}（:lsp info）` : said,
+            tooltip:
+              command === undefined ? `${said}（:${SERVER_INFO}）` : said,
             press: () => {
-              if (command === undefined) run("lsp info");
+              if (command === undefined) run(SERVER_INFO);
               else onCommand(command);
             },
           }),
@@ -348,9 +351,9 @@ export function statusItems(
                   icon: <span className="mac-severity mac-severity-warning" />,
                 }
               : {}),
-            tooltip: `${servers.detail}（:lsp info）`,
+            tooltip: `${servers.detail}（:${SERVER_INFO}）`,
             press: () => {
-              run("lsp info");
+              run(SERVER_INFO);
             },
           }),
     });
@@ -375,7 +378,7 @@ export function statusItems(
     add({
       id: "editor.search",
       icon: <SearchGlyph />,
-      text: `${String(index)}/${String(total)}`,
+      text: placeWords(status.search),
       tooltip:
         index === 0
           ? `「${pattern}」: ${String(total)} 件。カーソルはどの一致よりも前にあります`

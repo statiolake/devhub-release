@@ -187,6 +187,11 @@ export class DebuggerMux {
 		string,
 		Map<unknown, Record<string, unknown>>
 	>();
+	/** Per session, its children there are (a frame of another site, a worker), as Chromium told each. */
+	private readonly children = new Map<
+		string,
+		Map<unknown, Record<string, unknown>>
+	>();
 	/** Which worlds an Agent may reach (`worlds.ts`). */
 	private readonly worlds = new PageWorlds();
 	/** An Agent's presses, pressed in the page (`pagePress.ts`). */
@@ -252,10 +257,15 @@ export class DebuggerMux {
 		options: { readonly gate?: () => string | undefined } = {},
 	): MuxClient {
 		this.ensureAttached();
-		const off = this.listeners.add((method, params, sessionId) => {
+		const attached = new Set<unknown>();
+		const tell: DebuggerEventListener = (method, params, sessionId) => {
 			const told = this.guard.told(method, params);
-			if (told !== undefined) listener(method, told, sessionId);
-		});
+			if (told === undefined) return;
+			if (method === "Target.attachedToTarget")
+				attached.add(params["sessionId"]);
+			listener(method, told, sessionId);
+		};
+		const off = this.listeners.add(tell);
 		let open = true;
 		this.clientCount += 1;
 		this.clientsChanged();
@@ -331,6 +341,19 @@ export class DebuggerMux {
 						).catch(() => undefined);
 						throw new PolicyRefusal(method, refused.reason);
 					}
+					// Chromium tells the children once, to the attachment; each
+					// client is told those it was not.
+					if (
+						method === "Target.setAutoAttach" &&
+						params["autoAttach"] === true
+					)
+						for (const [child, one] of this.children.get(key) ?? [])
+							if (!attached.has(child))
+								tell(
+									"Target.attachedToTarget",
+									{ ...one, waitingForDebugger: false },
+									sessionId,
+								);
 					return answer;
 				} finally {
 					if (input) {
@@ -438,6 +461,11 @@ export class DebuggerMux {
 	 */
 	pageGone(reason: string): void {
 		this.abandon(reason);
+	}
+
+	/** Whether an Agent's client is open on the page. */
+	hasClients(): boolean {
+		return this.clientCount > 0;
 	}
 
 	private clientsChanged(): void {
@@ -572,6 +600,7 @@ export class DebuggerMux {
 			this.runtimeEnabled.clear();
 			this.watching = false;
 			this.contexts.clear();
+			this.children.clear();
 			this.worlds.clear();
 			this.press.clear();
 		});
@@ -602,7 +631,7 @@ export class DebuggerMux {
 				.catch(unlessGone);
 	}
 
-	/** Keep the execution contexts, for a client that enables Runtime later. */
+	/** Keep the execution contexts and the children, for a client that asks for them later. */
 	private track(
 		method: string,
 		params: Record<string, unknown>,
@@ -622,10 +651,15 @@ export class DebuggerMux {
 			this.contexts.get(sessionId)?.delete(params["executionContextId"]);
 		} else if (method === "Runtime.executionContextsCleared") {
 			this.contexts.delete(sessionId);
+		} else if (method === "Target.attachedToTarget") {
+			const known = this.children.get(sessionId) ?? new Map();
+			this.children.set(sessionId, known.set(params["sessionId"], params));
 		} else if (method === "Target.detachedFromTarget") {
 			const child = params["sessionId"];
+			this.children.get(sessionId)?.delete(child);
 			if (typeof child === "string") {
 				this.contexts.delete(child);
+				this.children.delete(child);
 				this.runtimeEnabled.delete(child);
 			}
 		}

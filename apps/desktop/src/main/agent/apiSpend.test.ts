@@ -1,3 +1,4 @@
+import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
 import { describe, expect, it } from "vitest";
 import type { IndexedRecord } from "../../model/tokenIndex.js";
 import {
@@ -7,7 +8,6 @@ import {
 } from "../../model/tokenReport.js";
 import {
 	ApiSpend,
-	CREDIT_RECHECK_MS,
 	SPEND_KEPT_MS,
 	UNREAD_KEPT_MS,
 	apiAllowance,

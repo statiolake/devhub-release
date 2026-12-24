@@ -264,7 +264,7 @@ test(
         historyLines: () => 2000,
         named: () => ({ workspaces: new Set(), agents: new Set() }),
         context: { home, environment: { ...process.env } },
-        tmux: { kind: "resolved", value: { path: TMUX, basename: "tmux" } },
+        tmux: { kind: "resolved", path: TMUX, environment: {} },
         shell: () => "",
         tmuxArgs: [],
         effectiveSocketName: socket,

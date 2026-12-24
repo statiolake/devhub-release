@@ -48,6 +48,7 @@ import type { BrowserChromeWire } from "./pageHost.js";
 import type { PromptCache } from "../model/usage.js";
 import type { MachineSilence } from "../model/machineSilence.js";
 import { type AgentId, agentProfileId } from "../model/ids.js";
+import type { TitleBarMode } from "../model/configTables/appearance.js";
 import { AGENT_NAME_RULE, isAgentName } from "../model/agentName.js";
 import type { AgentFailure } from "../model/agentFailure.js";
 import type { AgentLaunch } from "../model/agentLaunch.js";
@@ -197,8 +198,8 @@ export interface AgentWire extends Sent<ModelAgent, typeof AGENT_FIELDS> {
 	 */
 	readonly billing?: "api";
 	/**
-	 * Why, with `billing`: `"api_switch"`, the Agent SDK backend DevHub put it
-	 * on while the subscription is out (`[claude] api_switch`); `"profile"`,
+	 * Why, with `billing`: `"api_switch"`, the API key DevHub put it on while
+	 * the subscription is out (`[claude] api_switch`); `"profile"`,
 	 * its profile hands the CLI a key (`ANTHROPIC_API_KEY` in its `secrets`).
 	 */
 	readonly billingVia?: "api_switch" | "profile";
@@ -262,7 +263,7 @@ export interface AppAppearanceWire {
 	 * because the page already has one channel for "what does the chrome look
 	 * like".
 	 */
-	readonly titleBar: AppTitleBarWire;
+	readonly titleBar: TitleBarMode;
 	readonly terminalFontFamily: string;
 	/** `[appearance] terminal_font_size`, unzoomed: the zoom is `terminalZoom`. */
 	readonly terminalFontSize: number;
@@ -459,7 +460,6 @@ export type AppOutcomeWire =
 			readonly kind: "persistence_degraded";
 			readonly snapshot: AppSnapshotWire;
 	  };
-export type AppTitleBarWire = "shown" | "hidden";
 export interface AppSnapshotWire
 	extends Sent<
 		ModelSnapshot,
@@ -800,7 +800,7 @@ export interface WorkspaceWire
 	readonly pageLooks?: Readonly<Record<string, PageLook>>;
 	/**
 	 * The pages its Agents are acting on in their turns, by kind and id
-	 * (`pageTouchKey`): the Agent's id. The tab and the panes showing one
+	 * (`pageOfKind`): the Agent's id. The tab and the panes showing one
 	 * wear that Agent's colour. Absent while there is none.
 	 */
 	readonly touches?: Readonly<Record<string, string>>;

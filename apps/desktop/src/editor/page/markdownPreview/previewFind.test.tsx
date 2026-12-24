@@ -106,3 +106,22 @@ it("opens over the drawing with the Editor's search keys, and is closed with Esc
   typed("g", "s");
   expect(screen.getByRole("search")).toBeInTheDocument();
 });
+
+it("scrolls by its own keys and gives every other key on, a `g` held before it too", async () => {
+  const e = new TestEditor({ files: { "/w/notes.md": "# Notes\n" } });
+  await e.open("/w/notes.md");
+  const preview = new PreviewWindowsModel(e.controller);
+  preview.toggle();
+  const window = [...e.controller.session.windows.values()].find(
+    (one) => e.controller.session.buffers.get(one.buffer)?.kind === "preview",
+  )!.id;
+  e.controller.goToWindowOf(window);
+  expect(preview.current).toBe(true);
+  const given = (...keys: string[]) => keys.map((key) => preview.key(key));
+  expect(given("j", "<C-d>", "G")).toEqual([[], [], []]);
+  expect(given("g", "g")).toEqual([[], []]);
+  expect(given("g", "t", "t")).toEqual([[], ["g", "t"], ["t"]]);
+  expect(given("g", ":")).toEqual([[], ["g", ":"]]);
+  expect(given("y", "<Esc>", "q")).toEqual([["y"], ["<Esc>"], ["q"]]);
+  expect(given("g", "<Esc>")).toEqual([[], ["<Esc>"]]);
+});

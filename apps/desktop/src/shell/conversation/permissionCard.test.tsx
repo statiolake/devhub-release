@@ -52,7 +52,7 @@ import {
   resetKeyboardForTests,
 } from "../window/keyboard";
 import { installQuestions } from "../window/questionHere";
-import { QuestionKey } from "../components/shell/QuestionWay";
+import { KeysHere } from "../model/keysByLine";
 import { RequestEyebrow } from "./RequestEyebrow";
 
 /** The platform's `field:submit` chord: Command on the Mac, Control off it. */
@@ -417,7 +417,9 @@ describe("the keyboard after an answer", () => {
     const { container, rerender } = render(eyebrow);
     expect(container.textContent).toBe("確認");
     rerender(
-      <QuestionKey.Provider value="<D-q><CR>">{eyebrow}</QuestionKey.Provider>,
+      <KeysHere.Provider value={{ focus_question: ["<D-q><CR>"] }}>
+        {eyebrow}
+      </KeysHere.Provider>,
     );
     expect(container.textContent).toBe(
       `確認${displayKeys("<D-q><CR>")} で答える`,

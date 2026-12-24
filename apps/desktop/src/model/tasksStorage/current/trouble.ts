@@ -4,6 +4,7 @@ import { conditionFrom } from "./condition.js";
 import { isNumbered, taskId, troubleId } from "../../orchestrationIds.js";
 import {
   type Trouble,
+  isTroubleHandling,
   type TroubleHandling,
   type TroubleRevision,
 } from "../../troubles.js";
@@ -49,10 +50,7 @@ export function troubleFrom(value: unknown): Trouble | undefined {
     one["handled"] !== undefined &&
     (handled === undefined ||
       typeof handled["at"] !== "number" ||
-      (how !== "retry" &&
-        how !== "close" &&
-        how !== "over" &&
-        how !== "resolved"))
+      !isTroubleHandling(how))
   )
     return undefined;
   const revisions = Array.isArray(one["revisions"])

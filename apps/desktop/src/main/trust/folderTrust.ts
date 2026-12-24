@@ -80,7 +80,8 @@ import { programPlaces, type PlacedDirectory } from "./programPlaces.js";
 import type { PathMap } from "../runtime/pathMap.js";
 import { CancellationToken } from "../terminal/ports.js";
 import { settingsPath } from "../../model/menuPath.js";
-import { identityLine, mcpIdentity, type McpProbe } from "./mcpIdentity.js";
+import { mcpIdentity, type McpProbe } from "./mcpIdentity.js";
+import { identityTarget } from "../../model/mcpIdentityWords.js";
 import {
 	discoverMcpServers,
 	McpConfigUnreadable,
@@ -1022,5 +1023,5 @@ export function trustWords(
 
 /** A server in words: its name and what it runs, never a hidden value. */
 export function describeServer(server: McpServerWire): string {
-	return `${server.name}（${identityLine(server.identity)}）`;
+	return `${server.name}（${identityTarget(server.identity)}）`;
 }

@@ -53,6 +53,36 @@ export function rpcErrorWords(error: JsonValue): string {
 	);
 }
 
+/** The session what is said with `params` is about; undefined for what names none. */
+export function sessionOf(params: JsonValue | undefined): string | undefined {
+	return isJsonObject(params) ? stringField(params, "sessionId") : undefined;
+}
+
+/** The session a reply to `method` made. */
+export const sessionMade = (reply: JsonObject, method: string): string =>
+	needText(reply, "sessionId", method);
+
+/** Why a prompt ended, by the reply to it. */
+export const stopReason = (reply: JsonObject): string | undefined =>
+	stringField(reply, "stopReason");
+
+/** A `session/update`: what changed, and which kind of change it is. */
+export function sessionUpdate(params: JsonValue | undefined): {
+	readonly kind: string;
+	readonly update: JsonObject;
+} {
+	if (!isJsonObject(params))
+		throw new ProtocolMismatch("session/update.params", "an object", undefined);
+	const update = field(params, "update");
+	if (!isJsonObject(update))
+		throw new ProtocolMismatch(
+			"session/update.params.update",
+			"an object",
+			undefined,
+		);
+	return { kind: needText(update, "sessionUpdate", "update"), update };
+}
+
 /** The text of an ACP content block, or nothing for a block that carries none. */
 export function contentText(block: JsonValue | undefined): string | undefined {
 	if (!isJsonObject(block)) return undefined;

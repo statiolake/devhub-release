@@ -10,6 +10,7 @@
  * asking Agent's current tab is the default.
  */
 
+import { AGENT_DOWNLOADS } from "./browserFiles.js";
 import {
   count,
   flag,
@@ -19,6 +20,7 @@ import {
   toggle,
   type ReadsText,
 } from "./tellArguments.js";
+import { as, either, maybe, once, oneWord, turn } from "./verbForms.js";
 import { Refusal } from "./refusal.js";
 import { timeLength } from "./amounts.js";
 import type { VerbCard } from "./verbCards.js";
@@ -126,16 +128,19 @@ function notBlank(why: string): ReadsText<string> {
 
 // --- what several take --------------------------------------------------------
 
-const TAB = flag("tab", { reads: tabIndex });
-/** An element where one may be named. */
-const ON = flag("ref", { reads: elementRef });
+const TAB = flag("tab", { shown: "N", reads: tabIndex });
+/** An element where one may be named; `such`: one, for the form. */
+const aRef = <const T extends string>(such: T) =>
+  flag("ref", { shown: such, reads: elementRef });
 /** The element a verb works on. */
-const REF = flag("ref", {
-  reads: elementRef,
-  required: "--ref を付けてください (snapshot の e12 のような ref)。",
-});
+const theRef = <const T extends string>(such: T) =>
+  flag("ref", {
+    shown: such,
+    reads: elementRef,
+    required: "--ref を付けてください (snapshot の e12 のような ref)。",
+  });
 /** What the element is, in the Agent's words: for the log and the pane. */
-const ELEMENT = flag("element");
+const ELEMENT = flag("element", { shown: "…" });
 
 const ASK_WHAT =
   'マスターに頼むことを --text で渡してください: devhub --tell browser ask --text "認証アプリのコードを入れてください"。';
@@ -180,7 +185,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser navigate",
     help: [
       {
-        synopsis: "browser navigate <url> [--tab N]",
         text: "browser_navigate: http(s)、about:blank (ローカルの HTML ファイルは、そのフォルダを http で配信して localhost で開く)。サイトを最初に開くとき、渡された URL、ローカルの開発サーバーのため: サイトの中は snapshot と click でたどり、URL を推測しない。答えの 1 行目が、いまいるページと、頼んだ URL と違うところ (サインイン画面など) に移されたかを言う",
       },
     ],
@@ -194,7 +198,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser navigate-back",
     help: [
       {
-        synopsis: "browser navigate-back [--tab N]",
         text: "browser_navigate_back",
       },
     ],
@@ -204,14 +207,14 @@ export const BROWSER_VERB_CARDS = {
   },
   "browser-navigate-forward": {
     spelled: "browser navigate-forward",
-    help: [{ synopsis: "browser navigate-forward [--tab N]" }],
+    help: [{}],
     for: ["help"],
     ...AN_AGENTS,
     takes: { flags: [TAB] },
   },
   "browser-reload": {
     spelled: "browser reload",
-    help: [{ synopsis: "browser reload [--tab N]" }],
+    help: [{}],
     for: ["help"],
     ...AN_AGENTS,
     takes: { flags: [TAB] },
@@ -220,7 +223,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser snapshot",
     help: [
       {
-        synopsis: "browser snapshot [--tab N]",
         text: "browser_snapshot: ページのアクセシビリティツリー。各要素に [ref=eN] が付く (要素がある間 ref は変わらない)",
       },
     ],
@@ -233,8 +235,15 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser click",
     help: [
       {
-        synopsis: `browser click --ref e6 [--element "Sign in"] [--double] [--button left|right|middle]
-              [--modifiers Shift,Alt] [--tab N]`,
+        form: [
+          "ref",
+          as("element", '"Sign in"'),
+          "double",
+          "button",
+          turn(14),
+          "modifiers",
+          "tab",
+        ],
         text: "browser_click: 要素を見える範囲に入れて、いまある所を押す。別のものに覆われていれば押さずに、何が覆っているかを言う",
       },
     ],
@@ -244,14 +253,14 @@ export const BROWSER_VERB_CARDS = {
     doing: (target) => `${target} をクリックしている`,
     takes: {
       flags: [
-        REF,
+        theRef("e6"),
         ELEMENT,
         toggle("double", { absent: false }),
         flag("button", {
           reads: oneOf(["left", "right", "middle"]),
           absent: "left",
         }),
-        flag("modifiers", { reads: modifiers, absent: [] }),
+        flag("modifiers", { shown: "Shift,Alt", reads: modifiers, absent: [] }),
         TAB,
       ],
     },
@@ -260,8 +269,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser type",
     help: [
       {
-        synopsis:
-          "browser type --ref e5 --text <text>|- [--element …] [--submit] [--slowly] [--tab N]",
+        form: ["ref", "text", "element", "submit", "slowly", "tab"],
         text: "browser_type (欄の中身を置き換える。--slowly は 1 キーずつ押して後ろに足す)",
       },
     ],
@@ -271,9 +279,13 @@ export const BROWSER_VERB_CARDS = {
     doing: (target) => `${target} に入力している`,
     takes: {
       flags: [
-        REF,
+        theRef("e5"),
         ELEMENT,
-        flag("text", { stdin: true, required: "--text を付けてください。" }),
+        flag("text", {
+          shown: "<text>",
+          stdin: true,
+          required: "--text を付けてください。",
+        }),
         toggle("submit", { absent: false }),
         toggle("slowly", { absent: false }),
         TAB,
@@ -284,7 +296,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser press-key",
     help: [
       {
-        synopsis: "browser press-key <key> [--tab N]",
         text: "browser_press_key: Enter、a、Control+a",
       },
     ],
@@ -298,21 +309,24 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser hover",
     help: [
       {
-        synopsis: "browser hover --ref e6 [--element …] [--tab N]",
         text: "browser_hover",
       },
     ],
     for: ["help"],
     ...AN_AGENTS,
     target: theElement,
-    takes: { flags: [REF, ELEMENT, TAB] },
+    takes: { flags: [theRef("e6"), ELEMENT, TAB] },
   },
   "browser-drag": {
     spelled: "browser drag",
     help: [
       {
-        synopsis:
-          "browser drag --start-ref e1 --end-ref e2 [--start-element … --end-element …] [--tab N]",
+        form: [
+          "start-ref",
+          "end-ref",
+          maybe("start-element", "end-element"),
+          "tab",
+        ],
       },
     ],
     for: ["help"],
@@ -320,15 +334,17 @@ export const BROWSER_VERB_CARDS = {
     takes: {
       flags: [
         flag("start-ref", {
+          shown: "e1",
           reads: elementRef,
           required: "--start-ref を付けてください。",
         }),
         flag("end-ref", {
+          shown: "e2",
           reads: elementRef,
           required: "--end-ref を付けてください。",
         }),
-        flag("start-element"),
-        flag("end-element"),
+        flag("start-element", { shown: "…" }),
+        flag("end-element", { shown: "…" }),
         TAB,
       ],
     },
@@ -337,8 +353,13 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser select-option",
     help: [
       {
-        synopsis:
-          "browser select-option --ref e7 --value a [--value b] [--element …] [--tab N]",
+        form: [
+          "ref",
+          once("value", "a"),
+          maybe(once("value", "b")),
+          "element",
+          "tab",
+        ],
       },
     ],
     for: ["help"],
@@ -346,7 +367,7 @@ export const BROWSER_VERB_CARDS = {
     target: theElement,
     takes: {
       flags: [
-        REF,
+        theRef("e7"),
         ELEMENT,
         flag("value", {
           key: "values",
@@ -361,7 +382,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser fill-form",
     help: [
       {
-        synopsis: "browser fill-form --fields <json>|- [--tab N]",
         text: '[{"name","type","ref","value"}, …]',
       },
     ],
@@ -371,6 +391,7 @@ export const BROWSER_VERB_CARDS = {
     takes: {
       flags: [
         flag("fields", {
+          shown: "<json>",
           reads: formFields,
           stdin: true,
           required: "--fields を付けてください。",
@@ -383,8 +404,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser wait-for",
     help: [
       {
-        synopsis:
-          "browser wait-for [--time S] [--text <t>|-] [--text-gone T] [--load] [--handed-back] [--tab N]",
         text: "待つのはこれだけ: ほかの動詞は自分では待たない (--load: ページの読み込みが終わるまで)",
       },
     ],
@@ -394,9 +413,9 @@ export const BROWSER_VERB_CARDS = {
     watches: "handedBack",
     takes: {
       flags: [
-        flag("time", { reads: seconds }),
-        flag("text", { stdin: true }),
-        flag("text-gone"),
+        flag("time", { shown: "S", reads: seconds }),
+        flag("text", { shown: "<t>", stdin: true }),
+        flag("text-gone", { shown: "T" }),
         toggle("load", { absent: false }),
         toggle("handed-back", { absent: false }),
         TAB,
@@ -407,7 +426,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser tabs list",
     help: [
       {
-        synopsis: "browser tabs list",
         text: "browser_tabs: 開いているタブと、その番号",
       },
     ],
@@ -420,8 +438,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser tabs new",
     help: [
       {
-        synopsis:
-          "browser tabs new [<url>] [--incognito | --container <name>] [--background]",
+        form: ["url", maybe(either("incognito", "container")), "background"],
       },
     ],
     for: ["help"],
@@ -436,6 +453,7 @@ export const BROWSER_VERB_CARDS = {
         // A container of the Agent's own by name (made when it has none of
         // that name), or `full`, the full session.
         flag("container", {
+          shown: "<name>",
           reads: notBlank(
             "--container には自分で決めた名前 (英数字、'.'、'_'、'-') か full (完全なセッション) を渡してください。",
           ),
@@ -446,14 +464,14 @@ export const BROWSER_VERB_CARDS = {
   },
   "browser-tabs-select": {
     spelled: "browser tabs select",
-    help: [{ synopsis: "browser tabs select <index>" }],
+    help: [{}],
     for: ["help"],
     ...AN_AGENTS,
     takes: { positionals: [positional("index", { reads: tabIndex })] },
   },
   "browser-tabs-close": {
     spelled: "browser tabs close",
-    help: [{ synopsis: "browser tabs close [<index>]" }],
+    help: [{}],
     for: ["help"],
     ...AN_AGENTS,
     takes: {
@@ -464,8 +482,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser take-screenshot",
     help: [
       {
-        synopsis:
-          "browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page] [--tab N]",
+        form: ["type", "filename", maybe("ref", "element"), "full-page", "tab"],
         text: "表示範囲、ページ全体、または --ref の要素。F (なければ一時ファイル) に書き、答えが場所を言う。ホストからなら --json で中身を運ぶ",
       },
     ],
@@ -475,8 +492,8 @@ export const BROWSER_VERB_CARDS = {
     takes: {
       flags: [
         flag("type", { reads: oneOf(["png", "jpeg"]), absent: "png" }),
-        flag("filename"),
-        ON,
+        flag("filename", { shown: "F" }),
+        aRef("e6"),
         ELEMENT,
         toggle("full-page", { absent: false }),
         TAB,
@@ -487,8 +504,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser evaluate",
     help: [
       {
-        synopsis:
-          "browser evaluate --function <js>|- [--ref e6 --element …] [--tab N]",
+        form: ["function", maybe("ref", "element"), "tab"],
       },
     ],
     for: ["help"],
@@ -497,10 +513,11 @@ export const BROWSER_VERB_CARDS = {
     takes: {
       flags: [
         flag("function", {
+          shown: "<js>",
           stdin: true,
           required: "--function を付けてください。",
         }),
-        ON,
+        aRef("e6"),
         ELEMENT,
         TAB,
       ],
@@ -508,7 +525,7 @@ export const BROWSER_VERB_CARDS = {
   },
   "browser-console-messages": {
     spelled: "browser console-messages",
-    help: [{ synopsis: "browser console-messages [--tab N]" }],
+    help: [{}],
     for: ["help"],
     ...AN_AGENTS,
     watches: true,
@@ -516,7 +533,7 @@ export const BROWSER_VERB_CARDS = {
   },
   "browser-network-requests": {
     spelled: "browser network-requests",
-    help: [{ synopsis: "browser network-requests [--tab N]" }],
+    help: [{}],
     for: ["help"],
     ...AN_AGENTS,
     watches: true,
@@ -526,8 +543,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser handle-dialog",
     help: [
       {
-        synopsis:
-          "browser handle-dialog --accept|--dismiss [--prompt-text T] [--tab N]",
+        form: [oneWord("accept", "dismiss"), "prompt-text", "tab"],
         text: "ページが開いたダイアログ (alert・confirm・prompt、離れる前の確認) に答える。ダイアログはネイティブには出ず、答えの ### Modal state に出る。答えるまでそのページへのほかのコマンドは断られる。マスターがペーンで先に答えることもある",
       },
     ],
@@ -537,7 +553,7 @@ export const BROWSER_VERB_CARDS = {
       flags: [
         toggle("accept", { absent: false }),
         toggle("dismiss"),
-        flag("prompt-text"),
+        flag("prompt-text", { shown: "T" }),
         TAB,
       ],
     },
@@ -546,8 +562,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser file-upload",
     help: [
       {
-        synopsis:
-          "browser file-upload --path F [--path G] [--ref e9] [--tab N]",
+        form: [once("path", "F"), maybe(once("path", "G")), "ref", "tab"],
         text: "ページが開いたファイル選択 (操作中はダイアログを出さない) か、--ref の input にファイルを送る。マスターが送信をエージェントに任せていなければマスターが承認する (任せていればワークスペースのフォルダの中のファイルだけ)。DevHub のあるマシンでだけ",
       },
     ],
@@ -562,7 +577,7 @@ export const BROWSER_VERB_CARDS = {
           gathers: list,
           required: "送るファイルごとに --path を付けてください。",
         }),
-        ON,
+        aRef("e9"),
         TAB,
       ],
     },
@@ -571,8 +586,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser downloads",
     help: [
       {
-        synopsis: "browser downloads",
-        text: "自分のダウンロード: どこに保存したか (ワークスペースの .devhub/downloads。ダイアログは出さない)、できなかったならなぜか。どの答えも、前回から終わったものを言う",
+        text: `自分のダウンロード: どこに保存したか (ワークスペースの ${AGENT_DOWNLOADS}。ダイアログは出さない)、できなかったならなぜか。どの答えも、前回から終わったものを言う`,
       },
     ],
     for: ["anyone"],
@@ -582,7 +596,7 @@ export const BROWSER_VERB_CARDS = {
   },
   "browser-close": {
     spelled: "browser close",
-    help: [{ synopsis: "browser close [--tab N]", text: "今のタブを閉じる" }],
+    help: [{ text: "今のタブを閉じる" }],
     for: ["help"],
     ...AN_AGENTS,
     takes: { flags: [TAB] },
@@ -591,7 +605,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser ask",
     help: [
       {
-        synopsis: "browser ask --text <text>|-",
         text: "ブラウザをマスターに渡し (2FA、captcha)、返されるまで待つ",
       },
     ],
@@ -599,9 +612,10 @@ export const BROWSER_VERB_CARDS = {
     ...AN_AGENTS,
     watches: true,
     takes: {
-      form: "devhub --tell browser ask --text <text>|-",
+      text: true,
       flags: [
         flag("text", {
+          shown: "<text>",
           reads: notBlank(ASK_WHAT),
           stdin: true,
           required: ASK_WHAT,
@@ -613,7 +627,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser logins",
     help: [
       {
-        synopsis: "browser logins [--tab N]",
         text: "今のタブのページに合うログイン情報: ユーザー ID、出どころ、ヒント (値は出さない)。ヒントで使う ID を選ぶ",
       },
     ],
@@ -626,8 +639,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser fill-login",
     help: [
       {
-        synopsis:
-          "browser fill-login [--user <id>] [--username-ref e3] [--password-ref e5] [--otp] [--tab N]",
         text: `DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。入力のたびにマスターが承認する。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: 直前に承認したログインのワンタイムパスワードを、コードの欄に入れる (${timeLength(LOGIN_CODE_MS)}以内)。許可「ログイン情報を入力する」が要る`,
       },
     ],
@@ -638,12 +649,13 @@ export const BROWSER_VERB_CARDS = {
     takes: {
       flags: [
         flag("user", {
+          shown: "<id>",
           reads: notBlank(
             "--user にはユーザー ID を渡してください (browser logins で見られます)。",
           ),
         }),
-        flag("username-ref", { reads: elementRef }),
-        flag("password-ref", { reads: elementRef }),
+        flag("username-ref", { shown: "e3", reads: elementRef }),
+        flag("password-ref", { shown: "e5", reads: elementRef }),
         toggle("otp", { absent: false }),
         TAB,
       ],
@@ -653,8 +665,7 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser fill-secret",
     help: [
       {
-        synopsis:
-          "browser fill-secret --ref e7 [--element …] <reference> [--tab N]",
+        form: ["ref", "element", "reference", "tab"],
         text: "マスターが [secrets] for_agents に書いた参照の値を 1 つの欄に入れる (PIN、API キーなど)。承認と許可は fill-login と同じ",
       },
     ],
@@ -666,14 +677,13 @@ export const BROWSER_VERB_CARDS = {
       wants:
         "fill-secret には入れるシークレットの参照を 1 つ付けてください: browser fill-secret --ref e7 devhub://local/staging-pin (マスターが [secrets] for_agents に書いたものだけ)。",
       positionals: [positional("reference")],
-      flags: [REF, ELEMENT, TAB],
+      flags: [theRef("e7"), ELEMENT, TAB],
     },
   },
   "browser-status": {
     spelled: "browser status",
     help: [
       {
-        synopsis: "browser status",
         text: "自分の許可と、だれが操作しているか",
       },
     ],
@@ -685,7 +695,7 @@ export const BROWSER_VERB_CARDS = {
   },
   "browser-log": {
     spelled: "browser log",
-    help: [{ synopsis: "browser log", text: "自分がしたことの記録" }],
+    help: [{ text: "自分がしたことの記録" }],
     for: ["anyone"],
     ...AN_AGENTS,
     watches: true,
@@ -696,7 +706,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser cdp-endpoint",
     help: [
       {
-        synopsis: "browser cdp-endpoint",
         text: "Playwright の connectOverCDP でつなぐ先。DevHub のあるマシンでだけ",
       },
     ],
@@ -709,7 +718,6 @@ export const BROWSER_VERB_CARDS = {
     spelled: "browser run",
     help: [
       {
-        synopsis: "browser run <script.js>|- [--timeout <ms>]",
         text: `Playwright の API に対するスクリプト (page、browser、context がグローバル。最上位で await できる。返したものが返る)。暗黙の待ちはない。既定のタイムアウトは ${String(SCRIPT_DEFAULT_TIMEOUT_MS)} ms`,
       },
     ],
@@ -720,9 +728,15 @@ export const BROWSER_VERB_CARDS = {
     takes: {
       wants:
         "run にはスクリプトを 1 つ付けてください: browser run sign-in.js、標準入力から読むなら browser run -。",
-      positionals: [positional("filename", { shown: "<script.js>" })],
+      positionals: [
+        positional("filename", {
+          brief: "<script.js>|-",
+          shown: "<script.js>",
+        }),
+      ],
       flags: [
         flag("timeout", {
+          shown: "<ms>",
           key: "timeoutMs",
           reads: count(1, SCRIPT_MAX_TIMEOUT_MS),
           absent: SCRIPT_DEFAULT_TIMEOUT_MS,

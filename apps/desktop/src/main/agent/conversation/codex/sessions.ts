@@ -12,10 +12,6 @@ import type { SessionId } from "../../../../model/ids.js";
 import { readText } from "../../../runtime/wholeText.js";
 import { machinePrefix } from "../../../../model/machineName.js";
 import {
-	type PreviewLine,
-	tailRecords,
-	PREVIEWED,
-	shortened,
 	type SessionProfile,
 	type SessionScope,
 	type RepositoryWorktrees,
@@ -31,29 +27,10 @@ import { CancellationToken } from "../../../terminal/ports.js";
 import { isWithin } from "../../../../model/pathWithin.js";
 import { stripSlashes } from "../../../../model/pathNames.js";
 import { Reader } from "./reader.js";
-import { askAppServer } from "./askAppServer.js";
-import { codexInitialize } from "./initialize.js";
-import { decodeLine, threadListResponse } from "./decode.js";
+import { type AppServerAnswer, askAppServer, granted } from "./askAppServer.js";
+import { threadListResponse } from "./decode.js";
 import { SessionsUnreadable } from "../failures.js";
-import { programWhy } from "../../../../model/programSaid.js";
 import { worktreeNamedBy } from "../../../../model/worktrees.js";
-
-/** A Codex rollout's end, as its last messages. Exported for its tests. */
-export function codexPreview(text: string): readonly PreviewLine[] {
-	const lines: PreviewLine[] = [];
-	for (const record of tailRecords(text)) {
-		if (record["type"] !== "event_msg") continue;
-		const payload = record["payload"] as
-			| { type?: unknown; message?: unknown }
-			| undefined;
-		if (typeof payload?.message !== "string") continue;
-		if (payload.type === "user_message")
-			lines.push({ role: "person", text: payload.message });
-		if (payload.type === "agent_message")
-			lines.push({ role: "agent", text: payload.message });
-	}
-	return lines.slice(-PREVIEWED).map(shortened);
-}
 
 /** Where Codex keeps its state: `CODEX_HOME`, the profile's before the machine's. */
 export async function codexHome(
@@ -208,8 +185,7 @@ export async function listCodexSessions(
 				]),
 			]
 		: asked.cwd;
-	const list = (id: number, params: ThreadListParams) => ({
-		id,
+	const list = (params: ThreadListParams) => ({
 		method: "thread/list",
 		params: {
 			...params,
@@ -220,46 +196,36 @@ export async function listCodexSessions(
 				: { sourceKinds: [...asked.sourceKinds] }),
 		} satisfies ThreadListParams,
 	});
-	const requests = [
-		{
-			id: 1,
-			method: "initialize",
-			// A listing is made where DevHub's version is not known, and Codex
-			// only puts it in its user agent.
-			params: codexInitialize("0"),
-		},
-		{ method: "initialized" },
-		list(2, {
-			...(asked.scope === "here" ? { cwd: cwds } : {}),
-			limit: asked.limit ?? SESSIONS_READ,
-		}),
-		...(across ? [list(3, { limit: LISTED_ACROSS })] : []),
-	];
-	const answer = await askAppServer(runtime, profile, {
-		requests,
-		answers: across ? [2, 3] : [2],
+	const [here, everywhere] = await askAppServer(runtime, profile, {
+		questions: [
+			list({
+				...(asked.scope === "here" ? { cwd: cwds } : {}),
+				limit: asked.limit ?? SESSIONS_READ,
+			}),
+			...(across ? [list({ limit: LISTED_ACROSS })] : []),
+		],
 		what: "codex app-server がスレッドを一覧できませんでした",
+		failure: SessionsUnreadable,
 		tooLong: "codex's thread list was longer than expected",
 	});
-	const stdout = answer.stdout.toString("utf8");
-	const stderr = answer.stderr.toString("utf8");
-	const listed = parseCodexListing(stdout, stderr);
-	const merged = across
-		? mergeListings(
-				listed,
-				// Only the threads under DevHub's worktree prefix: those of the
-				// checkouts that are there were listed by directory already.
-				parseCodexListing(stdout, stderr, 3).filter(
-					(thread) =>
-						thread.cwd !== undefined &&
-						(worktreeNamedBy(asked.repository!.siblingPrefix, thread.cwd) !==
-							undefined ||
-							asked.repository!.removed.some((gone) =>
-								isWithin(thread.cwd!, stripSlashes(gone.path)),
-							)),
-				),
-			)
-		: listed;
+	const listed = listedThreads(here!);
+	const merged =
+		everywhere !== undefined
+			? mergeListings(
+					listed,
+					// Only the threads under DevHub's worktree prefix: those of the
+					// checkouts that are there were listed by directory already.
+					listedThreads(everywhere).filter(
+						(thread) =>
+							thread.cwd !== undefined &&
+							(worktreeNamedBy(asked.repository!.siblingPrefix, thread.cwd) !==
+								undefined ||
+								asked.repository!.removed.some((gone) =>
+									isWithin(thread.cwd!, stripSlashes(gone.path)),
+								)),
+					),
+				)
+			: listed;
 	return merged.filter((thread) => !imported.has(thread.id));
 }
 
@@ -278,35 +244,13 @@ function mergeListings(
 		.slice(0, SESSIONS_READ);
 }
 
-/** app-server's lines, as sessions. Exported for its tests. */
-export function parseCodexListing(
-	stdout: string,
-	stderr: string,
-	/** Which request's answer: the listing's own, or a second one asked beside it. */
-	id = 2,
-): readonly PastSession[] {
-	const reader = new Reader(undefined);
-	for (const line of stdout.split("\n")) {
-		if (line.trim().length === 0) continue;
-		const message = decodeLine(reader, line);
-		if (message.kind === "error" && (message.id === 1 || message.id === id)) {
-			throw new SessionsUnreadable(
-				`codex がスレッドを一覧できませんでした: ${message.message} (${message.code})`,
-			);
-		}
-		if (message.kind === "response" && message.id === id) {
-			return threadListResponse(reader, message.result).map((thread) => ({
-				id: thread.id,
-				title: clippedLine(thread.name ?? thread.preview),
-				updatedAt: thread.updatedAtMs,
-				cwd: thread.cwd,
-				branch: thread.branch,
-				resumableHere: true,
-			}));
-		}
-	}
-	const said = programWhy(stderr);
-	throw new SessionsUnreadable(
-		`codex app-server がスレッドを一覧せずに終了しました${said ? `: ${said}` : "。"}`,
-	);
-}
+/** The threads a `thread/list` was answered with, as sessions. */
+const listedThreads = (answer: AppServerAnswer): readonly PastSession[] =>
+	threadListResponse(new Reader(undefined), granted(answer)).map((thread) => ({
+		id: thread.id,
+		title: clippedLine(thread.name ?? thread.preview),
+		updatedAt: thread.updatedAtMs,
+		cwd: thread.cwd,
+		branch: thread.branch,
+		resumableHere: true,
+	}));

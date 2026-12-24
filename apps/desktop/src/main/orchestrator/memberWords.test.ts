@@ -1,6 +1,5 @@
 import { sessionId, type AgentId } from "../../model/ids.js";
 import { anAgentId } from "../../model/ids.testKit.js";
-import { knownItem } from "../../model/github.testKit.js";
 import { describe, expect, it } from "vitest";
 import { injected } from "../../model/injectedTexts.js";
 import type { PermissionAsk } from "../../model/conversationReadings.js";
@@ -23,12 +22,12 @@ import {
 	causes,
 	failures,
 	world,
-	issue,
 	settle,
 	nags,
 	tick,
 	startFailedOf,
 	followed,
+	issueAt,
 } from "./orchestratorWorld.testKit.js";
 
 describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
@@ -541,13 +540,12 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		);
 		observeAll(run, []);
 		run.invariant.items = [
-			issue({ ...knownItem(ISSUE1), title: "API整理", comments: { count: 0 } }),
+			issueAt(ISSUE1, { title: "API整理", comments: { count: 0 } }),
 		];
 		run.later(1_000);
 		await tick();
 		run.invariant.items = [
-			issue({
-				...knownItem(ISSUE1),
+			issueAt(ISSUE1, {
 				title: "API整理",
 				comments: {
 					count: 1,

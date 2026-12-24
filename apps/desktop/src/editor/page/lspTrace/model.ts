@@ -60,6 +60,20 @@ export function rowKey(stream: TraceStream, seq: number): string {
   return `${stream.key}#${String(seq)}`;
 }
 
+/** Every line of `streams`, by its key. */
+export function rowsByKey(
+  streams: readonly TraceStream[],
+): ReadonlyMap<string, TraceRow> {
+  return new Map(
+    streams.flatMap((stream) =>
+      stream.entries.map((entry) => {
+        const key = rowKey(stream, entry.seq);
+        return [key, { key, stream, entry }] as const;
+      }),
+    ),
+  );
+}
+
 /** Every line that passes `filter`, oldest first (by time, then by place). */
 export function traceRows(
   streams: readonly TraceStream[],
@@ -99,7 +113,7 @@ export interface TracePairs {
   readonly partner: ReadonlyMap<string, string>;
   /** A request's `$/cancelRequest`, by the request's key. */
   readonly cancelledBy: ReadonlyMap<string, string>;
-  /** Each request's key: when its server started again after it (`started:` of DevHub's), the start's time. */
+  /** Each request's key: when its server started again after it (`LspTraceEntry.started`), the start's time. */
   readonly endedAt: ReadonlyMap<string, number>;
 }
 
@@ -120,7 +134,7 @@ export function tracePairs(streams: readonly TraceStream[]): TracePairs {
       if (entry.cancels !== undefined)
         cancelledBy.set(rowKey(stream, entry.cancels), key);
       // The process started again: what it was asked before is never answered.
-      if (entry.source === "devhub" && entry.text?.startsWith("started: ")) {
+      if (entry.started === true) {
         for (const one of open)
           if (!partner.has(one) && !endedAt.has(one))
             endedAt.set(one, entry.at);
@@ -140,7 +154,11 @@ export type RequestState =
     }
   | { readonly kind: "cancelled"; readonly elapsedMs?: number }
   | { readonly kind: "pending"; readonly waitedMs: number }
-  | { readonly kind: "unanswered"; readonly reason: string };
+  | {
+      readonly kind: "unanswered";
+      /** `restarted`: its server started again; `silent`: nothing in `TRACE_ANSWER_MS`. */
+      readonly why: "restarted" | "silent";
+    };
 
 const CANCELLED = -32800;
 
@@ -167,15 +185,8 @@ export function requestState(
     return { kind: "answered", elapsedMs: NaN, failed: false };
   if (pairs.cancelledBy.has(row.key)) return { kind: "cancelled" };
   if (pairs.endedAt.has(row.key))
-    return {
-      kind: "unanswered",
-      reason: "never answered: the server started again",
-    };
+    return { kind: "unanswered", why: "restarted" };
   const waited = now - row.entry.at;
-  if (waited > TRACE_ANSWER_MS)
-    return {
-      kind: "unanswered",
-      reason: `no answer in ${String(Math.round(TRACE_ANSWER_MS / 1000))} s`,
-    };
+  if (waited > TRACE_ANSWER_MS) return { kind: "unanswered", why: "silent" };
   return { kind: "pending", waitedMs: waited };
 }

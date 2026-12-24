@@ -20,7 +20,7 @@ import { failureText } from "../../../../model/failure.js";
 import type { TellCommand } from "../command.js";
 import type { TellCall, VerbTable } from "../call.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
-import { devhubLinksIn } from "../words/escalation.js";
+import { devhubLinksIn } from "../../../../model/devhubLink.js";
 import { Refusal } from "../../../../model/refusal.js";
 
 type Ports = Pick<TellPorts, "sessionAgent" | "pathKind" | "workspaces">;

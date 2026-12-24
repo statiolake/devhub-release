@@ -46,7 +46,8 @@ import type {
 } from "../../ipc/extensionHost.js";
 import { PART_ROLES } from "../../model/extensions/manifest.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import { refused, type Caller, type Service } from "./access.js";
+import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import type { Service } from "./access.js";
 import type { SubscriptionView, Subscriptions } from "./subscriptions.js";
 
 const HOOK_MEMBERS = [

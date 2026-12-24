@@ -1,4 +1,8 @@
-import { type TaskId } from "../../model/orchestrationIds.js";
+import {
+	taskMark,
+	taskTag,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
 import { failureText } from "../../model/failure.js";
 import { isItemOpen } from "../../model/github.js";
 import { sameProject } from "../../model/projectRef.js";
@@ -6,13 +10,15 @@ import {
 	placementWords,
 	primaryEntryPoint,
 	readWorkflow,
-	stateSteps,
 	workflowBreach,
 	moveHeldBy,
+	workflowCandidates,
 	workflowEntries,
+	type WorkflowReading,
 	type WorkflowBreach,
 	type WorkflowPlacement,
 } from "../../model/projectWorkflow.js";
+import { stateSteps } from "../../model/configTables/workflows.js";
 import { APPROVE_YES } from "../../model/escalationKinds.js";
 import { approvalsAfterReading, type Task } from "../../model/tasks.js";
 import { PlanError } from "../../model/plan.js";
@@ -64,7 +70,7 @@ export class WorkflowMoves {
 	): Promise<string> {
 		if (this.#workflowEntering.has(id))
 			throw new PlanError(
-				`%${String(id)} はもうワークフローに入るところです。`,
+				`${taskMark(id)} はもうワークフローに入るところです。`,
 			);
 		this.#workflowEntering.add(id);
 		try {
@@ -119,7 +125,7 @@ export class WorkflowMoves {
 						? ["に入れません", "approval", "入れます"]
 						: ["を出られません", "exit_approval", "出られます"];
 				throw new PlanError(
-					`%${String(id)} はまだ "${held.state}" ${blocked}。工程 "${held.step}" のマスターの許しが要ります (${key} = "${held.step}")。メンバーに根拠を付けて求めさせてください (escalation new … --step ${held.step})。マスターの「${APPROVE_YES}」でタスクが${passes}。`,
+					`${taskMark(id)} はまだ "${held.state}" ${blocked}。工程 "${held.step}" のマスターの許しが要ります (${key} = "${held.step}")。メンバーに根拠を付けて求めさせてください (escalation new … --step ${held.step})。マスターの「${APPROVE_YES}」でタスクが${passes}。`,
 				);
 			}
 			if (
@@ -128,21 +134,12 @@ export class WorkflowMoves {
 				(name === undefined || reading.state.name === name)
 			)
 				return reading.state.name;
-			const existing = readWorkflow(
-				workflow.states,
-				workflow.facts,
-				workflow.approved,
-			);
-			const matching =
-				workflow.onProject && existing.kind === "ambiguous"
-					? existing.candidates
-					: [];
-			const entries = workflowEntries(
-				workflow.states,
-				workflow.facts,
-				workflow.approved,
-			);
-			const candidates = matching.length === 0 ? entries : matching;
+			// Read again, for a state chosen before does not settle it here; off
+			// the Project it stands in none.
+			const reads: WorkflowReading = workflow.onProject
+				? readWorkflow(workflow.states, workflow.facts, workflow.approved)
+				: { kind: "unmatched" };
+			const candidates = workflowCandidates(workflow, reads);
 			const chosen =
 				name ??
 				(candidates.length === 1
@@ -165,12 +162,19 @@ export class WorkflowMoves {
 						"状態を選んでいる間に Issue が変わりました。読み直してからやり直してください。",
 					);
 			}
-			if (matching.some((one) => one.name === chosen)) {
+			if (
+				reads.kind === "ambiguous" &&
+				reads.candidates.some((one) => one.name === chosen)
+			) {
 				this.ports.cards.rememberWorkflow(workflow, chosen);
 				this.ports.observe();
 				return chosen;
 			}
-			const planned = entries.find((one) => one.name === chosen);
+			const planned = workflowEntries(
+				workflow.states,
+				workflow.facts,
+				workflow.approved,
+			).find((one) => one.name === chosen);
 			if (planned === undefined)
 				throw new PlanError(
 					`"${chosen}" は当てはまる状態でも、入れる入口でもありません。`,
@@ -355,7 +359,7 @@ export class WorkflowMoves {
 		) {
 			this.ports.store.setApprovals(task.id, approvals);
 			this.ports.host.log(
-				`[proceed] %${String(task.id)}: ${Object.keys(task.approvals ?? {})
+				`[proceed] ${taskMark(task.id)}: ${Object.keys(task.approvals ?? {})
 					.filter((step) => approvals?.[step] === undefined)
 					.map((step) => `"${step}" consumed (left its states)`)
 					.concat(
@@ -397,7 +401,7 @@ export class WorkflowMoves {
 		if (resets.length === 0) return;
 		void Promise.all(
 			resets.map(async ({ task, primary }) => {
-				const who = `%${String(task.id)}「${task.title}」`;
+				const who = taskTag(task);
 				try {
 					await this.enterWorkflow(task.id, primary);
 					return `${who}: 入口の工程「${primary}」に入れました`;

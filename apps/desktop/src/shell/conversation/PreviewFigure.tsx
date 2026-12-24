@@ -9,47 +9,23 @@ import type { MouseEvent, ReactNode } from "react";
 import { useConversationActions } from "./ConversationContext";
 import { useEmbedSource } from "./embedContext";
 import { MaximizeIcon } from "./icons";
+import { fenceName } from "../../model/markdownCode";
+import { linkMenuHandlers, type LinkMenuItem } from "./linkMenu";
 import type { PreviewKindId } from "./previewKinds";
 
-/** One item of a preview's right-click menu, and what choosing it does. */
-export interface PreviewMenuItem {
-  readonly id: string;
-  readonly label: string;
-  readonly run: () => Promise<void>;
-  readonly separatorBefore?: true;
-}
+/** Copying what was written: the one item every drawing of a source has. */
+export const COPY_SOURCE = {
+  id: "copy-source",
+  label: "ソースをコピー",
+} as const;
 
-/**
- * A right-click that opens `items` as a native menu at the click and runs the
- * one chosen. A right-click on text selected inside the drawing is left to
- * the page, so a selection can still be copied the ordinary way.
- */
+/** A right-click that opens `items` as a link's does (`linkMenu.ts`). */
 export function usePreviewMenu(
-  items: readonly PreviewMenuItem[],
-): (event: MouseEvent) => void {
+  items: readonly LinkMenuItem[],
+): (event: MouseEvent<HTMLElement>) => void {
   const { showContextMenu, reportFailure } = useConversationActions();
-  return (event: MouseEvent) => {
-    const selection = window.getSelection();
-    if (
-      selection !== null &&
-      !selection.isCollapsed &&
-      event.currentTarget.contains(selection.anchorNode)
-    ) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    void showContextMenu({
-      items: items.map(({ id, label, separatorBefore }) =>
-        separatorBefore === true
-          ? { id, label, separatorBefore }
-          : { id, label },
-      ),
-      at: { x: event.clientX, y: event.clientY },
-    })
-      .then((chosen) => items.find((item) => item.id === chosen)?.run())
-      .catch(reportFailure);
-  };
+  return linkMenuHandlers(() => items, showContextMenu, reportFailure)
+    .onContextMenu;
 }
 
 /**
@@ -78,7 +54,7 @@ export function headerLanguage(
   info: string | undefined,
   fallback: string,
 ): string {
-  return info?.trim().split(/\s+/u, 1)[0] || fallback;
+  return fenceName(info) || fallback;
 }
 
 /**
@@ -100,7 +76,7 @@ export function PreviewFigure({
   readonly language: string;
   readonly actions: ReactNode;
   readonly copy?: ReactNode;
-  readonly menu?: readonly PreviewMenuItem[];
+  readonly menu?: readonly LinkMenuItem[];
   readonly className?: string;
   readonly children: ReactNode;
   /** The figure's accessible name: "Marp slides". */

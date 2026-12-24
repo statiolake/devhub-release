@@ -6,6 +6,10 @@ export const NOT_REACHED = "DevHub に接続できません。";
 export const LINK_CUT = "DevHub との接続が切れました。";
 export const RESTARTED = "DevHub が再起動しました。";
 
+/** Something answered with `status`, and it was not DevHub: what stands in front of it while it restarts, or an answer cut short. */
+export const noAnswerBut = (status: number): string =>
+  `DevHub が応答しませんでした（HTTP ${String(status)}）。`;
+
 /** Nothing came back in `ms`. */
 export const noAnswerIn = (ms: number): string =>
   `DevHub が ${timeLength(ms)}以内に応答しませんでした。`;

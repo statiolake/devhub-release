@@ -71,16 +71,23 @@ export type PictureSubject =
 	| { readonly kind: "escalation"; readonly id: EscalationId }
 	| { readonly kind: "task"; readonly id: TaskId };
 
-/** `<userData>/devhub/…`: the subject's own folder. */
+/** `<userData>/devhub/…`: the folder of the folders of every `kind`. */
+export function picturesOf(
+	devhubRoot: string,
+	kind: PictureSubject["kind"],
+): string {
+	return join(devhubRoot, kind === "escalation" ? "escalations" : "tasks");
+}
+
+/** What a subject's folder is named: its number. */
+export const SUBJECT_FOLDER = /^[1-9][0-9]*$/u;
+
+/** The subject's own folder. */
 export function pictureFolder(
 	devhubRoot: string,
 	subject: PictureSubject,
 ): string {
-	return join(
-		devhubRoot,
-		subject.kind === "escalation" ? "escalations" : "tasks",
-		String(subject.id),
-	);
+	return join(picturesOf(devhubRoot, subject.kind), String(subject.id));
 }
 
 /** Where the pictures of words that were never sent are. */
@@ -112,10 +119,9 @@ export function releaseUnsent(
 
 /**
  * The subjects' folders under `devhubRoot` that hold nothing any more,
- * removed: a task's once it is closed, an escalation's once the store lets
- * it go (docs/orchestrator.md, "Completion": a done task holds nothing,
- * and what stays on disk is bounded). `held` says which are still there
- * (one given its number but not made yet included). What else is in those
+ * removed: a task's once it is closed, an escalation's once it is
+ * (docs/orchestrator.md, "Completion": a done task holds nothing). `held`
+ * says which are not known to be over (`TaskStore.foldersHeld`). What else is in those
  * folders is not DevHub's and is left. The folders removed.
  */
 export function releaseFolders(
@@ -124,10 +130,7 @@ export function releaseFolders(
 ): readonly string[] {
 	const removed: string[] = [];
 	for (const kind of ["task", "escalation"] as const) {
-		const parent = join(
-			devhubRoot,
-			kind === "escalation" ? "escalations" : "tasks",
-		);
+		const parent = picturesOf(devhubRoot, kind);
 		let names: string[];
 		try {
 			names = readdirSync(parent);
@@ -135,7 +138,7 @@ export function releaseFolders(
 			continue;
 		}
 		for (const name of names) {
-			if (!/^[1-9][0-9]*$/u.test(name)) continue;
+			if (!SUBJECT_FOLDER.test(name)) continue;
 			const number = Number(name);
 			const subject: PictureSubject =
 				kind === "task"

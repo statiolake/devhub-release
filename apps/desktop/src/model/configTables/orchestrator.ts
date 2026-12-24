@@ -7,6 +7,7 @@
  * (`settings/OrchestratorGroup.tsx`), or is set in the file.
  */
 
+import { firstTwice } from "../twice.js";
 import { retiredWord } from "../retiredWords.js";
 import { CLAUDE_EFFORTS } from "../cliDefaults.js";
 import { isSlug } from "../ids.js";
@@ -15,6 +16,7 @@ import { secretRuleSentence } from "../profileSecrets.js";
 import { injectedTextProblem } from "../injectedTexts.js";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSIONS,
+  IRREVERSIBLE_WORDS,
   permissionProblem,
 } from "../orchestratorPermissions.js";
 import { clockMinutes } from "../autoOff.js";
@@ -22,6 +24,8 @@ import {
   EVENT_PLACEHOLDER,
   eventPatternProblem,
   isTimerName,
+  readEventPattern,
+  TIMER_NAME,
 } from "../orchestratorEvents.js";
 import { timeLength } from "../amounts.js";
 import { intervalProblem } from "../interval.js";
@@ -32,20 +36,12 @@ import {
   SAVING_MAX_RUNNING,
 } from "../orchestratorModes.js";
 import {
-  parseProjectWorkflows,
-  projectWorkflowsDocument,
-  type ProjectWorkflows,
-} from "../projectWorkflow.js";
-import {
   setting,
-  unreadableValueWords,
   type ConfigSetting,
   type ConfigTable,
-  type OwnValue,
   type TableValues,
   type ValueRefusal,
 } from "./declare.js";
-import { refuseValue } from "./fileValues.js";
 import {
   modelNameRule,
   oneSourceEach,
@@ -53,6 +49,7 @@ import {
   secretVariables,
   variables,
 } from "./names.js";
+import { WORKFLOWS, type ProjectWorkflows } from "./workflows.js";
 
 /** What a value `[orchestrator]` does not take is refused by. */
 const REFUSED = {
@@ -60,9 +57,13 @@ const REFUSED = {
 } as const satisfies ValueRefusal;
 
 /** What the Orchestrator is sent, with the events in it. */
+/** What `events` lists, and what an event pattern's `!` does. */
+const EVENT_PATTERNS =
+  "イベントの種類（gate.check）、ファミリー（timer.*）、* の並び";
+const EXCLUDES = "前に ! を付けるとそれを除く";
+
 const PROMPT = {
-  takes:
-    "空でなく、ヌル文字のない文言（{EVENT} はイベントに、{EVENT_JSON} は同じものの JSON に置き換わる）",
+  takes: "空でなく、ヌル文字のない文言",
   rule: (prompt: string) =>
     prompt.trim() === "" || prompt.includes("\0") ? REFUSED : undefined,
 } as const;
@@ -71,14 +72,13 @@ const PROMPT = {
 const interval = (least: number) =>
   ({
     takes: `90s、5m、1h30m のような、${String(least)}s 以上で 7 日までの間隔`,
-    typeNote: `（間隔。${String(least)}s 以上）`,
     rule: (text: string) =>
       intervalProblem(text, least * 1000) ? REFUSED : undefined,
   }) as const;
 
 /** An hour of `auto_off`; that the two are not one is a rule between them. */
 const HOUR = {
-  takes: "20:00 や 05:00 のような時刻",
+  takes: "20:00 や 05:00 のような、このマシンの時刻",
   rule: (hour: string) =>
     clockMinutes(hour) === undefined ? REFUSED : undefined,
 } as const;
@@ -92,7 +92,8 @@ const NIGHT = {
 /** What is said of the first of `patterns` that names an event DevHub no longer has. */
 function retiredSaid(patterns: readonly string[]): string | undefined {
   for (const pattern of patterns) {
-    const said = retiredWord("orchestrator.events", pattern.replace(/^!/u, ""));
+    const { body } = readEventPattern(pattern);
+    const said = retiredWord("orchestrator.events", body);
     if (said !== undefined)
       return `${JSON.stringify(pattern)} は DevHub にもうないイベントの種類です: ${said}。このパターンを消してください。`;
   }
@@ -101,14 +102,6 @@ function retiredSaid(patterns: readonly string[]): string | undefined {
 
 const TEXT = { type: "string" } as const;
 const TEXTS = { type: "list", of: TEXT } as const;
-
-/** What `primary_entry_point` must be, said when it is not. */
-const PRIMARY_ENTRY_POINT_RULE =
-  "Project のワークフローごとに、ちょうど 1 つの状態に primary_entry_point = true を付け、その状態に entry の表を置いてください（DevHub は起動時に、どれにも当てはまらないタスクをそこへ入れます: docs/orchestrator.md「Reading and entering」）。";
-
-/** What `drop` must be, said when it is not. */
-const DROP_RULE =
-  "drop = true は、DevHub が規則でタスクを外す状態の印です（docs/orchestrator.md「Workflows」）。値は true だけで、entry のある状態や primary_entry_point の状態には付けられません。";
 
 const LEADER_FORKS =
   "リーダーのターンは（メンバーのエスカレーションへのリーダーの代理判断も）すべて、`orchestrator.model` と `orchestrator.effort` で動くリーダーのフォークです。そのモデルを使うなら、そちらに書いてください。";
@@ -129,66 +122,6 @@ function lanesMoved(work: "waiting" | "paused"): string {
 
 const SAID_ONCE =
   "対応が必要なことは、始まったときに一度だけ伝えます（時間が来ても再送しません）。";
-
-/** What a key of a workflow's state must be, by the key: said when it is not. */
-const WORKFLOW_KEY_RULES: Readonly<Record<string, string>> = {
-  primary_entry_point: PRIMARY_ENTRY_POINT_RULE,
-  drop: DROP_RULE,
-  approval:
-    'approval = "<step>" は、タスクがこの状態に入る前にマスターが許す工程（それを名指すエスカレーション: --step）の名前です。空でない文字列で、primary_entry_point の状態や drop の状態には付けられません。',
-  exit_approval:
-    'exit_approval = "<step>" は、タスクがこの状態を出る前にマスターが許す工程（それを名指すエスカレーション: --step）の名前です。許しなく出たことはメンバーとリーダーに伝え、書き戻しません。空でない文字列で、done = "auto" の状態や drop の状態には付けられません。',
-};
-
-const WORKFLOWS_EXAMPLE = {
-  "my-org/7": [
-    {
-      name: "open",
-      work: "active",
-      primary_entry_point: true,
-      entry: { assign_to_me: true },
-      when: [
-        { fact: "issue.state", equals: "open" },
-        { fact: "issue.assigned_to_me", equals: true },
-      ],
-    },
-    {
-      name: "担当が他の人",
-      work: "paused",
-      when: [
-        { fact: "issue.state", equals: "open" },
-        { fact: "issue.assigned_to_me", equals: false },
-      ],
-    },
-    {
-      name: "closed",
-      done: "auto",
-      when: [
-        { fact: "issue.state", equals: "closed" },
-        { fact: "cards.all_closed", equals: true },
-      ],
-    },
-  ],
-};
-
-/** `[[orchestrator.github.workflows."OWNER/NUMBER"]]`: the states of a Project's tasks (`model/projectWorkflow.ts`). */
-const WORKFLOWS: OwnValue<ProjectWorkflows> = {
-  read: (written, path) =>
-    parseProjectWorkflows(written, (at, hint) =>
-      refuseValue(
-        {
-          code: "invalid_type",
-          hint: hint ?? WORKFLOW_KEY_RULES[at[at.length - 1] ?? ""],
-        },
-        [...path, ...at],
-      ),
-    ),
-  document: projectWorkflowsDocument,
-  type: "table of Project references to arrays of workflow states",
-  means:
-    '結びつけた Issue と、登録した Project で見た事実からタスクを分類する。各状態は条件、作業のモード、任意の entry の置き場所を宣言する。Project ごとにちょうど 1 つの状態が primary_entry_point = true で entry を持つ: DevHub の起動時、Issue がどの状態にも当てはまらないタスクはすべてそこへ入れる（ログに残し、リーダーに伝える）。approval = "<step>" の状態には、その工程についてのメンバーのエスカレーション（--step）にマスターの答えが「すすめてよい」のときだけ入る（留まるのは止めず、出ると使い切る）。exit_approval = "<step>" の状態はそれがあるときだけ出られる。どちらかを工程なしで越える GitHub での移動は、移動ごとに 1 度メンバー、リーダー、マスターに伝え、書き戻さない。事実 approved（contains = "<step>"、not = true）は、その工程がまだ進んでいない間だけ状態に当てはまる（1 つのレーンの 2 つの状態のため）。done はその状態でのタスクの完了の仕方: "confirm"（task done が done を上げ、マスターの 完了 で閉じる）、"self"（task done で確かめずにすぐ閉じる。完了 と同じ）、"auto"（タスクがその状態に入るとすぐ DevHub が規則で閉じる — いつかは自分の when が言う。例: { fact = "cards.all_closed", equals = true }。エージェントを止め、ワークツリーを消す。そうした状態は work も entry も持たない）。done がなければ、そこでは task done を断る。drop = true の状態（entry や primary_entry_point とは使えない）のタスクは規則で外す: DevHub は追跡をやめてリーダーに伝える。GitHub には触れない。状態の mute = ["ci_failing", "review_comments", …] は、タスクがその状態にある間は知らせない、タスクのカードで見るイベント（ci_failing、review_comments、review_approved、changes_requested、conflict、comment、mention、pr_closed、issue_closed、pr_under_closed_issue、cards_closed）を並べる。docs/orchestrator.md の Project workflows を参照。',
-  example: WORKFLOWS_EXAMPLE,
-};
 
 /** `[orchestrator.purposes]`: a list of profiles, by priority. */
 const purpose = <const F extends { readonly means: string }>(says: F) =>
@@ -216,8 +149,7 @@ export const ORCHESTRATOR = {
       default: "~/orchestrator",
       takes: "絶対パスか ~/ で始まるパス（または ~ だけ）",
       rule: (root) => (isHomeOrAbsolutePath(root) ? undefined : REFUSED),
-      means: "Orchestrator が動くフォルダ。そのスキルはこのフォルダのもの。",
-      typeNote: ": 絶対パスか ~/ のパス",
+      means: "Orchestrator が動くフォルダ。",
       example: "~/work/orchestrator",
       machine: true,
       row: {
@@ -236,7 +168,7 @@ export const ORCHESTRATOR = {
      */
     model: setting(TEXT, {
       ...modelNameRule(REFUSED.code),
-      means: "Orchestrator のセッションの --model。なし: agents.claude.model。",
+      means: "Orchestrator のセッションの --model。",
       example: "opus",
       row: {
         label: "モデル",
@@ -258,13 +190,13 @@ export const ORCHESTRATOR = {
     ),
     init_prompt: setting(TEXT, {
       ...PROMPT,
-      means: "最初の配送の文言。なし: event_prompt。",
-      typeNote: "（{EVENT} 入り）",
+      means:
+        "最初の配送の文言（{EVENT} と {EVENT_JSON} は event_prompt と同じ）。",
       example: "/start-orchestrating {EVENT}",
       row: {
         label: "開始メッセージ",
         name: "Orchestrator の開始メッセージ",
-        help: "空: init イベントのイベントメッセージ。",
+        help: "空: イベントメッセージと同じ。",
         placeholder: "init 用のイベントメッセージ",
       },
     }),
@@ -272,7 +204,7 @@ export const ORCHESTRATOR = {
     worker_guide: setting(TEXT, {
       kept: (guide) => (guide.trim() === "" ? undefined : guide),
       means:
-        "各メンバーのプロファイルを選ぶ方針を自然な言葉で。リーダーの憲章に入り、リーダーは起動のたびに各プロファイルの説明とプランの残り（profile list）から --profile を選ぶ。なし: 短い組み込みの既定。",
+        "各メンバーのプロファイルを選ぶ方針を自然な言葉で。リーダーは起動のたびに各プロファイルの説明とプランの残り（profile list）から --profile を選ぶ。なし: 短い組み込みの既定。",
       typeNote: "（複数行）",
       example:
         "残りが同じくらいなら Claude を優先。設計の判断が要る仕事は説明に「設計」とあるものから。\n",
@@ -287,9 +219,7 @@ export const ORCHESTRATOR = {
     event_prompt: setting(TEXT, {
       default: EVENT_PLACEHOLDER,
       ...PROMPT,
-      means:
-        "イベントを届けるたびの文言。なし: DevHub の既定。スキルを呼んでもよい。",
-      typeNote: "（{EVENT}（か {EVENT_JSON}）入り）",
+      means: "イベントを届けるたびの文言。スキルを呼んでもよい。",
       example: "/make-progress {EVENT}",
       row: {
         label: "イベントメッセージ",
@@ -337,20 +267,19 @@ export const ORCHESTRATOR = {
      */
     events: setting(TEXTS, {
       default: ["*"],
-      takes:
-        "イベントの種類（gate.check）、ファミリー（timer.*）、* の並び（前に ! を付けるとそれを除く）",
+      takes: `${EVENT_PATTERNS}（${EXCLUDES}）`,
+      typeNote: `: ${EVENT_PATTERNS}`,
       rule: (events) => {
         const hint = retiredSaid(events);
         if (hint !== undefined) return { ...REFUSED, hint };
         return events.some(eventPatternProblem) ? REFUSED : undefined;
       },
       means: "どのイベントの種類が届くか。",
-      typeNote: '（イベントの種類のパターン: "*"、"task.*"、"!timer.*"）',
       example: ["*", "!timer.*"],
       row: {
         label: "イベント",
         name: "Orchestrator のイベント",
-        help: "カンマ区切り。!type で除外。空: すべて。",
+        help: `${EXCLUDES}。空: すべて。`,
         emptyAtDefault: true,
         mono: true,
       },
@@ -364,7 +293,8 @@ export const ORCHESTRATOR = {
           .find((one) => one !== undefined);
         return hint === undefined ? undefined : { ...REFUSED, hint };
       },
-      means: `Orchestrator が聞かずに実行してよいもの: DevHub が Orchestrator のすべてのセッションの最初のメッセージでマスターに代わってこの許可を言い、auto モードの分類器がマスターの言葉として受け取る（--allowedTools の規則ではないので、呼び出しごとに判断される）。取り消せない操作（delete、force、push、merge、release、deploy、publish）は決して許さない。${unreadableValueWords("[]", "何も許可しない")}`,
+      means:
+        "Orchestrator が聞かずに実行してよいもの: DevHub が Orchestrator のすべてのセッションの最初のメッセージでマスターに代わってこの許可を言い、auto モードの分類器がマスターの言葉として受け取る（--allowedTools の規則ではないので、呼び出しごとに判断される）。",
       typeNote:
         '（`devhub --tell` のコマンドの先頭の語: "agent stop"、"task"）',
       example: ["agent new", "agent stop", "escalation screen", "task"],
@@ -375,7 +305,7 @@ export const ORCHESTRATOR = {
       row: {
         label: "許可",
         name: "Orchestrator の許可",
-        help: "カンマ区切り。取り返しのつかない操作（push、merge など）は許可しない。",
+        help: `取り返しのつかない操作（${IRREVERSIBLE_WORDS.join("、")}）は許可しない。`,
         emptyAtDefault: true,
         mono: true,
       },
@@ -387,10 +317,10 @@ export const ORCHESTRATOR = {
         default: 80,
         refused: REFUSED.code,
         means:
-          "アカウントのどれかの枠（7 日の Opus のようなモデルごとの週は数えない）がこのパーセントになると Full から Saving に切り替わり、リセットされると戻る。Saving は同時に動く数が少ない Full で、ほかは変わらない。",
-        typeNote: "（パーセント）",
+          "枠はアカウントのどれか（7 日の Opus のようなモデルごとの週は数えない）。Saving は同時に動く数が少ない Full で、ほかは変わらない。",
         example: 70,
         row: {
+          unit: "%",
           label: "節約のしきい値",
           name: "Orchestrator の節約のしきい値",
           help: "プランの枠がこれ以上になると Full から Saving に切り替わり、リセットで戻る。",
@@ -405,7 +335,7 @@ export const ORCHESTRATOR = {
       {
         default: 5,
         refused: REFUSED.code,
-        means: `Full のときに同時に動かすタスク（Saving と Off では ${String(SAVING_MAX_RUNNING)} まで）。答えを待っているタスクは数えない。`,
+        means: "同時に動かすタスク。答えを待っているタスクは数えない。",
         example: 3,
         row: {
           label: "実行中のタスク",
@@ -421,12 +351,11 @@ export const ORCHESTRATOR = {
       { type: "boolean" },
       {
         default: true,
-        means:
-          "DevHub が配送ごとに Orchestrator のセッションを fork する。false: Orchestrator が自分で fork する。",
+        means: "DevHub が配送ごとに Orchestrator のセッションを fork する。",
         example: false,
         row: {
           label: "配信ごとにフォーク",
-          help: "オフ: すべての配信を Orchestrator 自身に送る。",
+          help: "オフ: すべての配信を Orchestrator 自身に送り、フォークするかは Orchestrator が決める。",
         },
       },
     ),
@@ -440,33 +369,33 @@ export const ORCHESTRATOR = {
         ...({
           quick_text: purpose({
             means:
-              "DevHub の短い文の手順。bare = true のプロファイルなら CLI の一発の実行（claude -p、codex exec）、そうでなければこのプロファイルの新しい GUI セッション: 開いているエスカレーションが 5 つより多いとき、言葉での答えが関わるものを、答えが行ったあとに選ぶ（なし: すべて並べる）。10 分の待ちの確かめのために、メンバーの長い番を判断する（なし: 確かめない）。DevHub が自分で上げた困りごとを、人に知らせる前に読み、なぜうまくいかなかったかを報告に足す（なし: 足さずに知らせる）。この並びの最初の使えるプロファイルを、bare でもそうでなくても使い、ほかは使わない。新しいセッションは最初の使えるプロファイル（サブスクリプションが先、次に有料の道。上限に近くなく、入っているもの）で始まる。",
+              "短い文の手順: 開いているエスカレーションが 5 つより多いとき、言葉での答えが関わるものを、答えが行ったあとに選ぶ（なし: すべて並べる）。10 分の待ちの確かめのために、メンバーの長い番を判断する（なし: 確かめない）。DevHub が自分で上げた困りごとを、人に知らせる前に読み、なぜうまくいかなかったかを報告に足す（なし: 足さずに知らせる）。bare = true のプロファイルなら CLI の一発の実行（claude -p、codex exec）、そうでなければ新しい GUI セッション。",
             row: {
               label: purposeRow("quick_text"),
               name: "Orchestrator の quick_text プロファイル",
-              help: "DevHub の短いテキスト処理（問いごとに新しい GUI セッション。bare のプロファイル向け）と、DevHub が見る目標の達成の確認。空: 省略し、その目標は始められない。",
+              help: "DevHub の短いテキスト処理と、DevHub が見る目標の達成の確認。bare のプロファイル向け。空: 省略し、その目標は始められない。",
               add: "プロファイルを追加",
               placeholder: "プロファイル ID",
             },
           }),
           screener: purpose({
             means:
-              "スクリーナー: 各メンバーのエスカレーションを、その文だけから最初に読み、差し戻すか、マスターかリーダーに回す一発の問い（bare のプロファイルなら CLI の一発の実行、そうでなければ新しい GUI セッション）。この並びの最初の使えるプロファイルを、bare でもそうでなくても（1 回の文の答えで devhub CLI なし）使い、プロファイルのまま（自分のモデルと args）動かす。なしか使えるものがない: quick_text の並び。そこにもなければリーダーだけで審査する。",
+              "その文だけから、差し戻すか、マスターかリーダーに回す一発の問い（bare のプロファイルなら CLI の一発の実行、そうでなければ新しい GUI セッション。devhub CLI なし）。プロファイルのまま（自分のモデルと args）動かす。quick_text にも使えるものがなければ、リーダーだけで審査する。",
             row: {
               label: purposeRow("screener"),
               name: "Orchestrator の screener プロファイル",
-              help: "メンバーのエスカレーションを最初に読むスクリーナー（問いごとに新しい GUI セッション。bare のプロファイルも使える）。空: 短い問いのプロファイル。",
+              help: "メンバーのエスカレーションを最初に読むスクリーナー。bare のプロファイルも使える。空: 短い問いのプロファイル。",
               add: "プロファイルを追加",
               placeholder: "プロファイル ID",
             },
           }),
           gate_checker: purpose({
             means:
-              "各ゲートの条件が満たされたかだけを確かめる軽いモデル（gate.check のイベントの配送）: fork ではない短い新しいセッション。kind は問わないが、bare のプロファイルは使えない（devhub CLI で答えるため）。なし: Orchestrator 自身のプロファイル。新しいセッションは最初の使えるプロファイル（サブスクリプションが先、次に有料の道。上限に近くなく、入っているもの）で始まる。",
+              "軽いモデルでよい: gate.check のイベントの配送ごとの短い新しいセッション（fork ではない）。kind は問わないが、bare のプロファイルは使えない（devhub CLI で答えるため）。",
             row: {
               label: purposeRow("gate_checker"),
               name: "Orchestrator の gate_checker プロファイル",
-              help: "ゲートの条件の確認だけをする。空: Orchestrator 自身。メンバーのプロファイルはここでは決めず、起動のたびにリーダーが各プロファイルの説明と残りの使用量から選ぶ。",
+              help: "ゲートの条件が満たされたかの確認だけをする。空: Orchestrator 自身。",
               add: "プロファイルを追加",
               placeholder: "プロファイル ID",
             },
@@ -487,7 +416,6 @@ export const ORCHESTRATOR = {
         refused: REFUSED.code,
         means:
           "使用量の枠がこのパーセント以上のプロバイダーは、リセットされるまで [orchestrator.purposes] で飛ばし、そのプロファイルでのメンバーの起動を断る（profile list: member: no）。",
-        typeNote: "（パーセント）",
         example: 85,
       },
     ),
@@ -539,12 +467,11 @@ export const ORCHESTRATOR = {
             projects.some(projectRefProblem) ? REFUSED : undefined,
           means:
             "開いていてマスターに割り当てられた項目が対象になる Projects（v2）のボード。任意: なければ対象は空で、タスクが結びつけた項目（とその PR の詳細）はそれでも読む。",
-          typeNote: '"OWNER/NUMBER"',
           example: ["my-org/7"],
           row: {
             label: "GitHub Projects",
             name: "Orchestrator の GitHub Projects",
-            help: "OWNER/NUMBER をカンマ区切り。DevHub は読み込むだけ。",
+            help: "DevHub は読み込むだけ。",
             placeholder: "my-org/7",
             mono: true,
           },
@@ -603,12 +530,10 @@ export const ORCHESTRATOR = {
           { type: "boolean" },
           {
             default: false,
-            means:
-              "時間帯の中の毎正時に、Orchestrator をひとりでにオフにする（オンにはしない）。",
             example: true,
             row: {
               label: "夜間の自動オフ",
-              help: "時間帯の毎正時に Off にする。自動で戻すことはない。",
+              help: "時間帯の中の毎正時に Off にする。自動で戻すことはない。",
             },
           },
         ),
@@ -616,15 +541,13 @@ export const ORCHESTRATOR = {
           default: "20:00",
           ...HOUR,
           means: "時間帯の始まり。",
-          typeNote: '"HH:MM"（ローカル）',
           example: "22:00",
           row: { ...NIGHT, name: "夜間の自動オフ from" },
         }),
         until: setting(TEXT, {
           default: "05:00",
           ...HOUR,
-          means: "終わり（含まない）。",
-          typeNote: '"HH:MM"（ローカル。日をまたいでよい）',
+          means: "時間帯の終わり。from より早ければ、日をまたぐ。",
           example: "06:00",
           row: { ...NIGHT, name: "夜間の自動オフ until" },
         }),
@@ -636,27 +559,22 @@ export const ORCHESTRATOR = {
       rule: (
         timers: readonly { readonly name: string }[],
       ): ValueRefusal | undefined => {
-        const names = timers.map(({ name }) => name);
-        const twice = names.findIndex(
-          (name, index) => names.indexOf(name) !== index,
-        );
-        return twice === -1
+        const twice = firstTwice(timers, ({ name }) => name);
+        return twice === undefined
           ? undefined
           : {
               ...REFUSED,
-              at: [twice, "name"],
-              hint: `タイマー ${names[twice]!} が 2 つあります。名前は重ならないようにしてください。`,
+              at: [twice.at, "name"],
+              hint: `タイマー ${timers[twice.at]!.name} が 2 つあります。名前は重ならないようにしてください。`,
             };
       },
       entry: {
         keys: {
           name: setting(TEXT, {
             required: true,
-            takes:
-              "英数字で始まる、英数字と - と _ の 40 文字までのタイマーの名前",
+            takes: TIMER_NAME,
             rule: (name) => (isTimerName(name) ? undefined : REFUSED),
-            typeNote: "重複なし",
-            means: "timer.elapsed が運ぶもの。",
+            means: "timer.elapsed が運ぶもの。タイマーごとに違う名前。",
             example: "sweep",
             row: { label: "名前", placeholder: "tick" },
           }),
@@ -689,13 +607,13 @@ export const ORCHESTRATOR = {
     },
     wait_reminder_interval: {
       removed:
-        "待ちの催促はなくなりました。計画で待っているタスクは、その前のものが満たされると `task.runnable` として戻ってきます。対応が必要なことは、始まったときに一度だけ伝えます。",
+        "待ちの催促はなくなりました。計画で待っているタスクは、その前のものが満たされると DevHub が扱い、誰も担当していなければリーダーにメンバーを求めます（`task.notice`）。対応が必要なことは、始まったときに一度だけ伝えます。",
     },
     reminder_interval: { removed: SAID_ONCE },
     needs_action_reminder: { removed: SAID_ONCE },
     usage_thresholds: {
       removed:
-        "使用量で Orchestrator を起こすことはなくなりました（`usage.threshold` はありません）。Saving には `orchestrator.saving_threshold` で自動的に切り替わり、各枠の使用量はサイドバーで見られます。",
+        "使用量で Orchestrator を起こすことはなくなりました。Saving には `orchestrator.saving_threshold` で自動的に切り替わり、各枠の使用量はサイドバーで見られます。",
     },
     review_interval: {
       removed: `今の状態を一覧するレビューはなくなりました。状態は始まったときに一度だけ伝え、計画のレビュー（\`timer.review_plan\`）は ${timeLength(PLAN_REVIEW_EVERY_MS)}ごとです。`,

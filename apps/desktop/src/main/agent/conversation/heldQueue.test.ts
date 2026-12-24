@@ -3,7 +3,11 @@
 import { pendingId } from "../../../model/conversation.js";
 import { describe, it, expect } from "vitest";
 import { ClaudeAdapter } from "./claude/adapter.js";
-import { AgentConversation, MAY_WRITE_AGAIN_MS } from "./conversation.js";
+import {
+	AgentConversation,
+	MAY_WRITE_AGAIN_MS,
+	type Runs,
+} from "./conversation.js";
 import { HandClock } from "./limitResume.testKit.js";
 import { conversationWith } from "./ports.testKit.js";
 import {
@@ -363,13 +367,13 @@ describe("the person's messages, held", () => {
 		answeringCli(host);
 		const clock = new HandClock(Date.parse("2026-01-05T09:00:00Z"));
 		let refused: string | Error | undefined;
-		const asked: boolean[] = [];
+		const asked: Runs[] = [];
 		const conversation = conversationWith({
 			host,
 			adapter: new ClaudeAdapter("boot-a"),
 			clock,
-			mayWrite: async (atRest) => {
-				asked.push(atRest);
+			mayWrite: async (runs) => {
+				asked.push(runs);
 				if (refused instanceof Error) throw refused;
 				return refused;
 			},
@@ -383,6 +387,8 @@ describe("the person's messages, held", () => {
 			host.inLog.filter((each) => JSON.parse(each.line).type === "user");
 		expect(written()).toEqual([]);
 		expect(pending(conversation)).toEqual(["first"]);
+		const why = () => conversation.reading().transcript.withheld;
+		expect(why()).toBe("上限に達しました");
 		const [held] = conversation.reading().transcript.pending;
 		expect(await drawnAs(conversation.sendPendingNow(held!.id))).toMatchObject({
 			detail: expect.stringContaining("上限に達しました") as string,
@@ -395,12 +401,14 @@ describe("the person's messages, held", () => {
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(written()).toEqual([]);
 		expect(pending(conversation)).toEqual(["first"]);
+		expect(why()).toContain("確かめられませんでした");
 		refused = undefined;
 		clock.advance(MAY_WRITE_AGAIN_MS);
 		await settle();
+		expect(why()).toBeUndefined();
 		expect(written()).toHaveLength(1);
 		expect(pending(conversation)).toEqual([]);
-		expect(asked).not.toContain(false);
+		expect(new Set(asked)).toEqual(new Set(["nothing"]));
 		await conversation.stop();
 	});
 

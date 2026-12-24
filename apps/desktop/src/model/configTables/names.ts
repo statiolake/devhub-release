@@ -3,17 +3,18 @@
  * `id`, a model, an environment variable's name, and the variables of a program.
  */
 
+import { firstTwice } from "../twice.js";
 import { DEFAULT_NAMESPACE, MIGRATE_SECRETS } from "../secretRef.js";
 import { isModelName } from "../agentModel.js";
 import type { ValidationCode } from "../configError.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "../agentName.js";
 import { isEnvironmentName } from "../agentProfile.js";
-import { isSlug } from "../ids.js";
+import { isSlug, SLUG_WORDS } from "../ids.js";
 import { setting, type SettingFields, type ValueRefusal } from "./declare.js";
 import { spelled, type TomlPath } from "../tomlPath.js";
 
 /** What the id of an entry is (`idRefusal`), beside its type. */
-export const ID_NOTE = "（英小文字で始まる英小文字・数字・-・_。重複なし）";
+export const ID_NOTE = `（${SLUG_WORDS}。重複なし）`;
 
 /** Why `id` is not the id of an entry. */
 export function idRefusal(id: string): ValueRefusal | undefined {
@@ -48,18 +49,14 @@ export function idsDiffer(
   entries: readonly { readonly id: string }[],
   path: TomlPath,
 ): ValueRefusal | undefined {
-  const seen = new Map<string, number>();
-  for (const [index, { id }] of entries.entries()) {
-    const previous = seen.get(id);
-    if (previous !== undefined)
-      return {
+  const twice = firstTwice(entries, ({ id }) => id);
+  return twice === undefined
+    ? undefined
+    : {
         code: "duplicate_identity",
-        at: [index, "id"],
-        hint: sameId([...path, index], [...path, previous]),
+        at: [twice.at, "id"],
+        hint: sameId([...path, twice.at], [...path, twice.before]),
       };
-    seen.set(id, index);
-  }
-  return undefined;
 }
 
 function variableRefusal(name: string): ValueRefusal | undefined {

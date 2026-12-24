@@ -15,7 +15,7 @@ import {
 	type TranscriptEntry,
 } from "../../../../model/conversation.js";
 import { RESTART_MARK, resumeMark, rewindMark } from "../journalMarks.js";
-import { OPENCODE_FORK_ARG } from "../sessionArgs.js";
+import { OPENCODE_FORK_ARG } from "./launch.js";
 import { AcpAdapter } from "../acp/adapter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 

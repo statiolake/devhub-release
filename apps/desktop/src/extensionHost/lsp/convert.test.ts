@@ -55,6 +55,7 @@ function asking(result: unknown, given: Partial<Asking> = {}): Asking {
     version: 7,
     diagnostics: [],
     paths: identity,
+    versions: () => (file) => (file.path === "/a" ? 7 : undefined),
     textIn: (range) => text.textIn(range),
     wordAt: (pos) => text.wordAt(pos),
     legend: () => undefined,

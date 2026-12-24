@@ -21,7 +21,7 @@
  * then is said whole: which file, whose, and what to do.
  */
 
-import { machineScript, whyFailed } from "../runtime/machineScript.js";
+import { machineScript, statOf, whyFailed } from "../runtime/machineScript.js";
 import { programSaid } from "../../model/programSaid.js";
 import { shellQuote } from "../../model/shellQuote.js";
 import { joined } from "../../model/japaneseSpacing.js";
@@ -223,7 +223,7 @@ interface LockHolders {
  * `pid elapsed folder arguments`, by tabs. A process's folder is `/proc`'s to
  * say on Linux and `lsof`'s on a Mac.
  */
-const HOLDERS_SCRIPT = `made=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1") || exit 1
+const HOLDERS_SCRIPT = `made=$(${statOf(["mtime"], '"$1"')}) || exit 1
 echo $(($(date +%s) - made))
 { ps -A -o pid= -o etime= -o args= 2>/dev/null || ps -o pid= -o etime= -o args=; } |
   while read -r pid elapsed args; do

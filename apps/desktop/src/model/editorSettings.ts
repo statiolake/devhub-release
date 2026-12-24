@@ -20,6 +20,7 @@
  * Pure: main, the Settings window and the Editor all read it.
  */
 
+import type { ValueOf } from "./schema.js";
 import type { SettingDeclaration } from "./settingLayers.js";
 import { FALLBACK_ENCODINGS, TEXT_ENCODING_IDS } from "./textEncoding.js";
 
@@ -401,7 +402,7 @@ export const EDITOR_SETTINGS = [
     default: false,
     scopes: GLOBAL,
     description:
-      "`gg`、`G`、`dd` などが最初の空白でない文字へ移る（Vim の 'startofline'）。",
+      "`gg`、`G`、`50%`、`dd`、`>>`、`:25`、`:m`、画面のスクロールなどが、移った行の最初の空白でない文字へ行く。オフのときは列を保つ（Vim の 'startofline'）。",
   },
   {
     key: "editor.tilde_operator",
@@ -479,6 +480,11 @@ export const EDITOR_SETTINGS = [
 ] as const satisfies readonly SettingDeclaration[];
 
 export type EditorSettingKey = (typeof EDITOR_SETTINGS)[number]["key"];
+
+/** What the setting is, as it is declared. */
+export type EditorSettingValue<K extends EditorSettingKey> = ValueOf<
+  Extract<(typeof EDITOR_SETTINGS)[number], { readonly key: K }>["schema"]
+>;
 
 const BY_KEY: ReadonlyMap<string, SettingDeclaration> = new Map(
   EDITOR_SETTINGS.map((s) => [s.key, s]),

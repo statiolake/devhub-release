@@ -6,24 +6,27 @@
 
 import type { Agent } from "./agent.js";
 import { FOLLOWED_KINDS, isFollowedKind } from "./agentProfile.js";
+import type { WorkspaceId } from "./ids.js";
+import type { MachineId } from "./machineId.js";
 import { beingClosed } from "./close.js";
 import { type AgentId } from "./ids.js";
 import { type TaskId } from "./orchestrationIds.js";
 import { type TaskAgent, primaryOf } from "./taskAgents.js";
+import type { ResumeObstacle } from "./resumeObstacle.js";
 import type { Moment } from "./taskMoment.js";
 import type { Task } from "./tasks.js";
 
 /**
  * Whether the task's agent record `entry` takes `agent` now — the one rule
  * for who a record is, read by `TaskStore.observe`, the adoption of a GUI
- * agent (`main/shell/workAgents.ts`) and the terminal that holds a task
+ * agent (`workAgents.ts`) and the terminal that holds a task
  * (`terminalAgentOf`): `named`, the agent it names; `continues`, while the
  * agent it names is not open (`isOpen`), one going on with the session the
  * record resumes (its last) — never with one of its earlier sessions.
  */
 export function recordTakes(
   entry: { readonly agentId: AgentId; readonly sessions: readonly string[] },
-  agent: Agent,
+  agent: Pick<Agent, "id" | "session">,
   isOpen: (agentId: AgentId) => boolean,
 ): "named" | "continues" | undefined {
   if (entry.agentId === agent.id) return "named";
@@ -229,6 +232,49 @@ export function openAgentOf(
     (taken.includes(agent) && recordTaking(task, agent.id, roster) === record)
     ? agent
     : undefined;
+}
+
+/** An Agent of a task as it stands: its record, and the open Agent that is it now. */
+export interface AgentOfTask {
+  readonly record: TaskAgent;
+  /** Named as it is now, by the id of the open Agent that is it: one going on with its session has another until the record takes it. */
+  readonly id: AgentId;
+  readonly name: string;
+  readonly open: Agent | undefined;
+  /** The Workspace it is in; closed, the one open at its folder. */
+  readonly workspaceId: WorkspaceId | undefined;
+  /** Closed, and its session can be gone on with: nothing known is in the way. */
+  readonly resumable: boolean;
+  /** Closed, and what is known to be in the way of going on with it. */
+  readonly obstacle?: ResumeObstacle;
+}
+
+/** The Agents of `task` as they stand now, oldest bound first. */
+export function agentsOfTask(
+  task: Pick<Task, "agents">,
+  roster: readonly Agent[],
+  taken: readonly Agent[],
+  obstacles: ReadonlyMap<string, ResumeObstacle>,
+  workspaceAt: (machine: MachineId, folder: string) => WorkspaceId | undefined,
+): readonly AgentOfTask[] {
+  return task.agents.map((record) => {
+    const open = openAgentOf(record, task, roster, taken);
+    const goesOn = open === undefined && resumes(record);
+    const obstacle = goesOn ? obstacles.get(record.agentId) : undefined;
+    return {
+      record,
+      id: open?.id ?? record.agentId,
+      name: open?.name ?? record.name,
+      open,
+      workspaceId:
+        open?.workspaceId ??
+        (record.machine === undefined || record.folder === undefined
+          ? undefined
+          : workspaceAt(record.machine, record.folder)),
+      resumable: goesOn && obstacle === undefined,
+      ...(obstacle === undefined ? {} : { obstacle }),
+    };
+  });
 }
 
 /**

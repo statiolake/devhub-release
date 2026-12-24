@@ -4,7 +4,9 @@
  * (docs/process-model.md), so a program run to its end is `runToEnd`
  * (`programRun.ts`) or a `Runtime`'s command, and a stream is
  * `openByteStream`: the process host starts them. A file that imports
- * `child_process` has its reason here, and an entry no longer needed fails too.
+ * `child_process`, or calls what starts a program in the process it is in
+ * (`spawnWithOwner`, `spawnPiped`), has its reason here, and an entry no
+ * longer needed fails too.
  */
 
 import { readFileSync } from "node:fs";
@@ -24,9 +26,9 @@ const ALLOWED: Readonly<Record<string, string>> = {
 	"main/terminal/hubChild.ts": "a host's hub, in the process host",
 	"main/terminal/endsWithOwner.ts":
 		"what ends the programs of a process that is gone, once in each",
+	"main/terminal/pipedChild.ts":
+		"what `streamRun.ts` and `hubChild.ts` start theirs with",
 	"main/ptyHost/entry.ts": "the pty host: a process of its own",
-	"main/agent/conversation/claude/sdkBridgeMain.ts":
-		"the SDK bridge: a process of its own",
 	"main/shell/loginEnvironment.ts":
 		"the login shell's environment, which the process host is itself started with",
 	"main/voice/whisperServer.ts": "a server kept between dictations",
@@ -46,7 +48,7 @@ describe("a program main's code starts itself", () => {
 			(path) =>
 				path.startsWith("main/") &&
 				!isTestSupport(path) &&
-				/["'](?:node:)?child_process["']/u.test(
+				/["'](?:node:)?child_process["']|\bspawn(?:WithOwner|Piped)\(/u.test(
 					readFileSync(join(SRC, path), "utf8"),
 				),
 		);

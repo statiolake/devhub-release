@@ -9,11 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppModel } from "../../model/appModel.js";
-import { defaultConfig, type Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import { agentId, workspaceId } from "../../model/ids.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
-import { Refusal } from "../../model/refusal.js";
+import {
+	pickPurposeProfile,
+	type OrchestratorPurposes,
+} from "../../model/orchestratorPurposes.js";
+import { bothRead, Refusal } from "../../model/refusal.js";
 import type { OneShotRun } from "../orchestrator/oneShot.js";
 import type { QuickSessionPorts } from "../orchestrator/quickAsk.js";
 import { AgentMoves } from "../agent/agentMoves.js";
@@ -85,22 +88,21 @@ const profile = (
 	...more,
 });
 
+/** The pick itself, from `purposes`, each profile of them unusable as `unusable` says. */
+const picking = (
+	unusable?: Parameters<typeof pickPurposeProfile>[2],
+	purposes: OrchestratorPurposes = { quick_text: ["quick"] },
+): QuickTextPorts["usability"] => ({
+	pickPurpose: (purpose) => pickPurposeProfile(purposes, purpose, unusable),
+});
+
 function world(
 	configured: ConfiguredAgentProfile,
 	ports: Partial<QuickTextPorts> = {},
 ) {
-	const defaults = defaultConfig();
-	const config: Config = {
-		...defaults,
-		orchestrator: {
-			...defaults.orchestrator,
-			purposes: { quick_text: ["quick"] },
-		},
-	};
 	const did: string[] = [];
 	const remember = vi.fn();
 	const quickText = new QuickText({
-		config: () => config,
 		model: () =>
 			fakeOf<AppModel>("AppModel", {
 				orchestratorWorkspaceId: HOME,
@@ -129,7 +131,7 @@ function world(
 				profile: toDomainProfile(configured),
 			}),
 		}),
-		usability: { profileUnusable: () => undefined },
+		usability: picking(),
 		ownSessions: {
 			hold: (id) => did.push(`hold ${id}`),
 			close: (id) => did.push(`close ${id}`),
@@ -184,12 +186,11 @@ describe("a step on a bare profile", () => {
 		).rejects.toThrow(/no one-shot mode/u);
 		await expect(
 			world(profile({ bare: true }), {
-				usability: fakeOf<QuickTextPorts["usability"]>("ProfileUsability", {
-					profileUnusable: (_id: string, pass: string) =>
-						pass === "paid"
-							? { route: "api" }
-							: { kind: "exhausted", reason: "its plan is out" },
-				}),
+				usability: picking((_id, pass) =>
+					pass === "paid"
+						? { route: "api" }
+						: { provider: "claude", reason: bothRead("its plan is out") },
+				),
 			}).quickText.ask("?"),
 		).rejects.toThrow(/only the API key is left/u);
 		expect(runOneShot).not.toHaveBeenCalled();
@@ -251,12 +252,10 @@ describe("a step on any other profile", () => {
 
 it("no usable profile answers nothing", async () => {
 	const { quickText } = world(profile(), {
-		usability: fakeOf<QuickTextPorts["usability"]>("ProfileUsability", {
-			profileUnusable: () => ({
-				provider: "claude",
-				reason: "its plan is out",
-			}),
-		}),
+		usability: picking(() => ({
+			provider: "claude",
+			reason: bothRead("its plan is out"),
+		})),
 	});
 	expect(await quickText.ask("?")).toBeUndefined();
 	// Who cannot go on without one is told why.
@@ -288,19 +287,19 @@ describe("whether a step could be answered now", () => {
 	});
 
 	it("names the setting where no profile is set", () => {
-		const { message, shown } = refused({ config: () => defaultConfig() });
+		const { message, shown } = refused({
+			usability: picking(undefined, {}),
+		});
 		expect(message).toContain("[orchestrator.purposes] quick_text");
 		expect(shown).toContain("「短い問いのプロファイル」");
 	});
 
 	it("says each profile that cannot be used, and why", () => {
 		const { message, shown } = refused({
-			usability: fakeOf<QuickTextPorts["usability"]>("ProfileUsability", {
-				profileUnusable: () => ({
-					provider: "claude",
-					reason: { message: "5-hour 93%", shown: "5 時間枠 93%" },
-				}),
-			}),
+			usability: picking(() => ({
+				provider: "claude",
+				reason: { message: "5-hour 93%", shown: "5 時間枠 93%" },
+			})),
 		});
 		expect(shown).toContain("quick: 5 時間枠 93%");
 		expect(message).toContain("quick: 5-hour 93%");

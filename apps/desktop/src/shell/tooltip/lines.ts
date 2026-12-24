@@ -8,7 +8,7 @@
  * (`components/sidebar/rowDescription.ts`), so the two cannot disagree.
  */
 
-import type { AgentStatus } from "../../model/agentStatus";
+import type { Status } from "../components/StatusMark";
 import type { GlyphName } from "../components/sidebar/icons";
 
 /**
@@ -22,6 +22,8 @@ export interface TooltipFactLine {
   /** Absent: a line is a fact unless it says it is something else. */
   readonly kind?: undefined;
   readonly icon?: GlyphName;
+  /** The state the line says, drawn as the row draws it, in place of an icon. */
+  readonly status?: Status;
   readonly text: string;
   /**
    * How the line is set. The name of the thing is `name`; anything that
@@ -30,11 +32,10 @@ export interface TooltipFactLine {
    */
   readonly style?: "name" | "muted" | "note" | "danger";
   /**
-   * The status colour this line's mark and words take, when the line is about
-   * an Agent's status. Absent everywhere else, because nothing else in the
-   * Sidebar is coloured.
+   * The colour this line's icon takes where the fact is one to act on, or
+   * plainly not. A state has its own (`status`).
    */
-  readonly tone?: AgentStatus;
+  readonly tone?: "waiting" | "unknown";
   /**
    * Where this fact leads, when the fact is a place.
    *

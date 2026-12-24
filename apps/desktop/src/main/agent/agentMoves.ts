@@ -5,23 +5,25 @@
  * Agents has moved since; nothing is read by the clock.
  */
 
+import type { AgentId } from "../../model/ids.js";
+
 /** As a waiter is handed it. */
 export interface AgentMovesPort {
 	/** Now: taken before looking, so a move during the look is not missed. */
 	mark(): number;
 	/** Settles once one of `agentIds` has moved since `mark`, or `ms` from now. */
-	after(mark: number, agentIds: readonly string[], ms: number): Promise<void>;
+	after(mark: number, agentIds: readonly AgentId[], ms: number): Promise<void>;
 }
 
 export class AgentMoves implements AgentMovesPort {
 	#count = 0;
 	/** The count at each Agent's last move. */
 	readonly #last = new Map<string, number>();
-	#statuses: ReadonlyMap<string, string> = new Map();
+	#statuses: ReadonlyMap<AgentId, string> = new Map();
 	readonly #waiting = new Set<() => void>();
 
 	/** What `agentId`'s conversation reads as changed. */
-	moved(agentId: string): void {
+	moved(agentId: AgentId): void {
 		this.#count += 1;
 		this.#last.set(agentId, this.#count);
 		for (const look of [...this.#waiting]) look();
@@ -29,7 +31,7 @@ export class AgentMoves implements AgentMovesPort {
 
 	/** Every Agent there is, as it is now: one whose status changed has moved, and so has one that is gone. */
 	observe(
-		agents: readonly { readonly id: string; readonly status: string }[],
+		agents: readonly { readonly id: AgentId; readonly status: string }[],
 	): void {
 		const before = this.#statuses;
 		const now = new Map(agents.map((agent) => [agent.id, agent.status]));
@@ -42,7 +44,7 @@ export class AgentMoves implements AgentMovesPort {
 		return this.#count;
 	}
 
-	after(mark: number, agentIds: readonly string[], ms: number): Promise<void> {
+	after(mark: number, agentIds: readonly AgentId[], ms: number): Promise<void> {
 		return new Promise((resolve) => {
 			const settle = (): void => {
 				clearTimeout(timer);

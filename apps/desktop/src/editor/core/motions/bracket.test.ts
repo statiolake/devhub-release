@@ -43,15 +43,18 @@ describe("%", () => {
 });
 
 describe("{N}%", () => {
-  it("goes to the line N percent into the file, at its first non-blank", () => {
+  it("goes to the line N percent into the file, keeping the column or, with editor.start_of_line, at its first non-blank", () => {
     const lines = Array.from({ length: 10 }, (_, i) => `  l${String(i + 1)}`);
     const at = (line: number) =>
-      lines.map((l, i) => (i === line - 1 ? `  |${l.trim()}` : l)).join("\n");
+      lines.map((l, i) => (i === line - 1 ? `|${l}` : l)).join("\n");
     const text = lines.join("\n");
     vim(`|${text}`).keys("50%").is(at(5));
     vim(`|${text}`).keys("1%").is(at(1));
     vim(`|${text}`).keys("11%").is(at(2));
     vim(`|${text}`).keys("100%").is(at(10));
+    vim("|a\n  b", { options: { "editor.start_of_line": true } })
+      .keys("100%")
+      .is("a\n  |b");
   });
 
   it("fails over 100, and is linewise after an operator", () => {

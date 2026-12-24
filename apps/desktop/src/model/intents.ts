@@ -11,6 +11,7 @@
  *   against the exact operation generation that asked for it.
  */
 
+import type { RootUnreadable } from "./close.js";
 import type { MachineId } from "./machineId.js";
 import type { NavigationDirection } from "./navigationHistory.js";
 import {
@@ -395,7 +396,7 @@ export type UserIntent =
   | {
       readonly type: "workspace_root_unreadable";
       readonly workspaceId: WorkspaceId;
-      readonly reason: "root_missing" | "root_inaccessible";
+      readonly reason: RootUnreadable;
     }
   | {
       readonly type: "locate_workspace";
@@ -948,4 +949,7 @@ export type IntentOutcome =
   | { readonly kind: "detached"; readonly snapshot: AppSnapshot }
   | { readonly kind: "persistence_degraded"; readonly snapshot: AppSnapshot };
 
-export type DetachReason = "window_closed" | "quit";
+export type DetachReason = Extract<
+  UserIntent["type"],
+  "window_closed" | "quit"
+>;

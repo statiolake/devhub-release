@@ -4,7 +4,10 @@
  * typed, and what it found.
  */
 
-import { patternMatchCase } from "../../core/search";
+import { matchCaseFor } from "../../core/search";
+import type { OptionRef, OptionValue } from "../../core/context";
+import { wrapscan } from "../../core/options/search";
+import type { SearchCount } from "../../core/search";
 import type { LineContext, LineNote } from "../CommandLine";
 import { matchNote } from "../lineSearch";
 import {
@@ -15,7 +18,7 @@ import {
   type TreeSearch,
   type TreeState,
 } from "./model";
-import type { TreeEditor, TreeSearchCount } from "./tree";
+import type { TreeEditor } from "./tree";
 
 /** What the search line needs of the tree (`FileTree`). */
 interface LineOfTree {
@@ -63,15 +66,13 @@ export class TreeSearchLine {
   /** `pattern` read as the Editor reads a search: its case and wrap options. */
   private searchOf(pattern: string, backwards: boolean): TreeSearch {
     const { options } = this.tree.editor.lineServices();
+    const option = <V extends OptionValue>(ref: OptionRef<V>) =>
+      options.getGlobal(ref.key) as V;
     return {
       pattern,
       backwards,
-      matchCase: patternMatchCase(
-        pattern,
-        options.getGlobal("editor.ignore_case") === true,
-        options.getGlobal("editor.smart_case") === true,
-      ),
-      wrap: options.getGlobal("editor.wrap_scan") === true,
+      matchCase: matchCaseFor({ option }, { pattern }),
+      wrap: option(wrapscan),
     };
   }
 
@@ -149,7 +150,7 @@ export class TreeSearchLine {
   }
 
   /** What the status bar says of the search: none while its line is open (the line says it). */
-  searchCount(): TreeSearchCount | undefined {
+  searchCount(): SearchCount | undefined {
     const search = this.tree.state.search;
     if (this.lineNow !== undefined || search === undefined) return undefined;
     const rows = treeRows(this.tree.state);

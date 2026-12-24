@@ -268,17 +268,20 @@ describe("disposing of a worktree", () => {
 		// Read before a task's cleanup stops anything (`readLeftovers`).
 		const left = await readLeftovers({ git: command, root: path });
 		expect(left.dirty).toBe(false);
-		expect(left.lines).toEqual([
-			expect.stringContaining("どのブランチにもないコミット 2 件"),
+		expect(left.left).toEqual([
+			{
+				root: path,
+				reason: expect.stringContaining("どのブランチにもないコミット 2 件"),
+			},
 		]);
 		// Those the person was told of are not left; one more, and all are said.
 		const told = (count: number) =>
 			readLeftovers({ git: command, root: path, told: busy(count) });
-		expect(await told(2)).toMatchObject({ loose: 2, lines: [] });
-		expect((await told(1)).lines).toEqual(left.lines);
+		expect(await told(2)).toMatchObject({ loose: 2, left: [] });
+		expect((await told(1)).left).toEqual(left.left);
 
 		await runGit(command, ["branch", "kept"], { cwd: path });
-		expect((await readLeftovers({ git: command, root: path })).lines).toEqual(
+		expect((await readLeftovers({ git: command, root: path })).left).toEqual(
 			[],
 		);
 		await disposeWorktreeFolder(command, repository, path, false);
@@ -304,13 +307,15 @@ describe("disposing of a worktree", () => {
 			const of = looseTold(told === undefined ? {} : { looseTold: told });
 			expect(looseBeyondTold(2, of)).toBe(kept ? 2 : 0);
 			const tree = { git: command, root: path, told: of };
-			expect((await readLeftovers(tree)).lines).toHaveLength(kept ? 1 : 0);
+			expect((await readLeftovers(tree)).left).toHaveLength(kept ? 1 : 0);
 			// The word to discard is no answer about these.
 			for (const discard of [false, true]) {
 				const checked = checkTaskWorktrees([tree], discard);
 				if (kept)
 					await expect(checked).rejects.toMatchObject({
-						leftovers: [expect.stringContaining("コミット 2 件")],
+						leftovers: [
+							{ root: path, reason: expect.stringContaining("コミット 2 件") },
+						],
 					});
 				else await checked;
 			}
@@ -425,8 +430,12 @@ describe("disposing of a worktree", () => {
 		});
 		const left = await readLeftovers({ git: command, root: worktree });
 		expect(left.dirty).toBe(true);
-		expect(left.lines).toEqual([
-			`${worktree}: git の記録が消えていて、残っているものを確かめられない（フォルダだけが残っている）`,
+		expect(left.left).toEqual([
+			{
+				root: worktree,
+				reason:
+					"git の記録が消えていて、残っているものを確かめられない（フォルダだけが残っている）",
+			},
 		]);
 	});
 

@@ -3,11 +3,12 @@
  * (`handover.ts`). These replace the clock and the "seen working" edge the
  * hold of a send used to have: a send is released by its receipt alone.
  */
+import { anAgentId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { HANDOVER_MS, Handovers } from "./handover.js";
 
-const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 
 function world() {
 	const state = {

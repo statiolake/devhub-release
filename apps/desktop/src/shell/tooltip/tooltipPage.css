@@ -265,40 +265,18 @@
   color: var(--severity-error);
 }
 
-/*
- * An Agent's status, in the status's own colour.
- *
- * The one coloured thing in the Sidebar is an Agent that wants something, and
- * that is true of its tooltip too: the mark here is the mark from the row,
- * wearing the same four tokens, so the sentence and the row agree at a glance
- * and not merely in words.
- */
-.tooltip-line[data-tone] .tooltip-line-mark {
-  color: var(--status-idle);
+/* A state's mark is the row's (`StatusPicture`), in the column's size. */
+.tooltip-line-mark .mac-status-mark {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+  margin: 0;
 }
 
-.tooltip-line[data-tone="working"] .tooltip-line-mark {
-  color: var(--status-working);
-}
-
-.tooltip-line[data-tone="background"] .tooltip-line-mark {
-  color: var(--status-background);
-}
-
+/* A fact that wants something of the person, and one that is no verdict. */
 .tooltip-line[data-tone="waiting"] .tooltip-line-mark {
   color: var(--status-waiting);
 }
 
-.tooltip-line[data-tone="idle"] .tooltip-line-mark {
-  color: var(--status-idle);
-}
-
-.tooltip-line[data-tone="error"] .tooltip-line-mark {
-  color: var(--status-error);
-}
-
-/* Nothing says how this Agent is: the secondary ink the `unknown` mark
-   takes on the row, for the same reason — it is visibly not a verdict. */
 .tooltip-line[data-tone="unknown"] .tooltip-line-mark {
   color: var(--secondary);
 }

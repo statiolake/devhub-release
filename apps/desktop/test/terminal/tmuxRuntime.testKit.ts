@@ -249,7 +249,8 @@ export function fixture(
     },
     tmux: {
       kind: "resolved",
-      value: { path: counting.path, basename: "tmux" },
+      path: counting.path,
+      environment: {},
     },
     shell: () => "",
     tmuxArgs: [],

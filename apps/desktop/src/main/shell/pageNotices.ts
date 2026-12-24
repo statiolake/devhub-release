@@ -11,9 +11,8 @@ import {
 	workspaceId as parseWorkspaceId,
 } from "../../model/ids.js";
 import { shellDocument } from "./shellWindow.js";
-import { pageRegionOfKey } from "../../model/windowLayout.js";
 import { allPanes } from "../../model/layoutShape.js";
-import { pageHeld, pageKindWords } from "../../model/pageKinds.js";
+import { holdsPage, pageKindWords, pageOfKey } from "../../model/pageKinds.js";
 import { PageNoticeRelay, type PageNoticeDocument } from "./pageNoticeRelay.js";
 import { Refusal } from "../../model/refusal.js";
 import type { Notices } from "./notices.js";
@@ -74,7 +73,7 @@ export class PageNotices {
 		const workspaces = this.#ports.snapshot().workspaces;
 		const labelOf = (id: string): string =>
 			workspaces.find((one) => one.id === id)?.label ?? id;
-		const region = pageRegionOfKey(page);
+		const region = pageOfKey(page);
 		if (region !== undefined) {
 			const workspace = labelOf(region.workspaceId);
 			if (region.of === "agent") {
@@ -98,7 +97,7 @@ export class PageNotices {
 	 */
 	async #revealNoticePage(page: string): Promise<void> {
 		this.#ports.bringToFront();
-		const region = pageRegionOfKey(page);
+		const region = pageOfKey(page);
 		// An extension's status card is in front with the window: it is open
 		// while it declares anything.
 		if (region === undefined) return;
@@ -107,7 +106,7 @@ export class PageNotices {
 		const pane = (layout === undefined ? [] : allPanes(layout)).find((one) =>
 			region.of === "browser"
 				? one.id === region.page
-				: one.of === region.of && pageHeld(one) === region.page,
+				: holdsPage(one, region.of, region.page),
 		);
 		if (pane === undefined)
 			throw new Refusal(

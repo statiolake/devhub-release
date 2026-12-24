@@ -102,13 +102,19 @@ read the card.
   would be a small language with one user each. They are functions in
   `main/`, since some of them name what only `main/` has; the cards are in
   `model/`, which imports nothing above it.
-- **A synopsis is text on the card, not made from the signature.** The words
-  of `--help` show forms (`--primary | --secondary`), what goes with what,
-  and names a person knows (`<t>`, `<node>,...`); a printer of signatures
-  would either lose these or need them declared, which is the small language
-  above again. A test holds each synopsis and its signature to the same
-  flags, both ways: a flag taken and not shown is declared so, with why
-  (`unsaid`), as one that is gone and is answered with where it went.
+- **A synopsis is made from the signature** (`model/verbForms.ts`). It was
+  text on the card, since `--help` shows what a signature does not say: names
+  a person knows (`<t>`, `<node>,...`) and what goes with what
+  (`--primary | --secondary`). Two texts of one fact came apart all the same:
+  words an argument may be stood in the synopsis alone, or in both and
+  different. So an argument says what its value is called and which words it
+  may be, and an entry says only how its arguments stand together (`form`),
+  naming them: a name the verb does not take is an error, and nothing of an
+  argument is spelled there but where one form shows it otherwise. It is typed
+  functions of one printer, read by nobody but it: the rules between arguments
+  are still the verb's code. A flag taken and not shown is declared so, with
+  why (`unsaid`), as one that is gone and is answered with where it went; a
+  test holds every other one to be in a form.
 - **What a noun is refused with is made from the cards.** Its verbs were a
   sentence of their own, and three nouns offered verbs that were gone or left
   out ones that were there. The refusal lists them and gives each its

@@ -99,11 +99,7 @@ describe("the tokens and the design language", () => {
   });
 
   it("say what a token is worth in the sheet alone", () => {
-    expect(
-      valuesInDocument(
-        textAt("docs/design-language.md"),
-      ),
-    ).toEqual([]);
+    expect(valuesInDocument(textAt("docs/design-language.md"))).toEqual([]);
     expect(
       valuesInDocument("`--measure` (720), `--dim` (60%): | `--gap` | 2 |"),
     ).toHaveLength(3);

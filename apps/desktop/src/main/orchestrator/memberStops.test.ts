@@ -4,6 +4,7 @@ import { memberCondition } from "../../model/condition.js";
 import type { AgentStop, AgentLastTurn } from "../../model/agentReading.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
+import { limitOver } from "../../model/conversationReadings.js";
 import { bothRead } from "../../model/refusal.js";
 import { TaskStore } from "./taskStore.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -46,7 +47,13 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		run.status(id, "error");
 		agent.lastTurn = {
 			outcome: "failed",
-			stopped: { kind: "limit", entry, resetsAt, detail: CODEX_SAID },
+			stopped: {
+				kind: "limit",
+				entry,
+				resetsAt,
+				over: limitOver(resetsAt, run.clock.now),
+				detail: CODEX_SAID,
+			},
 		};
 		run.service.observe();
 	};
@@ -63,7 +70,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		ports: Partial<OrchestratorServicePorts> = {},
 	) => {
 		const starts: { task: TaskId; start: StartCommand }[] = [];
-		const left: string[] = [];
+		const left: { members: ReadonlySet<string> } = { members: new Set() };
 		const run = world({
 			maxRunning: 1,
 			runStart: (task, start) => {
@@ -72,8 +79,9 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 			},
 			...options,
 			ports: {
-				limitResumeWhenTold: (agentId) => {
-					left.push(agentId);
+				limitResumeWords: () => "上限のあとは続けて",
+				membersAre: (ids) => {
+					left.members = ids;
 				},
 				...ports,
 			},
@@ -121,7 +129,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 			until: resetsAt,
 		});
 		// When it goes on is left to the Orchestrator, not to the clock.
-		expect(left).toEqual([WORKER]);
+		expect([...left.members]).toEqual([WORKER]);
 		// Nothing goes to the stopped member, and no failed start is said.
 		run.later(HANDOVER_MS);
 		await tick();
@@ -141,7 +149,6 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		await tick();
 		expect(usageLimits(other.run)).toEqual([]);
 		expect(other.run.service.ledger.limitOf(task.id)).toBeUndefined();
-		expect(other.left).toEqual([]);
 		expect(
 			other.run.to.filter((one) => one.agent === WORKER).map((one) => one.text),
 		).toEqual([expect.stringContaining("%1: 作業が止まっています")]);
@@ -212,7 +219,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		await tick();
 		const resumed = run.to.filter((one) => one.agent === WORKER);
 		expect(resumed).toHaveLength(1);
-		expect(resumed[0]!.text).toContain("codex の使用上限がリセットされました");
+		expect(resumed[0]!.text).toContain("上限のあとは続けて");
 		// It holds a slot again: a start queued now waits for it.
 		const c = run.service.tasks.newTask({ title: "その次" });
 		run.service.memberWords.runBackground(c.id, newAgent(c.id));
@@ -225,6 +232,36 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		run.status(WORKER, "idle");
 		await tick();
 		expect(starts.map((one) => one.task)).toEqual([a.id, b.id, c.id]);
+	});
+
+	it("leaves its going on to the clock once its task is closed, or is a tracking one", async () => {
+		const { run, starts, left } = setup();
+		const { a } = await stoppedAtStart(run, starts);
+		expect([...left.members]).toEqual([WORKER]);
+		// Whether it stands stopped is nothing to that: it is so of every member.
+		atWork(run, WORKER);
+		expect([...left.members]).toEqual([WORKER]);
+		closeInStore(run, a.id);
+		run.later(1_000);
+		expect([...left.members]).toEqual([]);
+	});
+
+	it("goes by the reset its conversation says later, and names none it was not told", async () => {
+		const { run } = setup();
+		const a = run.service.tasks.newTask({ title: "上限で止まる" });
+		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		stopAtLimit(run, WORKER, undefined);
+		const until = () => run.service.ledger.limitOf(a.id)?.until;
+		expect(until()).toBeUndefined();
+		expect(usageLimits(run)[0]!.question.markdown).toContain("リセット: 不明");
+		const later = run.clock.now + 2 * RESET_IN;
+		for (const resetsAt of [run.clock.now + RESET_IN, later]) {
+			stopAtLimit(run, WORKER, resetsAt);
+			expect(until()).toBe(resetsAt);
+		}
+		// Known no more after a restart of DevHub: what was said of it stands.
+		stopAtLimit(run, WORKER, undefined);
+		expect(until()).toBe(later);
 	});
 
 	it("the person's words waiting in its conversation do not keep the leader from being told what stands on the task, once, while it waits on the reset", async () => {
@@ -419,7 +456,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		}
 		expect(rows()).toEqual(first);
 		expect(usageLimits(run).map((one) => one.id)).toEqual(raised);
-		expect(left).toEqual([OTHER, WORKER]);
+		expect(left.members).toEqual(new Set([WORKER, OTHER]));
 		// One of them before the person at a time, the other after its answer.
 		for (const _each of raised) {
 			const [one, ...more] = usageLimits(run).filter(isPending);
@@ -450,7 +487,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		await tick();
 		expect(
 			run.to
-				.filter((one) => one.text.includes("使用上限がリセットされました"))
+				.filter((one) => one.text.includes("上限のあとは続けて"))
 				.map((one) => one.agent),
 		).toEqual([WORKER, OTHER]);
 		expect(rows()).toEqual([]);
@@ -479,7 +516,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 			second.run.to
 				.filter((one) => one.agent === WORKER)
 				.map((one) => one.text),
-		).toEqual([expect.stringContaining("使用上限がリセットされました")]);
+		).toEqual([expect.stringContaining("上限のあとは続けて")]);
 		second.run.store.flush();
 	});
 });

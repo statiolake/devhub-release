@@ -17,8 +17,8 @@
  * repository at the home directory, say) is not vouched for by trusting
  * the repository, so it is asked about as itself.
  *
- * `--path-format=absolute` needs git 2.31 or newer; an older git's answer
- * is refused with that said, rather than read wrongly.
+ * An older git's answer is refused with that said, rather than read wrongly
+ * (`shell/folderInGit.ts`).
  */
 
 import { machineScript, whyFailed } from "../runtime/machineScript.js";
@@ -32,6 +32,7 @@ import {
 	type GitCommand,
 } from "../shell/git.js";
 import {
+	notAsAsked,
 	readWorkTreeAnswer,
 	WORK_TREE_ARGUMENTS,
 } from "../shell/folderInGit.js";
@@ -158,10 +159,7 @@ type WorkTreePlace = NonNullable<ReturnType<typeof readWorkTreeAnswer>>;
 /** git's answer, or the refusal to read another shape. Exported for its tests. */
 export function placeFrom(output: string, folder: string): WorkTreePlace {
 	const place = readWorkTreeAnswer(output);
-	if (place === undefined)
-		throw new Error(
-			`git rev-parse in ${folder} answered ${JSON.stringify(output)}, not the four lines asked for with absolute paths; DevHub needs git 2.31 or newer to tell which repository a folder is in`,
-		);
+	if (place === undefined) throw notAsAsked(output, `in ${folder}`);
 	return place;
 }
 

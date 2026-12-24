@@ -6,6 +6,10 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import { taskMark } from "./orchestrationIds.js";
+import { Refusal } from "./refusal.js";
+import { shortId } from "./idNames.js";
+import { folderKey } from "./location.js";
 import { type MachineId, THIS_MACHINE } from "./machineId.js";
 import type { AgentPresentation } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
@@ -13,7 +17,6 @@ import type { SessionId, AgentId } from "./ids.js";
 import type { SessionRuns } from "./conversation.js";
 import type { FolderObstacle } from "./resumeObstacle.js";
 import { type Task, openOnly, refuse } from "./tasks.js";
-import { stripSlashes } from "./pathNames.js";
 
 /**
  * An agent bound to the task, and what it takes to bring it back: kept
@@ -140,6 +143,14 @@ export function earlierRuns(
   return [...new Set(ids)].filter((id) => id !== agentId);
 }
 
+/** Refused: more than one agent bound as a task's primary at once (`Task.primary`). */
+export function onePrimary(agents: readonly unknown[], role: TaskRole): void {
+  if (role === "primary" && agents.length !== 1)
+    throw new Refusal(
+      "task bind --primary に付けるエージェントは 1 体です (タスクの主担当は 1 体)。ほかは --secondary で付けてください。",
+    );
+}
+
 /**
  * An agent bound (or bound again: its entry is brought to the end) as
  * `role`: `primary` makes it the task's primary (`Task.primary`; the one
@@ -229,13 +240,13 @@ export function choosePrimary(task: Task, agentId: AgentId, now: number): Task {
   openOnly(task);
   if (!task.agents.some((one) => one.agentId === agentId))
     refuse(
-      `エージェント ${agentId} は %${String(task.id)} に付いていません。タスクのエージェント: ${
+      `エージェント ${agentId} は ${taskMark(task.id)} に付いていません。タスクのエージェント: ${
         task.agents.length === 0
           ? "なし (agent new --task " +
             String(task.id) +
             " --primary … で始めてください)"
           : task.agents
-              .map((one) => `${one.agentId.slice(0, 8)} (${one.name})`)
+              .map((one) => `${shortId(one.agentId)} (${one.name})`)
               .join(", ")
       }。`,
     );
@@ -286,13 +297,21 @@ export function withoutSuperseded(task: Task): Task {
   };
 }
 
+/** The machine `agent` ran on: this one, where its record names none. */
+export function machineRanOn(agent: Pick<TaskAgent, "machine">): MachineId {
+  return agent.machine ?? THIS_MACHINE;
+}
+
 /** Whether `agent` ran in the Workspace on `folder` of `machine`. */
 export function ranIn(
   agent: TaskAgent,
   machine: MachineId,
   folder: string,
 ): boolean {
-  return agent.folder === folder && (agent.machine ?? THIS_MACHINE) === machine;
+  return (
+    agent.folder !== undefined &&
+    folderKey(machineRanOn(agent), agent.folder) === folderKey(machine, folder)
+  );
 }
 
 /** The task's primary member and the others bound to it (`primaryOf`). */
@@ -361,7 +380,9 @@ export function markWorked(task: Task, agentId: AgentId, now: number): Task {
  */
 export function unbindAgent(task: Task, agentId: AgentId, now: number): Task {
   if (!task.agents.some((one) => one.agentId === agentId))
-    refuse(`エージェント ${agentId} は %${String(task.id)} に付いていません。`);
+    refuse(
+      `エージェント ${agentId} は ${taskMark(task.id)} に付いていません。`,
+    );
   const { primary, ...rest } = task;
   return {
     ...rest,
@@ -407,11 +428,6 @@ export function withSessionGone(
   return moved ? { ...task, agents } : task;
 }
 
-/** One folder, however many slashes end it. */
-function sameFolder(one: string, other: string): boolean {
-  return stripSlashes(one) === stripSlashes(other);
-}
-
 /**
  * `task` with its stopped agent `agentId`'s folder recorded as found
  * (`TaskAgent.folderGone`): `gone`, a folder that is a file or of no one
@@ -428,8 +444,7 @@ export function withFolderGone(
   const agents = task.agents.map((entry) => {
     if (
       entry.agentId !== agentId ||
-      entry.folder === undefined ||
-      !sameFolder(entry.folder, folder) ||
+      !ranIn(entry, machineRanOn(entry), folder) ||
       JSON.stringify(entry.folderGone) === JSON.stringify(gone)
     )
       return entry;

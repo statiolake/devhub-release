@@ -22,8 +22,19 @@ import { baseName } from "./pathNames.js";
 /** The name an Agent gives the full session where it names a container. */
 export const FULL_SESSION_NAME = "full";
 
-/** What an Agent may call a container of its own. */
-export const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/u;
+/** How long a name an Agent gives a container of its own may be. */
+const CONTAINER_NAME_MAX = 32;
+
+/** What an Agent may call a container of its own (`isContainerName`), as a refusal says it. */
+export const CONTAINER_NAME_RULE = `コンテナの名前に使えるのは、英字・数字・'.'・'_'・'-' の ${String(CONTAINER_NAME_MAX)} 文字まで。始めは英字か数字にする。${FULL_SESSION_NAME} は Full Session の名前なので使えない。`;
+
+export function isContainerName(name: string): boolean {
+  return (
+    name.length <= CONTAINER_NAME_MAX &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name) &&
+    name !== FULL_SESSION_NAME
+  );
+}
 
 /** A tab's container, held by every tab in it. `number` names it among its browser's. */
 export type BrowserContainer =

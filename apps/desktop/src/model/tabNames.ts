@@ -32,6 +32,15 @@ export function tabName(
   );
 }
 
+/** The same in words: a tab with no name yet is called by its place, `index` from 0. */
+export function tabTitle(
+  tab: LayoutTab,
+  labels: Readonly<Record<string, string>> | undefined,
+  index: number,
+): string {
+  return tabName(tab, labels) || `タブ ${String(index + 1)}`;
+}
+
 export interface ToldName {
   readonly lead: string;
   readonly tell: string;

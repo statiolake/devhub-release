@@ -140,7 +140,7 @@ With the API backend on or a monthly limit above 0 (`[claude]`,
 **今月の API（DevHub）**, from the first of the month (UTC):
 
 - **今月の API 支出**: DevHub's own tracking (`main/agent/apiSpend.ts`)
-  — the requests its Agents ran on their Agent SDK backend (the periods
+  — the requests its Agents ran on the API key (the periods
   `claudeBilling.ts` keeps in `api-periods.json`), from the token accounting
   above, and the side questions they answered on it (`api-asides.json`), at
   list price. It counts only DevHub's use of the key; use elsewhere

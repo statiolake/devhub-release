@@ -3,6 +3,7 @@
  * Agent that starts on one.
  */
 
+import { cutTo } from "../../../../model/cutText.js";
 import {
 	issueName,
 	branchNamesIssue,
@@ -12,18 +13,11 @@ import {
 	parseGitHubItemUrl,
 	parseGitHubRepositoryUrl,
 	repositoryName,
-	gitHubItemUrl,
 } from "../../../../model/github.js";
-import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
 import type { IssueAction } from "../ports.js";
 
 /** `--action none`: start the agent and tell it nothing. */
 export const NO_ACTION = "none";
-
-/** The task's controlling Issue's URL; undefined: a task with no Issue. */
-export function taskIssue(task: TaskWire): string | undefined {
-	return task.issue && gitHubItemUrl(task.issue);
-}
 
 /** The Issue's repository is not the code repository (a tracker's Issue). */
 export function crossRepository(
@@ -93,5 +87,5 @@ export function promptSummary(template: string): string {
 			.split("\n")
 			.map((each) => each.trim())
 			.find((each) => each.length > 0) ?? "";
-	return [...line].length > 80 ? `${[...line].slice(0, 79).join("")}…` : line;
+	return cutTo(line, 80);
 }

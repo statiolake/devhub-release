@@ -3,9 +3,8 @@
  *
  * The names are the Agent's own (`SessionFacts.commands`: Claude's
  * `slash_commands`/`skills`, Codex's skills), so a `/foo` the Agent does not
- * know stays plain. A `/` counts as the message's first word, or mid-sentence
- * where `opensCommand` says a command can start (a built-in command only as
- * the first word); a `$` after any whitespace. The composer draws the same
+ * know stays plain. Where a name can be is `nameTokens`', and which may be
+ * inside a message `mayStandAt`'s. The composer draws the same
  * tokens under its textarea (`SkillBackdrop`); the transcript draws them in
  * a sent message (`SkillText`).
  */
@@ -19,8 +18,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { mayStandInside, type SlashCommand } from "../../model/conversation";
-import { nameLength, opensCommand } from "./commandCompletion";
+import type { SlashCommand } from "../../model/conversation";
+import { mayStandAt, nameTokens } from "./commandCompletion";
 
 export interface TextSegment {
   readonly text: string;
@@ -54,18 +53,14 @@ export function tokenizeSkills(
     if (end > plain)
       segments.push({ text: text.slice(plain, end), skill: false });
   };
-  for (const match of text.matchAll(/[/$][^\s/$]*/gu)) {
-    const start = match.index;
-    const head = text.slice(0, start);
-    if (match[0][0] === "/") {
-      if (!opensCommand(head)) continue;
-    } else if (head !== "" && !/\s$/u.test(head)) continue;
-    let word = match[0].slice(0, nameLength(match[0].slice(1)) + 1);
+  for (const token of nameTokens(text)) {
+    const { start } = token;
+    let word = text.slice(start, token.end);
     if (!words.has(word)) {
       word = word.replace(TRAILING, "");
       if (!words.has(word)) continue;
     }
-    if (start !== 0 && !mayStandInside(words.get(word)!)) continue;
+    if (!mayStandAt(words.get(word)!, token)) continue;
     flush(start);
     segments.push({ text: word, skill: true });
     plain = start + word.length;

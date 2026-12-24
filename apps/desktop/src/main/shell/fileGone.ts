@@ -12,7 +12,11 @@ import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
 import type { CanonicalMachine as CanonicalMachine } from "../cli/canonical.js";
 import { type FileKind } from "../runtime/runtime.js";
 import { machinePrefix, type MachineNames } from "../../model/machineName.js";
-import { failureText, NamedFailure } from "../../model/failure.js";
+import {
+	failureText,
+	fileNotFound,
+	NamedFailure,
+} from "../../model/failure.js";
 import { fileUncheckable } from "../../model/wire.js";
 import { isWithin, pathBelow } from "../../model/pathWithin.js";
 import { stripSlashes } from "../../model/pathNames.js";
@@ -78,6 +82,17 @@ export async function notThereDetail(
 			);
 	}
 	return lines.join("");
+}
+
+/** Refuses `path`, looked at as `target`, when it is not there (`fileNotFound`), with why. */
+export async function requireThere(
+	target: Pick<ResolvedPath, "exists">,
+	machine: GoneMachine,
+	path: string,
+	options: Parameters<typeof notThereDetail>[2],
+): Promise<void> {
+	if (!target.exists)
+		throw fileNotFound(path, await notThereDetail(machine, path, options));
 }
 
 /** A failure's words, for a message: its own detail or message. */

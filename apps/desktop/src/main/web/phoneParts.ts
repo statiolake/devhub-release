@@ -5,6 +5,10 @@
  * the parts of DevHub that do it.
  */
 
+import { randomUUID } from "node:crypto";
+import type { WorkspacePickerEvent } from "../../ipc/workspaceOpening.js";
+import type { Config } from "../../model/config.js";
+import { startWorkspacePicker } from "../shell/workspacePicker.js";
 import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "../../ipc/webWire.js";
 import { PHONE_EDIT_CALLS } from "../../ipc/conversation.js";
 import type { AgentId } from "../../model/ids.js";
@@ -35,6 +39,8 @@ export interface PhoneParts {
 	readonly conversations: Pick<GuiConversations, "forPage" | "of" | "registry">;
 	readonly engine: Pick<EngineClient, "attachPage" | "onRestarted">;
 	readonly drafts: Pick<Drafts, "forPage">;
+	/** The settings as they are when asked. */
+	readonly config: () => Config;
 }
 
 /**
@@ -48,13 +54,32 @@ export function answerPhone(
 	parts: PhoneParts,
 ): Pick<WebServerOptions, "handler" | "conversations"> {
 	const conversations = followed(parts);
+	/** Ends a phone's search under way: one runs at a time. */
+	let stopFinding: (() => void) | undefined;
 	answerCalls(ipc, PHONE_PAGE_CALLS, {
 		earlier: (id, part) => conversations.earlier(id, part),
 		devhubLinkText: (link, markdown) =>
 			parts.links.devhubLinkText(link, markdown),
+		findWorkspaces: (query) => {
+			stopFinding?.();
+			return new Promise((resolve) => {
+				const found: WorkspacePickerEvent[] = [];
+				stopFinding = startWorkspacePicker(
+					parts.config(),
+					query,
+					randomUUID(),
+					(event) => {
+						found.push(event);
+						if (event.kind === "completed" || event.kind === "cancelled")
+							resolve(found);
+					},
+				);
+			});
+		},
 		runCommandLine: async (line) => {
 			const command = phoneCommandOf(line);
-			if (command === undefined)
+			// A sheet is the page's own to open.
+			if (command === undefined || command.opens !== undefined)
 				return { kind: "refused", reason: NOT_A_PHONE_COMMAND };
 			return (await runNamedCommand(parts.keys(), command.id)) ?? null;
 		},

@@ -12,7 +12,7 @@ import type { Engine } from "../../core/engine";
 import { failureStack, failureText } from "../../../model/failure";
 import { Listeners } from "../../../model/listeners";
 import type { Mode } from "../../core/types";
-import type { SearchCount } from "../frames";
+import type { SearchCount } from "../../core/search";
 import {
   EXTENSION_COMMAND_MS,
   type ExtensionCommandWire,
@@ -36,7 +36,7 @@ import {
   type WebFramesBridge,
 } from "../../../ipc/webFrames";
 import type { ExtensionInfoWire } from "../../../ipc/extensionBroker";
-import { RPC_ERRORS, RpcError, type RpcPeer } from "../../../ipc/extensionHost";
+import { isRefused, type RpcPeer } from "../../../ipc/extensionHost";
 import { failureWords } from "../../../shell/failure";
 import type { BoundCommands } from "../../core/services";
 import {
@@ -45,8 +45,8 @@ import {
   clickView,
   clickTableHeading,
   clickTableRow,
-  endField,
   clickStrip,
+  endComposer,
   endFilter,
   helpQuestion,
   initialPage,
@@ -55,8 +55,13 @@ import {
   renderPage,
   revealRow,
   setFilter,
+  tellWritten,
+  typeIntoComposer,
   typeIntoField,
+  typingIn,
+  writtenAndGone,
   type PageEffect,
+  typing,
   type Choice,
   type PageKey,
   type PageStep,
@@ -84,6 +89,12 @@ type Unopened = Pick<Wording, "detail" | "technical">;
 /** The broker's refusal is a sentence; the rest is the program's. */
 const unopened = (message: string, refused: boolean): Unopened =>
   refused ? { detail: message } : { technical: message };
+
+const effectOf = (name: string, item: ActionItem): PageEffect => ({
+  type: "action",
+  name,
+  item,
+});
 
 /** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
 export interface PageView {
@@ -126,6 +137,8 @@ export class ExtensionPage {
   /** The part's notices (`Page.setNotices`), their buttons its actions. */
   #notices: readonly PageNotice[] = [];
   #shown = false;
+  /** The part has drawn the page on the surface's port: it hears what happens on it. */
+  #drawn = false;
   #asking = false;
   /**
    * The page takes the keys back: from its web frame (`<Esc><Esc>`), from a
@@ -179,6 +192,10 @@ export class ExtensionPage {
     return this.#shown;
   }
 
+  get drawn(): boolean {
+    return this.#drawn;
+  }
+
   subscribe(listener: () => void): () => void {
     return this.#listeners.add(listener);
   }
@@ -187,9 +204,7 @@ export class ExtensionPage {
   key(key: PageKey): boolean {
     // The quick pick has the keys while it asks.
     if (this.#asking) return false;
-    const step = pageKey(this.#state, key);
-    const beeped = this.#take(step);
-    return step.beep === true || beeped;
+    return this.#does((state) => pageKey(state, key));
   }
 
   /** `f` with the engine of the view that has the page's keys, as `PageView.does`; nothing where none has. */
@@ -210,12 +225,13 @@ export class ExtensionPage {
 
   /** A row clicked. */
   click(region: string, row: string): void {
-    this.#take(clickRow(this.#state, region, row));
+    this.#does((state) => clickRow(state, region, row));
   }
 
   /** A form field clicked: pressed or entered as `<CR>` does. */
   pressField(region: string, index: number): void {
-    this.#take(clickFormField(this.#state, region, index));
+    if (typingIn(this.#state, region, index)) return;
+    this.#does((state) => clickFormField(state, region, index));
   }
 
   /** The form input's text, live. */
@@ -223,34 +239,58 @@ export class ExtensionPage {
     this.#set(typeIntoField(this.#state, text));
   }
 
-  /** `<Esc>` or `<CR>` in the form's input: leave it, a change reported. */
+  /** The text of `region`'s comment being written, live. */
+  writeComment(region: string, text: string): void {
+    this.#set(typeIntoComposer(this.#state, region, text));
+  }
+
+  /** `region`'s comment submitted or cancelled. */
+  endComment(region: string, how: "submit" | "cancel"): void {
+    this.#take(endComposer(this.#state, region, how));
+  }
+
+  /** A field left (`<Esc>`, `<CR>` in a one-line one, a press elsewhere): what was written in it told. */
   leaveField(): void {
-    this.#take(endField(this.#state));
+    if (!this.#tell(true)) this.#sayUnheard();
+  }
+
+  /**
+   * A field's input lost the keys. `held`: only its window did (another app
+   * is in front), so the field has not been left: what is written so far is
+   * told, and typing goes on when the window is back.
+   */
+  fieldBlurred(held: boolean): void {
+    if (held) this.#tell(false);
+    else this.leaveField();
   }
 
   /** A code or diff view pressed: it has the keys. */
   clickView(region: string): void {
-    this.#set(clickView(this.#state, region));
+    if (this.#state.region === region) return;
+    this.#does((state) => ({ state: clickView(state, region), effects: [] }));
   }
 
   /** A table row clicked. */
   clickTableRow(region: string, row: string): void {
-    this.#set(clickTableRow(this.#state, region, row));
+    this.#does((state) => ({
+      state: clickTableRow(state, region, row),
+      effects: [],
+    }));
   }
 
   /** A table's heading clicked: sort by it. */
   sortTable(region: string, column: number): void {
-    this.#set(clickTableHeading(this.#state, region, column).state);
+    this.#does((state) => clickTableHeading(state, region, column));
   }
 
   /** A toolbar's or `empty`'s item pressed. */
   pressStrip(region: string, index: number): void {
-    this.#take(clickStrip(this.#state, region, index));
+    this.#does((state) => clickStrip(state, region, index));
   }
 
   /** A row double-clicked or a button pressed: its action. */
   act(name: string, item: ActionItem): void {
-    this.surface.event(this, { event: "action", name, item });
+    this.#does((state) => ({ state, effects: [effectOf(name, item)] }));
   }
 
   /** A view drawn in `region`; the result is its going. */
@@ -339,6 +379,8 @@ export class ExtensionPage {
   setShown(shown: boolean): void {
     if (shown === this.#shown) return;
     this.#shown = shown;
+    // Another tab in its place takes the keys without the field's leaving it.
+    if (!shown) this.#tell(false);
     this.surface.event(this, { event: shown ? "show" : "hide" });
     this.#changed();
   }
@@ -347,11 +389,30 @@ export class ExtensionPage {
 
   rendered(regions: readonly PageNode[]): void {
     this.#status = { kind: "ready" };
-    this.#set(renderPage(this.#state, regions));
+    this.#drawn = true;
+    const state = renderPage(this.#state, regions);
+    this.#take({ state, effects: writtenAndGone(this.#state, state) });
+  }
+
+  /** The page is closing: what is written in it is told, or given back to the person. */
+  closing(): void {
+    const { effects } = tellWritten(this.#state, false);
+    if (this.#tell(false)) return;
+    this.say({
+      summary: `閉じたページで書いた文字は、拡張機能（${this.extension}）に届いていません。`,
+      detail:
+        "拡張機能を動かす UI ホストにつながっていませんでした。書いた文字は「詳細をコピー」で取り出せます。ページを開き直してから、もう一度入れてください。",
+      technical: effects
+        .flatMap((effect) =>
+          effect.type === "action" ? [String(effect.item.field?.value)] : [],
+        )
+        .join("\n\n"),
+    });
   }
 
   failed(why: Unopened): void {
     this.#status = { kind: "failed", ...why };
+    this.#drawn = false;
     // What the part said is its run's: a part that is gone says nothing.
     this.#notices = [];
     this.#changed();
@@ -362,7 +423,9 @@ export class ExtensionPage {
     this.surface.openAgain(this);
   }
 
+  /** It is being opened, or waits for the port: what is written in it is kept for its next drawing. */
   starting(): void {
+    this.#drawn = false;
     if (this.#status.kind === "failed") {
       this.#status = { kind: "starting" };
       this.#changed();
@@ -398,14 +461,58 @@ export class ExtensionPage {
   /** `page.reveal`'s target focused; the page is shown by main (`BrokerPages`). */
   reveal(target: RevealTarget | undefined): void {
     if (target !== undefined && "row" in target) {
-      this.#set(revealRow(this.#state, target.node, target.row));
+      this.#does((state) => ({
+        state: revealRow(state, target.node, target.row),
+        effects: [],
+      }));
     }
   }
 
-  /** A step's state, then its effects; whether one beeped. */
+  /**
+   * What is done on the page: what was being written is told first, whatever
+   * is done next. Untold, the field is not left. Whether it beeped.
+   */
+  #does(does: (state: ExtensionPageState) => PageStep): boolean {
+    if (!this.#tell(true) && typing(this.#state)) {
+      this.#sayUnheard();
+      return false;
+    }
+    return this.#take(does(this.#state));
+  }
+
+  /** What was written told (`tellWritten`), or nothing done and `false` when nobody hears it. */
+  #tell(leave: boolean): boolean {
+    const step = tellWritten(this.#state, leave);
+    if (!this.#heard(step.effects)) return false;
+    this.#take(step);
+    return true;
+  }
+
+  /** Whether the part hears the actions among `effects`. */
+  #heard(effects: readonly PageEffect[]): boolean {
+    return (
+      this.surface.hears(this) ||
+      !effects.some((effect) => effect.type === "action")
+    );
+  }
+
+  /** The person did something the part does not hear of: nothing was done. */
+  #sayUnheard(): void {
+    this.say({
+      summary: `この操作は、拡張機能（${this.extension}）に届いていません。`,
+      detail:
+        "拡張機能を動かす UI ホストにつながっていません。書いた文字はページに残っています。ページがつながり直してから、もう一度操作してください。",
+    });
+  }
+
+  /** A step's state, then its effects; whether it beeped. One the part cannot hear is not taken, and is said. */
   #take(step: PageStep): boolean {
+    if (!this.#heard(step.effects)) {
+      this.#sayUnheard();
+      return false;
+    }
     this.#set(step.state);
-    return this.#carry(step.effects);
+    return this.#carry(step.effects) || step.beep === true;
   }
 
   /** The effects done; whether one beeped. */
@@ -413,7 +520,8 @@ export class ExtensionPage {
     let beep = false;
     for (const effect of effects) {
       if (effect.type === "action") {
-        this.act(effect.name, effect.item);
+        const { name, item } = effect;
+        this.surface.event(this, { event: "action", name, item });
       } else if (effect.type === "ask") {
         void this.#ask(effect.question);
       } else if (effect.type === "view") {
@@ -447,7 +555,8 @@ export class ExtensionPage {
       // Cancelled is -1; a row not offered (`unavailable`) does nothing.
       const chosen =
         typeof answer === "number" ? question.choices[answer] : undefined;
-      if (chosen?.effect !== undefined) this.#carry([chosen.effect]);
+      if (chosen?.effect !== undefined)
+        this.#take({ state: this.#state, effects: [chosen.effect] });
     } finally {
       this.#asking = false;
       this.#changed();
@@ -641,8 +750,7 @@ export class PageSurface {
       const message = failureText(failure);
       // The page draws the broker's refusal; anything else is the program's,
       // and on this page's console.
-      const refused =
-        failure instanceof RpcError && failure.code === RPC_ERRORS.refused;
+      const refused = isRefused(failure);
       if (!refused)
         console.error(
           `[devhub] ${path} of a frame was not read:`,
@@ -688,6 +796,7 @@ export class PageSurface {
   close(id: string): void {
     const page = this.#pages.get(id);
     if (page === undefined) return;
+    page.closing();
     this.#pages.delete(id);
     this.#notify({ pageId: id, event: "close" });
   }
@@ -729,6 +838,11 @@ export class PageSurface {
         EXTENSION_COMMAND_MS,
       )
     ).candidates;
+  }
+
+  /** Whether `page`'s part hears what happens on it now. */
+  hears(page: ExtensionPage): boolean {
+    return this.#rpc !== undefined && !this.#rpc.closed && page.drawn;
   }
 
   event(
@@ -780,13 +894,7 @@ export class PageSurface {
         (failure: unknown) => {
           // A port replaced meanwhile opens it again on the new one.
           if (rpc !== this.#rpc || this.#pages.get(page.id) !== page) return;
-          page.failed(
-            unopened(
-              failureText(failure),
-              failure instanceof RpcError &&
-                failure.code === RPC_ERRORS.refused,
-            ),
-          );
+          page.failed(unopened(failureText(failure), isRefused(failure)));
         },
       );
   }

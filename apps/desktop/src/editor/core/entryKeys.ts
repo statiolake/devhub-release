@@ -17,6 +17,20 @@ export function entryName(entry: {
   return `${entry.kind}:${entry.id}`;
 }
 
+/** The action or alias a text starts with the name of (`entryName`), and what comes after it. */
+export function readActionName(text: string):
+  | {
+      readonly kind: "action" | "alias";
+      readonly id: string;
+      readonly rest: string;
+    }
+  | undefined {
+  const m = /^(action|alias):([A-Za-z0-9_]+)(.*)$/su.exec(text);
+  return m === null
+    ? undefined
+    : { kind: m[1] as "action" | "alias", id: m[2], rest: m[3] };
+}
+
 /**
  * One of an entry's keys: a row of the one table (`model/keybindings.ts`
  * `KeybindingSpec`) without its command, which is the entry. Keys alone

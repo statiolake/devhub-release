@@ -154,14 +154,18 @@ describe("DevHub's own login entries", () => {
 		});
 		expect(logins.list()).toEqual([
 			{
-				ref: "devhub://web/example-admin",
+				ref: devhubRef("web", "example-admin"),
 				origins: ["https://console.example.com"],
 				user: "alice@example.com",
 				hints: ["管理者"],
 			},
 		]);
 		expect(statSync(logins.path).mode & 0o777).toBe(0o600);
-		expect(readFileSync(logins.path, "utf8")).toContain('"version": 1');
+		// The file has the reference as it is written.
+		expect(JSON.parse(readFileSync(logins.path, "utf8"))).toMatchObject({
+			version: 1,
+			logins: [{ ref: "devhub://web/example-admin" }],
+		});
 		expect(() =>
 			logins.add({
 				ref: "devhub://web/example-admin",
@@ -200,6 +204,12 @@ describe("DevHub's own login entries", () => {
 			whole.slice(0, -10),
 			JSON.stringify({ version: 2, logins: [] }),
 			JSON.stringify({ version: 1, logins: [{ ref: record.ref }] }),
+			// One whose reference is none is not passed over: the next write
+			// would be without it.
+			JSON.stringify({
+				version: 1,
+				logins: [record, { ...record, ref: "web/another" }],
+			}),
 		]) {
 			writeFileSync(path, damaged);
 			for (const asked of [
@@ -223,7 +233,9 @@ describe("DevHub's own login entries", () => {
 		}
 		// Repaired by hand, it is used from then on; damaged again, told again.
 		writeFileSync(path, whole);
-		expect(logins.list()).toEqual([record]);
+		expect(logins.list()).toEqual([
+			{ ...record, ref: devhubRef("web", "example-admin") },
+		]);
 		writeFileSync(path, "{");
 		logins.look();
 		expect(told).toHaveLength(2);
@@ -245,7 +257,7 @@ describe("DevHub's own login entries", () => {
 				devhubRef("web", "a"),
 			),
 		).rejects.toThrow("locked");
-		expect(logins.list()).toEqual([record]);
+		expect(logins.list()).toEqual([{ ...record, ref: devhubRef("web", "a") }]);
 	});
 
 	it("refuses a record with no origin, no user id or a reference that is not DevHub's", () => {

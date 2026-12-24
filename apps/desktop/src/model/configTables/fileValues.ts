@@ -14,6 +14,7 @@ import {
   type ConfigSetting,
   type DeclaredKey,
   type TableKeys,
+  type TableOfValues,
   type ValueRefusal,
   type WrongAt,
 } from "./declare.js";
@@ -59,16 +60,17 @@ export function observeConfigKeys<T>(
   }
 }
 
-/** Refuse a key of `table`, which is at `prefix`, that is none of `allowed`. */
+/** Refuse a key of `table`, which is at `prefix`, that `one` does not declare. */
 function checkKeys(
+  one: TableKeys,
   table: Record<string, unknown>,
-  allowed: readonly string[],
   prefix: TomlPath,
 ): void {
+  const allowed = Object.keys(eachKey(one, () => true));
   keyObserver?.(spelled(prefix), allowed);
   for (const key of Object.keys(table)) {
     if (allowed.includes(key)) continue;
-    refuseValue({ code: "unknown_key" }, [...prefix, key]);
+    refuseValue(one.stray?.(key) ?? { code: "unknown_key" }, [...prefix, key]);
   }
 }
 
@@ -95,16 +97,18 @@ function ruled(
 /**
  * What the file has at `path` as `one` declares it (undefined: the key is not
  * there): each key one that is declared, each value one its declaration takes.
- * Throws the first refusal.
+ * `beside`: the table it is in. Throws the first refusal.
  */
 export function readValue(
   one: DeclaredKey,
   written: unknown,
   path: TomlPath,
+  beside?: TableOfValues,
 ): unknown {
-  if ("schema" in one) return readSetting(one, written, path);
+  if ("schema" in one) return readSetting(one, written, path, beside);
   if ("read" in one)
     return written === undefined ? undefined : one.read(written, path);
+  if (isLeftOut(one, written)) return undefined;
   const values =
     "keys" in one
       ? readKeys(one, written, path)
@@ -116,17 +120,23 @@ export function readValue(
   return "each" in one && saysNothing(one, values) ? undefined : values;
 }
 
+/** Whether `value` is the table `one` that is not there, and need not be. */
+function isLeftOut(one: DeclaredKey, value: unknown): boolean {
+  return value === undefined && "keys" in one && one.optional === true;
+}
+
 function readSetting(
   setting: ConfigSetting,
   written: unknown,
   path: TomlPath,
+  beside: TableOfValues | undefined,
 ): unknown {
   if (written === undefined) {
     if (setting.required === true)
       refuseValue({ code: "missing_required_field" }, path);
     return setting.default;
   }
-  const read = settledSetting(setting, written, path);
+  const read = settledSetting(setting, written, path, beside);
   if ("refusal" in read) refuseValue(read.refusal, path);
   return saysNothing(setting, read.value) ? undefined : read.value;
 }
@@ -137,9 +147,9 @@ function readKeys(
   path: TomlPath,
 ): Record<string, unknown> {
   const table = requireTable(written ?? {}, path);
-  checkKeys(table, Object.keys(eachKey(one, () => true)), path);
+  checkKeys(one, table, path);
   return eachKey(one, (inner, key) =>
-    readValue(inner, table[key], [...path, key]),
+    readValue(inner, table[key], [...path, key], table),
   );
 }
 
@@ -163,7 +173,11 @@ function readEntries(
   written: unknown,
   path: TomlPath,
 ): readonly unknown[] {
-  if (written === undefined) return one.default ?? [];
+  if (written === undefined) {
+    if (one.required === true)
+      refuseValue({ code: "missing_required_field" }, path);
+    return one.default ?? [];
+  }
   if (!Array.isArray(written)) refuseValue({ code: "invalid_type" }, path);
   return (written as readonly unknown[]).map((value, index) =>
     readValue(one.entry, value, [...path, index]),
@@ -175,13 +189,15 @@ export function wrongIn(
   one: DeclaredKey,
   value: unknown,
   path: TomlPath,
+  beside?: TableOfValues,
 ): WrongAt | undefined {
   if ("schema" in one) {
-    const refusal = settingValueRefusal(one, value, path);
+    const refusal = settingValueRefusal(one, value, path, beside);
     return refusal === undefined ? undefined : { path, refusal };
   }
   if ("read" in one)
     return value === undefined ? undefined : one.wrong?.(value, path);
+  if (isLeftOut(one, value)) return undefined;
   const inner = wrongInside(one, value, path);
   if (inner !== undefined) return inner;
   const refusal = ruled(one, value ?? ("entry" in one ? [] : {}), path);
@@ -216,7 +232,7 @@ function wrongInside(
   }
   for (const [key, inner] of Object.entries(one.keys)) {
     if ("removed" in inner || "moved" in inner) continue;
-    const wrong = wrongIn(inner, values[key], [...path, key]);
+    const wrong = wrongIn(inner, values[key], [...path, key], values);
     if (wrong !== undefined) return wrong;
   }
   return undefined;

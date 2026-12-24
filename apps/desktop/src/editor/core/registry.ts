@@ -62,7 +62,7 @@ import type {
   TypedRange,
 } from "./context";
 import { entryName, type EntryKey } from "./entryKeys";
-import type { Keymap, ObjectKind } from "./parser";
+import type { CharCount, Keymap, ObjectKind } from "./parser";
 import type { Platform } from "../../model/keyNotation";
 import {
   EDITOR_SETTINGS,
@@ -77,6 +77,7 @@ import {
   lookupIn,
   buildTables,
   namedTables,
+  entryModes,
 } from "./keymapTables";
 import {
   type PersonKeymap,
@@ -91,19 +92,6 @@ export interface When {
   readonly option: OptionRef<boolean>;
   readonly is: boolean;
 }
-
-/**
- * How many character arguments: a number, or one that depends on a macro
- * being recorded (`q`) and on the characters typed so far (`chars`): the
- * command waits while fewer than it says were typed, and it is asked again
- * after each (`ds2(`, `ysiwtdiv>`; `parser.ts` `CharsNeeded`).
- */
-export type CharCount =
-  | number
-  | ((state: {
-      readonly recording: boolean;
-      readonly chars: readonly string[];
-    }) => number);
 
 interface Keyed {
   readonly id: string;
@@ -386,6 +374,9 @@ export function defineAction(spec: ActionSpec): ActionEntry {
   return { ...spec, kind: "action" };
 }
 
+/** What an operation of normal mode says in another. */
+export const NORMAL_ONLY = "ノーマルモードで使う操作です";
+
 /**
  * Why `action` cannot run from a command line opened in `mode`, or
  * `undefined` when it can: it runs as its key would in that mode, so one
@@ -396,11 +387,11 @@ export function actionRefusal(
   action: ActionEntry | AliasEntry,
   mode: ActionMode,
 ): string | undefined {
-  const modes = action.modes ?? ["normal"];
+  const modes = entryModes(action);
   if (modes.includes(mode)) return undefined;
   return modes.includes("visual")
     ? "ビジュアルモードで使う操作です"
-    : "ノーマルモードで使う操作です";
+    : NORMAL_ONLY;
 }
 export function defineInsertAction(spec: InsertActionSpec): InsertActionEntry {
   return { ...spec, kind: "insert" };
@@ -436,24 +427,24 @@ export function defineState<T>(spec: Omit<StateRef<T>, "kind">): StateRef<T> {
   return { ...spec, kind: "state" };
 }
 
-const KINDS = new Set([
-  "motion",
-  "textObject",
-  "operator",
-  "action",
-  "insert",
-  "alias",
-  "ex",
-  "option",
-  "hook",
-]);
+const KINDS: Readonly<Record<Entry["kind"], true>> = {
+  motion: true,
+  textObject: true,
+  operator: true,
+  action: true,
+  insert: true,
+  alias: true,
+  ex: true,
+  option: true,
+  hook: true,
+};
 
 /** Whether a value is an entry (`define*`'s result). */
 export function isEntry(value: unknown): value is Entry {
   return (
     typeof value === "object" &&
     value !== null &&
-    KINDS.has((value as { kind?: unknown }).kind as string)
+    Object.hasOwn(KINDS, String((value as { kind?: unknown }).kind))
   );
 }
 

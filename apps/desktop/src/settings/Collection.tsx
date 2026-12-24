@@ -25,7 +25,7 @@ import {
   type ReactNode,
 } from "react";
 import { entryNames, keyEdits, listEdits } from "../model/settingsChange";
-import { MinusGlyph, PlusGlyph } from "./controls";
+import { MinusGlyph, PlusGlyph, useLeave } from "./controls";
 import type { ApplyEdits } from "./SettingRow";
 
 export interface CollectionEntry {
@@ -179,9 +179,9 @@ export function Collection({
   entries,
   selected,
   form,
-  onSelect,
+  onSelect: choose,
   addLabel,
-  onAdd,
+  onAdd: add,
   removeLabel,
   onRemove,
   removable = true,
@@ -269,6 +269,13 @@ export function Collection({
   // The list has the keys while the focus is in it: its selected row is then
   // the current one.
   const [focused, setFocused] = useState(false);
+  // Another entry's form takes the place of what is being typed in this one's.
+  const leave = useLeave();
+  const onAdd =
+    add &&
+    (() => {
+      leave(add);
+    });
 
   const query = filter?.query.trim() ?? "";
   const nothing =
@@ -292,7 +299,10 @@ export function Collection({
               placeholder="絞り込み"
               value={filter.query}
               onChange={(event) => {
-                filter.onQuery(event.target.value);
+                const next = event.target.value;
+                leave(() => {
+                  filter.onQuery(next);
+                });
               }}
             />
           </div>
@@ -331,10 +341,15 @@ export function Collection({
                 // Moving to an entry selects it: the arrows walk the list
                 // (`accessibility/roleKeys.ts`), and it is one stop of Tab.
                 onFocus={() => {
-                  if (index !== selected) onSelect(index);
+                  if (index !== selected)
+                    leave(() => {
+                      choose(index);
+                    });
                 }}
                 onClick={() => {
-                  onSelect(index);
+                  leave(() => {
+                    choose(index);
+                  });
                 }}
               >
                 <span

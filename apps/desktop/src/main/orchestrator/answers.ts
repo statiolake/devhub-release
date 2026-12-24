@@ -6,7 +6,7 @@
 
 import { type AgentId } from "../../model/ids.js";
 import type { Ledger } from "./ledger.js";
-import type { EscalationId } from "../../model/orchestrationIds.js";
+import { taskMark, type EscalationId } from "../../model/orchestrationIds.js";
 import { escalationRef } from "../../model/raised.js";
 import type { PlanReview } from "./planReview.js";
 import type { TaskEndings } from "./taskEndings.js";
@@ -298,14 +298,14 @@ export class Answers {
 								: { option: answered.answer.option }),
 						},
 					],
-					`%${String(task.id)} の完了の報告への答えです。DevHub が規則どおりタスクを閉じます。`,
+					`${taskMark(task.id)} の完了の報告への答えです。DevHub が規則どおりタスクを閉じます。`,
 				);
 			// Decided with the answer, in its transaction: the task is ended,
 			// and the pass (`observe`, below) closes it with the cleanup — as
 			// every pass after it does until it is closed (`TaskEndings.completeDue`).
 			this.ports.endings.decideEnd(task, "完了", { why: CLOSE_BY_MASTER });
 			this.ports.host.log(
-				`[task.done] ${escalationRef(answered.id)}: the person's 「${DONE_YES}」: %${String(task.id)} is closed`,
+				`[task.done] ${escalationRef(answered.id)}: the person's 「${DONE_YES}」: ${taskMark(task.id)} is closed`,
 			);
 			return { escalation: answered, observe: true };
 		}
@@ -373,7 +373,7 @@ export class Answers {
 			// After any answer before it still on its way: each goes, in order.
 			this.ports.store.oweAnswer(task.id, answer);
 			this.ports.host.log(
-				`[devhub] ${escalationRef(answered.id)} answered by the person: for the leader (%${String(task.id)}'s escalation_answer)`,
+				`[devhub] ${escalationRef(answered.id)} answered by the person: for the leader (${taskMark(task.id)}'s escalation_answer)`,
 			);
 		}
 		return {
@@ -392,7 +392,7 @@ export class Answers {
 	 */
 	#toMainLeader(answered: Escalation, answer: AnswerDelivery): void {
 		const about = [
-			`%${String(answered.taskId)} (追跡用タスク)`,
+			`${taskMark(answered.taskId)} (追跡用タスク)`,
 			...(answered.condition === undefined
 				? []
 				: [
@@ -430,7 +430,7 @@ export class Answers {
 		});
 		const head = this.ports.cards.taskPull(task)?.head;
 		this.ports.host.log(
-			`[proceed] %${String(task.id)}: the person let it proceed to the step "${step}" (${escalationRef(answered.id)}${head === undefined ? "" : `, head ${head.slice(0, 7)}`})`,
+			`[proceed] ${taskMark(task.id)}: the person let it proceed to the step "${step}" (${escalationRef(answered.id)}${head === undefined ? "" : `, head ${head.slice(0, 7)}`})`,
 		);
 	}
 
@@ -448,7 +448,7 @@ export class Answers {
 			at: this.ports.now(),
 		});
 		this.ports.host.log(
-			`[suppress] %${String(task.id)}: the person muted ${asked.event} on ${asked.subject} (${escalationRef(answered.id)})`,
+			`[suppress] ${taskMark(task.id)}: the person muted ${asked.event} on ${asked.subject} (${escalationRef(answered.id)})`,
 		);
 	}
 

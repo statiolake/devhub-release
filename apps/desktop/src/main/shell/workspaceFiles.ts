@@ -7,7 +7,7 @@
 import type { EditorSearchEventWire } from "../../ipc/editorFiles.js";
 import type { AppModel } from "../../model/appModel.js";
 import { workspaceId as parseWorkspaceId } from "../../model/ids.js";
-import { Refusal } from "../../model/refusal.js";
+import { WorkspaceNotOpen } from "../../model/notOpen.js";
 import { EditorSearch } from "../editorHost/search.js";
 import { runtimeFor } from "../runtime/registry.js";
 
@@ -27,11 +27,7 @@ export class WorkspaceFiles {
 		const workspace = this.ports
 			.model()
 			.workspace(parseWorkspaceId(workspaceId));
-		if (workspace === undefined)
-			throw new Refusal(
-				"the Workspace is not open",
-				"ワークスペースはもう開いていません。",
-			);
+		if (workspace === undefined) throw new WorkspaceNotOpen(workspaceId);
 		this.#search = new EditorSearch(
 			runtimeFor(workspace.location),
 			workspace.root,

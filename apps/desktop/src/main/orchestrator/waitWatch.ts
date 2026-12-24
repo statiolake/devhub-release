@@ -21,7 +21,7 @@
  */
 
 import type { WaitVerdict } from "../../model/waitVerdict.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 
 /** The most of the transcript's end the question carries. */
 export const WAIT_EXCERPT_CHARS = 4_000;
@@ -84,7 +84,7 @@ export function waitAgainReport(
 			? "バックグラウンドの作業 (dev server、watcher、長いビルドなど) が終わるのを待つだけで番を使っています"
 			: "sleep やポーリングの呼び出しで待つだけになっています";
 	return [
-		`メンバー ${name} (%${String(task)}) は${how}が、待つあいだタスクの作業が進まないので、間違った待ち方だと思います。待たないように一度伝えたあとも、同じ待ち方に戻りました。DevHub は二度目の中断はしていません。`,
+		`メンバー ${name} (${taskMark(task)}) は${how}が、待つあいだタスクの作業が進まないので、間違った待ち方だと思います。待たないように一度伝えたあとも、同じ待ち方に戻りました。DevHub は二度目の中断はしていません。`,
 		"",
 		"この待ちが本当に必要なら、DevHub の判定の誤りです。リーダーとマスターで確かめてください。",
 		"",

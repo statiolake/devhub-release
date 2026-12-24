@@ -14,7 +14,7 @@ import {
 	type AgentId,
 } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
-import { kindTakes } from "../../model/configTables/agentProfiles.js";
+import { kindTakes } from "../../model/agentProfile.js";
 import { failureText } from "../../model/failure.js";
 import type { AgentMovesPort } from "../agent/agentMoves.js";
 import { mkdir } from "node:fs/promises";
@@ -25,42 +25,41 @@ import type { LateServices } from "./lateServices.js";
 import type { OwnSessions } from "./ownSessions.js";
 import type { ProfileUsability } from "./profileUsability.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { Config } from "../../model/config.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { AskedAgents } from "./askedAgent.js";
 import { agentShellEnvironment } from "./agentEnvironment.js";
 import { profileRun, withSecretReader } from "../secrets/secretLaunch.js";
 import { Refusal, type ReasonReader } from "../../model/refusal.js";
+import { BARE_INSTRUCTIONS } from "../agent/conversation/bare.js";
 import {
-	BARE_INSTRUCTIONS,
 	oneShotArgs,
 	oneShotReply,
 	type OneShotKind,
-} from "../agent/conversation/bare.js";
+} from "../agent/conversation/bareOneShot.js";
 import { runOneShot } from "../orchestrator/oneShot.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
-import { QUICK_ASK_TIMEOUT_MS, quickAsk } from "../orchestrator/quickAsk.js";
+import {
+	QUICK_ASK_TIMEOUT_MS,
+	quickAsk,
+	withinStep,
+} from "../orchestrator/quickAsk.js";
 import { startOwnSession } from "../orchestrator/ownSessions.js";
 import { ownSessionMeta } from "../../model/ownSessions.js";
 import type { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { runtimeFor } from "../runtime/registry.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import {
-	pickPurposeProfile,
-	PURPOSE_FALLBACK,
 	PURPOSE_NAMES,
 	purposeRow,
 	type QuickStep,
 } from "../../model/orchestratorPurposes.js";
 
 export interface QuickTextPorts {
-	/** The settings as they are when asked. */
-	readonly config: () => Config;
 	readonly model: () => AppModel;
 	readonly services: LateServices;
 	readonly moves: AgentMovesPort;
 	readonly profiles: Pick<AgentProfiles, "configured" | "resolvedOn">;
-	readonly usability: Pick<ProfileUsability, "profileUnusable">;
+	readonly usability: Pick<ProfileUsability, "pickPurpose">;
 	readonly ownSessions: Pick<OwnSessions, "hold" | "close">;
 	readonly askForAgent: AskedAgents["ask"];
 	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
@@ -72,7 +71,7 @@ export interface QuickTextPorts {
 
 /** What answers a step (`#answerer`). */
 type Answerer =
-	/** Claude's API route (its key past the plan) is the SDK backend's, which a one-shot run is not. */
+	/** Claude's API route (its key past the plan) is given to an Agent's host only, which a one-shot run is not. */
 	| {
 			readonly kind: "one-shot";
 			readonly profile: ConfiguredAgentProfile;
@@ -117,13 +116,24 @@ export class QuickText {
 		return this.#answered(prompt, step, found);
 	}
 
+	/** What `found` answers, or why it does not: within `QUICK_STEP_LONGEST_MS` either way. */
 	#answered(
 		prompt: string,
 		step: QuickStep,
 		found: Exclude<Answerer, { readonly kind: "none" }>,
 	): Promise<string> {
-		if (found.kind === "one-shot")
-			return this.#oneShot(prompt, step, found.profile, found.cli);
+		return withinStep(() =>
+			found.kind === "one-shot"
+				? this.#oneShot(prompt, step, found.profile, found.cli)
+				: this.#asked(prompt, step, found),
+		);
+	}
+
+	#asked(
+		prompt: string,
+		step: QuickStep,
+		found: Extract<Answerer, { readonly kind: "session" }>,
+	): Promise<string> {
 		return quickAsk(
 			{
 				start: (question) =>
@@ -161,12 +171,7 @@ export class QuickText {
 	 * the profile chosen cannot be run for it.
 	 */
 	#answerer(step: QuickStep): Answerer {
-		const pick = pickPurposeProfile(
-			this.#ports.config().orchestrator.purposes,
-			step,
-			(id, pass) => this.#ports.usability.profileUnusable(id, pass),
-			PURPOSE_FALLBACK[step],
-		);
+		const pick = this.#ports.usability.pickPurpose(step);
 		const where = `設定ウインドウの Orchestrator の「${purposeRow(step)}」`;
 		if (pick.kind === "exhausted") {
 			const each = (reader: ReasonReader) =>
@@ -222,7 +227,7 @@ export class QuickText {
 
 	/**
 	 * A bare profile's step as its CLI's one-shot mode (`oneShot.ts`,
-	 * `bare.ts`'s `oneShotArgs`): on this Mac, the profile resolved as a
+	 * `bareOneShot.ts`'s `oneShotArgs`): on this Mac, the profile resolved as a
 	 * launch resolves it (its command looked up, `[agents.<cli>]`'s
 	 * defaults), its environment and secrets as every program of it gets
 	 * them (`profileRun`; a key never in argv), on the account it would

@@ -234,13 +234,21 @@ describe("a purpose", () => {
 		]);
 	});
 
-	it("that works is not given a bare profile", () => {
+	it("that works is not given a bare profile, nor said to be; a quick step is", () => {
 		const { usability } = world(
-			settings([profile("haiku", "claude", { bare: true })], {
-				gate_checker: ["haiku"],
-			}),
+			settings(
+				[profile("haiku", "claude", { bare: true }), profile("codex", "codex")],
+				{ gate_checker: ["haiku"], quick_text: ["haiku", "codex"] },
+			),
 		);
 		expect(usability.pickPurpose("gate_checker")).toEqual({ kind: "unset" });
+		expect(usability.pickPurpose("quick_text")).toMatchObject({
+			profile: "haiku",
+		});
+		expect(usability.purposesActive()).toEqual([
+			{ purpose: "quick_text", profile: "haiku" },
+			{ purpose: "screener", profile: "haiku (quick_text)" },
+		]);
 	});
 });
 

@@ -1,11 +1,15 @@
 /** The host of an Agent on another machine, as the engine reaches it. */
 
 import type { AgentId } from "../../model/ids.js";
-import type { ConversationHost } from "../agent/conversation/conversationHost.js";
+import {
+	type ConversationHost,
+	handedOn,
+	HOST_METHODS,
+} from "../agent/conversation/conversationHost.js";
 import { HostLink } from "../agent/conversation/hostLink.js";
 import { openingFailure } from "../agent/conversation/hostFailure.js";
 import { brokeredRuntime, StreamBroker } from "./brokeredRuntime.js";
-import type { EngineQuestion, HostMethod, JournalPlace } from "./protocol.js";
+import type { EngineQuestion, JournalPlace } from "./protocol.js";
 
 /**
  * The host of an Agent on another machine: its journal followed here, over
@@ -16,9 +20,6 @@ export function mainsHost(
 	streams: StreamBroker,
 	ask: (question: EngineQuestion) => Promise<unknown>,
 ): ConversationHost {
-	const host = <M extends HostMethod>(method: M) =>
-		((...args: readonly unknown[]) =>
-			ask({ kind: "host", method, args })) as ConversationHost[M];
 	let link: Promise<HostLink> | undefined;
 	const linked = () =>
 		(link ??= (async () => {
@@ -40,14 +41,8 @@ export function mainsHost(
 		async *lines(fromOffset, cancel, following) {
 			yield* (await linked()).lines(fromOffset, cancel, following);
 		},
-		write: host("write"),
-		keep: host("keep"),
-		restart: host("restart"),
-		sleep: host("sleep"),
-		sentLog: host("sentLog"),
-		journalSize: host("journalSize"),
-		lastActivity: host("lastActivity"),
-		markIdle: host("markIdle"),
-		over: host("over"),
+		...handedOn(HOST_METHODS, (method, args) =>
+			ask({ kind: "host", method, args }),
+		),
 	};
 }

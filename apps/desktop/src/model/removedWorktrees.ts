@@ -27,6 +27,7 @@ import {
   text,
   type ReadBy,
 } from "./stateReading.js";
+import { folderKey } from "./location.js";
 import type { MachineId } from "./machineId.js";
 
 const removedWorktree = record({
@@ -49,11 +50,10 @@ export function rememberRemovedWorktree(
   list: readonly RemovedWorktreeRecord[],
   record: RemovedWorktreeRecord,
 ): RemovedWorktreeRecord[] {
+  const key = folderKey(record.machine, record.path);
   return [
     record,
-    ...list.filter(
-      (one) => one.machine !== record.machine || one.path !== record.path,
-    ),
+    ...list.filter((one) => folderKey(one.machine, one.path) !== key),
   ].slice(0, REMOVED_WORKTREES_LIMIT);
 }
 
@@ -63,8 +63,9 @@ export function removedWorktreesOf(
   machine: MachineId,
   repository: string,
 ): readonly { readonly path: string; readonly branch?: string }[] {
+  const key = folderKey(machine, repository);
   return list
-    .filter((one) => one.machine === machine && one.repository === repository)
+    .filter((one) => folderKey(one.machine, one.repository) === key)
     .map((one) => ({
       path: one.path,
       ...(one.branch === undefined ? {} : { branch: one.branch }),

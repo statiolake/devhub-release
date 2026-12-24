@@ -40,6 +40,7 @@ import type { ProjectLook } from "./projectFiles.js";
 import type { GuiAgentKind } from "../../model/agentProfile.js";
 import { plainJson } from "../../model/jsonc.js";
 import { Refusal } from "../../model/refusal.js";
+import { shownText } from "../../model/secretShapes.js";
 
 /** Where opencode reads a folder's own configuration from. */
 export const OPENCODE_CONFIGS = [
@@ -238,7 +239,7 @@ function parseJson(file: string, text: string): unknown {
 	} catch (error: unknown) {
 		throw unreadableServers(
 			file,
-			` is not valid JSON (${failureText(error)})`,
+			` is not valid JSON (${shownText(failureText(error))})`,
 			" は JSON として正しくありません",
 		);
 	}
@@ -286,7 +287,7 @@ function codexServers(file: string, text: string): McpServerConfig[] {
 	} catch (error: unknown) {
 		throw unreadableServers(
 			file,
-			` is not valid TOML (${failureText(error)})`,
+			` is not valid TOML (${shownText(failureText(error))})`,
 			" は TOML として正しくありません",
 		);
 	}

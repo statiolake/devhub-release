@@ -353,6 +353,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 			["create", flag],
 			["withAgent", optional(agentLaunch)],
 		),
+		phone: "acts",
 	}),
 	onWorkspacePicker: push<WorkspacePickerEvent>(),
 	/**
@@ -390,6 +391,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 			["withAgent", optional(agentLaunch)],
 			["listed", optional(text)],
 		),
+		phone: "acts",
 	}),
 	/**
 	 * The two ways a workspace can start that are not "find one that exists".
@@ -402,7 +404,10 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 */
 	createProject: call<
 		(path: string, withAgent?: AgentLaunch) => AppOutcomeWire
-	>({ heard: takes(["path", text], ["withAgent", optional(agentLaunch)]) }),
+	>({
+		heard: takes(["path", text], ["withAgent", optional(agentLaunch)]),
+		phone: "acts",
+	}),
 	cloneProject: call<
 		(
 			url: string,
@@ -415,17 +420,25 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 			["parentDirectory", text],
 			["withAgent", optional(agentLaunch)],
 		),
+		phone: "acts",
 	}),
 	/** Where a new project goes unless the person says otherwise. */
-	projectDefaultDirectory: call<() => string>({ heard: nothing }),
+	projectDefaultDirectory: call<() => string>({
+		heard: nothing,
+		phone: "reads",
+	}),
 	/**
 	 * The folders a clone could go into: the parents of everything the workspace
 	 * sources find, in the sources' own order. Answers once, with all of them.
 	 */
-	cloneParentDirectories: call<() => FoundFolders>({ heard: nothing }),
+	cloneParentDirectories: call<() => FoundFolders>({
+		heard: nothing,
+		phone: "reads",
+	}),
 	/** Clone, and answer with the directory git made. Opens nothing. */
 	cloneRepository: call<(url: string, parentDirectory: string) => string>({
 		heard: takes(["url", text], ["parentDirectory", text]),
+		phone: "acts",
 	}),
 	/**
 	 * The person went back from a step of a sheet that was still running: a
@@ -433,7 +446,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 * question is waiting for it (`main/shell/sheetActs.ts`). A sheet that is
 	 * closed needs no word: main closed it.
 	 */
-	leaveSheetAct: call<() => void>({ heard: nothing }),
+	leaveSheetAct: call<() => void>({ heard: nothing, phone: "acts" }),
 	/**
 	 * The machines `~/.ssh/config` already names.
 	 *
@@ -443,7 +456,10 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 * there. A machine with no SSH config answers with an empty list, which the
 	 * picker draws as "no rows", not as a failure.
 	 */
-	listSshHosts: call<() => readonly SshConfigHost[]>({ heard: nothing }),
+	listSshHosts: call<() => readonly SshConfigHost[]>({
+		heard: nothing,
+		phone: "reads",
+	}),
 	/**
 	 * Open a folder on another machine as a Workspace.
 	 *
@@ -461,6 +477,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 			["path", text],
 			["withAgent", optional(agentLaunch)],
 		),
+		phone: "acts",
 	}),
 	/**
 	 * Assigning an Issue, one question at a time.
@@ -473,6 +490,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 */
 	findIssueRepositories: call<(issueUrl: string) => FoundClones>({
 		heard: takes(["issueUrl", text]),
+		phone: "reads",
 	}),
 	/**
 	 * Which GitHub account this machine is signed in as, so a repository typed
@@ -483,7 +501,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 * logged out — and it is answered by typing the owner, which is something
 	 * the sheet can say while it stands there.
 	 */
-	githubLogin: call<() => GitHubLogin>({ heard: nothing }),
+	githubLogin: call<() => GitHubLogin>({ heard: nothing, phone: "reads" }),
 	/**
 	 * The branch this Issue or pull request already has, in this clone's terms.
 	 *
@@ -497,7 +515,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 */
 	assignmentBranch: call<
 		(url: string, place: RequestedLocation) => AssignmentBranchWire
-	>({ heard: takes(["url", text], ["place", place]) }),
+	>({ heard: takes(["url", text], ["place", place]), phone: "reads" }),
 	/**
 	 * Fetch the clone's `origin`, once, before anything about the branch is
 	 * asked: `assignmentBranch` and `prepareIssueFolder` read the refs it
@@ -506,6 +524,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 */
 	fetchForAssignment: call<(place: RequestedLocation) => OriginFetchWire>({
 		heard: takes(["place", place]),
+		phone: "acts",
 	}),
 	/**
 	 * Make or find the folder the Issue is worked in, and answer with it —
@@ -514,6 +533,7 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 */
 	prepareIssueFolder: call<(request: IssueFolderRequest) => RequestedLocation>({
 		heard: takes(["request", issueFolder]),
+		phone: "acts",
 	}),
 	/**
 	 * Open that folder as the selected Workspace, start the agent in it, and
@@ -521,5 +541,6 @@ export const WORKSPACE_OPENING_CALLS = family("workspaceOpening", {
 	 */
 	assignIssue: call<(request: IssueAssignment) => AppOutcomeWire>({
 		heard: takes(["request", issueAssignment]),
+		phone: "acts",
 	}),
 });

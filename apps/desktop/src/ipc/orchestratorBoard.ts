@@ -5,6 +5,7 @@
  * it is `orchestrator.ts`'s.
  */
 
+import { type UsageOver } from "../model/usageClis.js";
 import type { AgentId } from "../model/ids.js";
 import type { WaitJudged } from "../model/waitVerdict.js";
 import type {
@@ -26,10 +27,11 @@ import type { NeedsActionKind } from "../model/condition.js";
 import type { OrchestratorMode } from "../model/orchestratorModes.js";
 import type { LessonFailure } from "../model/leaderMemory.js";
 import type { TaskState } from "../model/taskState.js";
-import type { CleanupHold, Task, TaskWords } from "../model/tasks.js";
+import type { CleanupHold, Leftover, Task, TaskWords } from "../model/tasks.js";
 import type { TaskAgent } from "../model/taskAgents.js";
+import type { WorkflowReading } from "../model/projectWorkflow.js";
 import type { UnreadWait } from "../model/wait.js";
-import type { Gate, GatePlanState, NodeRef } from "../model/plan.js";
+import type { Gate, GatePlanState, NodeRef, PlanRisk } from "../model/plan.js";
 import type { UnmetRun } from "../model/gateTerms.js";
 import { family, state } from "./calls.js";
 import type { SentFields, Sent } from "./sent.js";
@@ -103,6 +105,11 @@ export interface EscalationWire
 	/** What DevHub raised it on, when DevHub did (`conditionSaid` of `Escalation.condition`). */
 	readonly subject?: string;
 	/**
+	 * A `credential_question`'s: the question of DevHub's it was raised on
+	 * (`CredentialQuestionWire.id`, of `agentId`), answered where it is drawn.
+	 */
+	readonly credentialQuestion?: string;
+	/**
 	 * On its task, an `approval` waiting for the person: the task's pull
 	 * request (its URL), updated by somebody else since the question was
 	 * shown. It is said with the question and holds nothing back.
@@ -158,9 +165,9 @@ export interface TaskPlanWire extends Sent<Task, typeof TASK_PLAN_FIELDS> {
 	/** Its successors, by ref. */
 	readonly before: readonly NodeRef[];
 	/** The earliest of its own deadline and those derived from after it. */
-	readonly latestFinish?: { readonly at: number; readonly from: number };
+	readonly latestFinish?: { readonly at: number; readonly from: TaskId };
 	/** The worst of what the plan says of it now. */
-	readonly risk?: "overdue" | "late" | "behind" | "scope_conflict";
+	readonly risk?: PlanRisk;
 	/** Gates before it that wait only on its own work, and so hold nothing. */
 	readonly voidGates?: readonly GateId[];
 }
@@ -267,6 +274,14 @@ export type TaskPullWire = NamedItem & {
 	readonly ciMuted?: Pick<SuppressedEvent, "by">;
 };
 
+/** What of the window that made it saving leaves main (`OrchestratorBoardWire.autoSaving`). */
+export const AUTO_SAVING_FIELDS = {
+	cli: true,
+	window: true,
+	threshold: true,
+	resetsAt: true,
+} as const satisfies SentFields<UsageOver>;
+
 /** What of a task leaves main as the store keeps it. */
 export const TASK_FIELDS = {
 	id: true,
@@ -297,9 +312,14 @@ export const TASK_EVENT_FIELDS = {
 export const CLEANUP_HOLD_FIELDS = {
 	what: true,
 	why: true,
-	leftovers: true,
 	at: true,
 } as const satisfies SentFields<CleanupHold>;
+
+/** What of a thing left in a worktree leaves main. */
+export const LEFTOVER_FIELDS = {
+	root: true,
+	reason: true,
+} as const satisfies SentFields<Leftover>;
 
 /**
  * A task as a page is sent it: what the store keeps of it, and what main
@@ -308,24 +328,13 @@ export const CLEANUP_HOLD_FIELDS = {
 export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 	/** The last verdict on how its member waits (`WaitChecks.verdictOf`). */
 	readonly waitVerdict?: WaitJudged;
+	/** Where it stands in its Project's workflow; absent: it follows none. */
 	readonly workflow?: {
 		readonly project: string;
-		readonly status: "matched" | "unmatched" | "unread" | "ambiguous";
-		readonly name?: string;
-		readonly work?: string;
-		readonly instruction?: string;
-		/**
-		 * How the task is done in the state (its `done`): `confirm` — `task
-		 * done` asks the master's 「完了」; `self` — `task done` closes it at
-		 * once; `auto` — DevHub closes it by rule. Absent: `task done` is
-		 * refused there.
-		 */
-		readonly done?: "confirm" | "self" | "auto";
+		readonly reading: WorkflowReading;
+		/** While no state is settled: those it can be settled in, by name (`workflowCandidates`). */
 		readonly candidates?: readonly string[];
-		/**
-		 * `unread` only: what the reading of a fact it needs waits on, as the
-		 * task's state says it.
-		 */
+		/** While it is not read: what the reading of its cards waits on, as its state says it. */
 		readonly unread?: UnreadWait;
 	};
 	/**
@@ -389,7 +398,9 @@ export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 	 * Its close or drop held at work left in its worktrees (`cleanupHeld`);
 	 * absent of one whose cleanup runs.
 	 */
-	readonly cleanupHold?: Sent<CleanupHold, typeof CLEANUP_HOLD_FIELDS>;
+	readonly cleanupHold?: Sent<CleanupHold, typeof CLEANUP_HOLD_FIELDS> & {
+		readonly leftovers: readonly Sent<Leftover, typeof LEFTOVER_FIELDS>[];
+	};
 	/**
 	 * What DevHub failed to do for it and does again (`Task.failedActs`,
 	 * `shownFailure`): marked beside its state with the time of its next try,
@@ -586,6 +597,8 @@ export const GITHUB_IDLE: GitHubStatusWire = { state: "idle", boards: [] };
  */
 export interface OrchestratorBoardWire {
 	readonly revision: number;
+	/** Why there is no board in this run, for the person: it is empty then (`TaskStore.off`). */
+	readonly off?: string;
 	/**
 	 * Managed Workspaces whose work is done that DevHub does not close by
 	 * itself (`main/orchestrator/autoClose.ts`), by id: why
@@ -597,7 +610,7 @@ export interface OrchestratorBoardWire {
 	 * (`MemberRuns.startsIn`), by id: the task it is for. That start holds it
 	 * open, and while the task is `queued` its row says so.
 	 */
-	readonly startsIn?: Readonly<Record<string, number>>;
+	readonly startsIn?: Readonly<Record<string, TaskId>>;
 	/**
 	 * Each purpose's active profile now (`[orchestrator.purposes]`, the first
 	 * usable, fallbacks included): `gate_checker` → `claude-haiku`, or that none is usable.
@@ -624,8 +637,6 @@ export interface OrchestratorBoardWire {
 		/** `[orchestrator] model`: the orchestrator runs Claude Code on it. */
 		readonly model?: string;
 	};
-	/** `mode` is off: only the person's words go until it is turned on. */
-	readonly paused: boolean;
 	/**
 	 * The leader's memory (`model/leaderMemory.ts`), as the person reads and
 	 * edits it: one lesson a line, the list's digest an edit is made on, and
@@ -638,10 +649,10 @@ export interface OrchestratorBoardWire {
 		readonly failure?: LessonFailure;
 	};
 	/**
-	 * Full, saving or off (`main/orchestrator/mode.ts`). Off at every
-	 * launch; absent reads as off.
+	 * Full, saving or off (`main/orchestrator/mode.ts`); off at every launch.
+	 * While it is off only the person's words go.
 	 */
-	readonly mode?: OrchestratorMode;
+	readonly mode: OrchestratorMode;
 	/**
 	 * Saving entered by the usage readout: the window at or over
 	 * `saving_threshold`, and when it resets. How much of it is used moves
@@ -649,12 +660,7 @@ export interface OrchestratorBoardWire {
 	 * (`UsageLimitsWire`). Absent when the person chose the mode, or it is
 	 * not saving.
 	 */
-	readonly autoSaving?: {
-		readonly cli: string;
-		readonly window: string;
-		readonly threshold: number;
-		readonly resetsAt?: number;
-	};
+	readonly autoSaving?: Sent<UsageOver, typeof AUTO_SAVING_FIELDS>;
 	/**
 	 * The nightly switch (`[orchestrator.auto_off]`): `at`, the hour it
 	 * turned the mode off (while it stays off, until the person chooses);
@@ -713,7 +719,6 @@ export interface OrchestratorBoardWire {
 export const EMPTY_BOARD: OrchestratorBoardWire = {
 	revision: 0,
 	start: {},
-	paused: true,
 	mode: "off",
 	memory: { text: "", digest: "" },
 	needsAction: [],

@@ -5,7 +5,7 @@
  */
 
 import type { Raised } from "./raised.js";
-import { type RowKind, isRowKind } from "./condition.js";
+import { type RowKind, isRowKind, marksOfCard } from "./condition.js";
 import { refuse } from "./escalationChecks.js";
 
 /**
@@ -272,10 +272,7 @@ export function mutes(
 ): boolean {
   return (
     one.event === row.kind &&
-    (one.subject === "" ||
-      row.marks === one.subject ||
-      row.marks.startsWith(`${one.subject}@`) ||
-      row.marks.startsWith(`${one.subject} `))
+    (one.subject === "" || marksOfCard(row.marks, one.subject))
   );
 }
 
@@ -424,13 +421,13 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
     raisedBy: "DevHub (its question about a secret, for a member)",
     options: [CREDENTIAL_DECLINE],
     buttonsOnly:
-      "ここには文章を書けません（書いたものは残り、リーダーも読みます）。「断る」を押すか、エージェントの会話に出ているカードで答えてください。",
+      "ここには文章を書けません（書いたものは残り、リーダーも読みます）。「断る」を押すか、DevHub のウインドウに出ている確認のフォームで答えてください。",
     specials: [
       {
         button: CREDENTIAL_DECLINE,
         effect: "decline_credential",
         leaderActs: false,
-        does: "DevHub answers its question with the person's no, and the agent is told so and goes on at once; every other answer is given on the card in the agent's conversation, and closes the escalation (\"A question about a secret\")",
+        does: "DevHub answers its question with the person's no, and the agent is told so and goes on at once; every other answer is given on the question itself, on its task or on the card in the agent's conversation, and closes the escalation (\"A question about a secret\")",
       },
     ],
   },

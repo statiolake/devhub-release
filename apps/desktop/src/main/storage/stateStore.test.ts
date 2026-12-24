@@ -121,7 +121,6 @@ describe("store", () => {
 			],
 			session_machines: ["local", "ssh:build.example.com"],
 			recently_closed: [],
-			session_names: [],
 			agent_aliases: [],
 			removed_worktrees: [],
 			navigation: { context: { kind: "agent", agent_id: AG_A } },
@@ -468,12 +467,10 @@ describe("what was closed, across a restart", () => {
 		removeScratchDir(directory);
 	});
 
-	it("keeps the names sessions' Agents were given, and loads a file without them as none", async () => {
+	it("reads the names of sessions an older file has beside the state, and writes none", async () => {
 		const directory = makeScratchDir("state");
 		const path = join(directory, "state.json");
-		const store = new JsonStateStore(path);
-		const state = freshState();
-		state.session_names = [
+		const names = [
 			{
 				kind: "claude",
 				session: sessionId("s-1"),
@@ -481,22 +478,18 @@ describe("what was closed, across a restart", () => {
 				at: 1_700_000_000_000,
 			},
 		];
-		await store.saveState(state);
-		const load = await new JsonStateStore(path).loadState();
-		expect(load.state.session_names).toEqual(state.session_names);
-		const model = new AppModel(localWorkspace("/scratch", WS_A));
-		expect(applySnapshot(load.state, model.snapshot()).session_names).toEqual(
-			state.session_names,
+		await writeFile(
+			path,
+			JSON.stringify({ ...freshState(), session_names: names }),
+			{ mode: 0o600 },
 		);
-		const document = JSON.parse(JSON.stringify(freshState())) as Record<
-			string,
-			unknown
-		>;
-		delete document["session_names"];
-		await writeFile(path, JSON.stringify(document), { mode: 0o600 });
-		expect(
-			(await new JsonStateStore(path).loadState()).state.session_names,
-		).toEqual([]);
+		const store = new JsonStateStore(path);
+		const load = await store.loadState();
+		expect(load.sessionNames).toEqual(names);
+		await store.saveState(load.state);
+		expect((await new JsonStateStore(path).loadState()).sessionNames).toEqual(
+			[],
+		);
 		removeScratchDir(directory);
 	});
 

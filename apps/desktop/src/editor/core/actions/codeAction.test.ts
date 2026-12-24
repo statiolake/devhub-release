@@ -158,6 +158,24 @@ describe("g.", () => {
     expect(v.mode).toBe("normal");
   });
 
+  it("asks about the whole of the last character, and of a block's columns", () => {
+    const one = setup("a|b😀c", ["codeAction"]);
+    one.v.keys("vlg.");
+    expect(one.features.requests[0].at).toMatchObject({
+      range: { startColumn: 2, endColumn: 5 },
+    });
+    const block = setup("abc|d\nefgh", ["codeAction"]);
+    block.v.keys("<C-v>jhhg.");
+    expect(block.features.requests[0].at).toEqual({
+      range: {
+        startLineNumber: 1,
+        startColumn: 2,
+        endLineNumber: 2,
+        endColumn: 5,
+      },
+    });
+  });
+
   it("a cancel, a disabled choice and no actions do nothing", async () => {
     const a = setup("fo|o");
     a.v.keys("g.");

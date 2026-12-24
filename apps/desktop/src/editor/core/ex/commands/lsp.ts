@@ -79,15 +79,11 @@ export const lsp = defineEx({
     const [sub = "info", name, ...rest] = words;
     if (!(SUBCOMMANDS as readonly string[]).includes(sub)) {
       ctx.error(
-        `E: :lsp ${sub}: info、add、restart、stop、trace、format のいずれでもありません`,
+        `E: :lsp ${sub}: ${SUBCOMMANDS.join("、")} のいずれでもありません`,
       );
       return;
     }
-    if (
-      rest.length > 0 ||
-      ((sub === "info" || sub === "add" || sub === "format") &&
-        name !== undefined)
-    ) {
+    if (rest.length > 0 || (name !== undefined && !NAMED.has(sub))) {
       ctx.error(vimError.trailing());
       return;
     }

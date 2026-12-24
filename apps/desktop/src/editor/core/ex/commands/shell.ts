@@ -14,8 +14,8 @@
  *   The answer is applied as one undo step on the text as it is then; if
  *   that text changed while the command ran, nothing is applied.
  * - **Expansion** (`expandShellBang`, then `expandShellPercent`): `!` is the
- *   previous command (`:!!`, E34 without one), `%` the file (with `:p :h :t
- *   :r :e`, E499 without one), `\!` and `\%` themselves. The file's name is
+ *   previous command (`:!!`, E34 without one), `%` the file (with its
+ *   modifiers, E499 without one), `\!` and `\%` themselves. The file's name is
  *   one word whatever is in it, in quotes or out of them: the command gets a
  *   variable in its place (`model/shellPaths.ts`), never the name's text.
  * - **`:!cmd`**: the output (and `shell returned N`) in the `:!` output buffer.
@@ -48,10 +48,9 @@ import type {
 import { shellPathVariable } from "../../../../model/shellPaths";
 import { readableShellWord } from "../../../../model/shellQuote";
 import { defineEx, defineState } from "../../registry";
-import { applyFileModifiers, fileLines } from "../../fileNames";
+import { nameAt } from "../../fileNames";
+import { splitLines } from "../../../../model/lineDiff";
 import { MACHINE_SHELL_ONLY, exSpans, primarySpan } from "../dispatch";
-import { pathBelow } from "../../../../model/pathWithin";
-import { stripSlashes } from "../../../../model/pathNames";
 import { editLines, firstNonBlankOf } from "../../targets";
 
 /** `:machine` before a command that runs a file, not a shell command: said, and `true`. */
@@ -157,7 +156,7 @@ class ShellReader {
 
 /**
  * The second step: `%` is the current file (`current`, absolute), relative
- * to `cwd` when it is under it, with Vim's `:p :h :t :r :e`; `\%` a `%`.
+ * to `cwd` when it is under it, with Vim's modifiers (`fileNames.ts` `nameAt`); `\%` a `%`.
  * E499 when there is no file name. A relative name that starts with `-` is
  * given as `./-…`, so that no program takes it for an option.
  */
@@ -185,18 +184,17 @@ export function expandShellPercent(
       i += passed.length;
       continue;
     }
-    const mods = /^(?::[phtre])*/u.exec(cmd.slice(i + 1))?.[0] ?? "";
     if (file.current === undefined) {
       return {
         error: vimError.namelessFile,
       };
     }
-    let path = applyFileModifiers(file.current, mods.replace(/:p/gu, ""));
-    if (!mods.includes(":p") && path.startsWith("/")) {
-      const below = pathBelow(path, stripSlashes(file.cwd));
-      if (below !== undefined) path = below === "" ? "." : below;
-    }
-    if (path.startsWith("-") && !mods.endsWith(":e")) path = `./${path}`;
+    // No home is given: a `~` in a variable is not the home to `sh`, so `:~`
+    // leaves the name one it can open.
+    const named = nameAt(file.current, cmd, i + 1, { root: file.cwd });
+    const extension = cmd.slice(i + 1, named.end).endsWith(":e");
+    const path =
+      named.name.startsWith("-") && !extension ? `./${named.name}` : named.name;
     const variable = `\${${shellPathVariable(paths.length)}}`;
     paths.push(path);
     switch (reader.around) {
@@ -212,7 +210,7 @@ export function expandShellPercent(
         out += `"${variable}"`;
         shown += readableShellWord(path);
     }
-    i += 1 + mods.length;
+    i = named.end;
   }
   return { cmd: out, shown, ...(paths.length === 0 ? {} : { paths }) };
 }
@@ -263,7 +261,7 @@ function textOf(ctx: CommandContext, span: LineSpan): string {
 
 /** The output buffer's text: the command, what it printed, how it ended. */
 function report(command: string, result: ShellResult): string {
-  const lines = [`:!${command}`, ...fileLines(result.output)];
+  const lines = [`:!${command}`, ...splitLines(result.output)];
   if (result.code !== 0) {
     lines.push(
       result.code === null
@@ -300,7 +298,7 @@ function filter(
         return;
       }
       spans.forEach((span, i) => {
-        editLines(c, span.start, span.end, fileLines(results[i].output));
+        editLines(c, span.start, span.end, splitLines(results[i].output));
       });
       c.placeCursors(
         spans.map((span, i) =>
@@ -321,7 +319,8 @@ function offsetBefore(
   let moved = 0;
   for (let j = 0; j < i; j++) {
     moved +=
-      fileLines(results[j].output).length - (spans[j].end - spans[j].start + 1);
+      splitLines(results[j].output).length -
+      (spans[j].end - spans[j].start + 1);
   }
   return moved;
 }
@@ -372,7 +371,7 @@ export function writeShellCommand(command: ExCommand): string | undefined {
     : undefined;
 }
 
-/** `:r !cmd`: its output below the last line of each span (the cursor's line by default). */
+/** `:r !cmd`: its output below the last line of each span (the cursor's line by default), the cursor on its last line. */
 export function readFromShell(
   ctx: ExContext,
   command: ExCommand,
@@ -383,7 +382,7 @@ export function readFromShell(
   const { shown } = prepared;
   const spans = exSpans(ctx, command, ".");
   ctx.shell.run([requestOf(ctx, prepared)], (c, [result]) => {
-    const lines = fileLines(result.output);
+    const lines = splitLines(result.output);
     if (lines.length > 0) {
       const last = c.buffer.getLineCount();
       for (const span of spans) {
@@ -392,7 +391,7 @@ export function readFromShell(
       }
       c.placeCursors(
         spans.map((span, i) =>
-          onLine(Math.min(span.end, last) + 1 + i * lines.length),
+          onLine(Math.min(span.end, last) + (i + 1) * lines.length),
         ),
         primarySpan(c, spans),
       );

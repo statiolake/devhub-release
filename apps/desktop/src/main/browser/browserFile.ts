@@ -7,6 +7,7 @@
  */
 
 import type { KeptPermission } from "../../model/sitePermissions.js";
+import { type NamingFile, namingFile } from "../storage/namedFiles.js";
 import { Listeners } from "../../model/listeners.js";
 import type { FileSaid } from "../storage/fileSaid.js";
 import { join } from "node:path";
@@ -155,8 +156,11 @@ export class BrowserFile implements TouchedSites {
 	/** Written once in a while, whatever the changes since. */
 	private readonly file: KeptFile<Stored>;
 
+	private readonly path: string;
+
 	constructor(userData: string) {
-		this.file = new KeptFile<Stored>(join(userData, STATE_FILES.browser), {
+		this.path = join(userData, STATE_FILES.browser);
+		this.file = new KeptFile<Stored>(this.path, {
 			empty: {},
 			decode: (value) => decodeStored(value, userData),
 			text: (stored) => `${JSON.stringify(stored, null, 2)}\n`,
@@ -167,6 +171,11 @@ export class BrowserFile implements TouchedSites {
 	/** Why the file was set aside at start, never written over, for the person. */
 	get refused(): FileSaid | undefined {
 		return this.file.refused;
+	}
+
+	/** How it read, for the pictures its comments name. */
+	get read(): NamingFile {
+		return namingFile(this.path, this.refused);
 	}
 
 	private get stored(): Stored {

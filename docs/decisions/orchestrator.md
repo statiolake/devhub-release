@@ -1270,7 +1270,7 @@ as before, and one `quick_text` step reads it (`#readThenAlert`,
 `model/troubleReading.ts`, the question `trouble_reading`). The step's
 answer is added under 「なぜうまくいかなかったか（短い問いの見立て）」,
 marked as a guess, and then the person's alert goes. A reading that fails,
-says nothing, or misses `TROUBLE_READING_MS` is logged, and the alert goes
+says nothing, or misses `QUICK_STEP_LONGEST_MS` is logged, and the alert goes
 with the report as raised. The failure raises nothing, so a reading never
 starts another report or another reading. Readings run one at a time, and
 the question carries no secret (`scrubSecrets`).
@@ -1333,13 +1333,13 @@ is reversed for DevHub's own short steps on a bare profile.
   mode (`orchestrator/oneShot.ts`), on any other the GUI session as before.
   No profile flag is added: bare already says "words only".
 - The argv and the reading of each CLI's output live beside what a bare
-  session is told (`bare.ts`: `oneShotArgs`, `oneShotReply`), derived from
+  session is told (`bareOneShot.ts`: `oneShotArgs`, `oneShotReply`), derived from
   the same `CLAUDE_BARE_FLAGS` and `codexBareThread()`; no second CLI table.
   Only Claude and Codex can be bare, so only they have a one-shot mode.
 - The launch is the profile's (resolution, `profileProcess` for its
   environment and secrets, the Claude account it would start on); the
-  question is on stdin. Claude's API route, the SDK backend's, is not
-  taken by a one-shot run: refused with the reason.
+  question is on stdin. Claude's API route, given to an Agent's own starts,
+  is not taken by a one-shot run: refused with the reason.
 - What the GUI session gave is kept where it can be: the CLI keeps the
   session and DevHub writes `purpose=<step>` / `parent` for it in
   `session-meta.json` (session list, Token Manager). It is never a row.

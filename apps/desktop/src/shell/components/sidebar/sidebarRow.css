@@ -204,13 +204,15 @@
   /* One line tall, and what does not fit on it wraps out of sight: see the
      context, below.
 
-     The line is the UI's (`--line-height-ui`, inherited), not `normal`: a
-     glyph from a fallback font — kana and kanji, 「」, an emoji — does not
+     The line is the head's whole height, so a tag's pill (`.row-model`),
+     taller than the words' own line, is inside it to its foot. And it is a
+     length, not `normal`: a glyph from a fallback font — kana and kanji, 「」, an emoji — does not
      make it taller than the box that clips it. With `normal` such a
      fallback's ascent pushes the baseline down a pixel or two, and the
      descenders (g, j, p, q, y), a cedilla and the emoji's foot are cut off
      at the bottom of the row. */
   height: 1lh;
+  line-height: var(--leading);
   flex: 1 1 auto;
   flex-wrap: wrap;
   align-content: flex-start;

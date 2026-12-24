@@ -14,7 +14,8 @@ import {
 import { namedFailure } from "../../model/failure.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import { Refusal } from "../../model/refusal.js";
-import { terminalAgentRefusal, turnReadable } from "../../model/turns.js";
+import { agentUnmanageable } from "../../model/rowOffers.js";
+import { terminalAgentRefusal } from "../../model/turns.js";
 import type { LateServices } from "./lateServices.js";
 import type { Notices } from "./notices.js";
 import type { RepositoryStatusWatcher } from "./repositoryStatus.js";
@@ -25,7 +26,7 @@ export interface HandOverPorts {
 	readonly repositories: () => Pick<RepositoryStatusWatcher, "of">;
 	readonly dispatch: (intent: UserIntent) => Promise<IntentOutcome>;
 	/** An Agent as the person knows it. */
-	readonly agentCalled: (agentId: string) => string;
+	readonly agentCalled: (agentId: AgentId) => string;
 	readonly notices: Pick<Notices, "sayFailure">;
 }
 
@@ -41,7 +42,7 @@ export class HandOver {
 	 * act, so the orchestrator is told. A refusal (the orchestrator's own
 	 * Agent, a terminal) is said on the toast: nothing else on screen moves.
 	 */
-	manageAgent(agentId: string): void {
+	manageAgent(agentId: AgentId): void {
 		const { agentCalled, notices } = this.#ports;
 		void this.agent(parseAgentId(agentId)).catch(
 			notices.sayFailure(
@@ -74,14 +75,17 @@ export class HandOver {
 	 */
 	async agent(agentId: AgentId): Promise<IntentOutcome> {
 		const { services, model, agentCalled, dispatch, notices } = this.#ports;
-		if (agentId === services.orchestrator.orchestratorAgentId)
+		const before = model().agent(agentId);
+		const never =
+			before &&
+			agentUnmanageable(before, services.orchestrator.orchestratorAgentId);
+		if (never === "orchestrator")
 			throw namedFailure(
 				new Refusal(
 					"Orchestrator 自身は管理下に置けません。ほかのものを管理する側です。",
 				),
 			);
-		const before = model().agent(agentId);
-		if (before !== undefined && !turnReadable(before))
+		if (never === "terminal")
 			throw namedFailure(
 				new Refusal(
 					terminalAgentRefusal(`${agentCalled(agentId)} は管理できません`),

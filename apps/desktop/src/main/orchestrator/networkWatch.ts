@@ -11,6 +11,8 @@
  * on the machine's wake, as it is to them.
  */
 
+import type { SetTimer } from "./heldTimers.js";
+
 /** How often the network is looked at while it is away. */
 export const AWAY_LOOK_MS = 2_000;
 
@@ -21,7 +23,7 @@ export interface NetworkWatchPorts {
 	/** Whether this computer has a network now. */
 	readonly online: () => boolean;
 	readonly now: () => number;
-	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	readonly setTimer: SetTimer;
 	/** It went, came back, or the machine woke: read again by the caller, not in this call. */
 	readonly changed: () => void;
 	readonly log: (line: string) => void;

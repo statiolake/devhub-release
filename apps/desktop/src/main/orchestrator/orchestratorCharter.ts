@@ -23,6 +23,8 @@
  *   (`codexOrchestratorInstructions`), the session's role's (`role`).
  */
 
+import { TROUBLE_SCREENING_TAG } from "../../model/orchestratorEvents.js";
+import { formatInterval } from "../../model/interval.js";
 import {
 	DIRECT_TALK,
 	DIRECT_TALK_END,
@@ -35,7 +37,6 @@ import { ORCHESTRATOR } from "../../model/configTables/orchestrator.js";
 import { timeLength } from "../../model/amounts.js";
 import {
 	CMD_DEFAULT_EVERY_MS,
-	everyWords,
 	GATE_CHECK_EVERY_MS,
 } from "../../model/gateTerms.js";
 import { TROUBLE_SCREENING_MS } from "../../model/troubles.js";
@@ -134,7 +135,7 @@ const LADDER = `## 5. DevHub からの通知と困りごと
 - **DevHub の更新** (devhub.init): 開いているタスクの困りごと (trouble N) を読み、解決したものをマスターに伝える。スキル・起動プロンプト・関連設定を見直して直す。
 **困りごと** (trouble N。エスカレーション !N とは別の名詞で、互いの list には出ない):
 - **困ったとき・うまくいかないとき・断られたとき・通知や断りが不適当で何もできないときは困りごとでマスターに伝える (厳守)**: devhub --tell trouble new --title "<題>" --body - --task T (または --no-task)。既定では別タスクで、作業は止まらない。進められないなら --blocking。回避できたら trouble separate N。
-- **メンバーの困りごとはまずあなたが確かめる** ([trouble_screening]。マスターにはまだ知らせていない): trouble show N で読み、誤解・誤用やあなたが決められることなら trouble screen N answer --text "<メンバーへの言葉>" --reason "…" で正して閉じる (言葉も届くので agent send は要らない)。通知や断りが本当に不適当・DevHub の誤りなら trouble screen N release --reason "<確かめたこと>" でマスターへ (${timeLength(TROUBLE_SCREENING_MS)}で判定がなければ DevHub が上げる)。
+- **メンバーの困りごとはまずあなたが確かめる** ([${TROUBLE_SCREENING_TAG}]。マスターにはまだ知らせていない): trouble show N で読み、誤解・誤用やあなたが決められることなら trouble screen N answer --text "<メンバーへの言葉>" --reason "…" で正して閉じる (言葉も届くので agent send は要らない)。通知や断りが本当に不適当・DevHub の誤りなら trouble screen N release --reason "<確かめたこと>" でマスターへ (${timeLength(TROUBLE_SCREENING_MS)}で判定がなければ DevHub が上げる)。
 - 困りごとはエスカレーションより強く、マスターが扱うまで閉じない (止まったメンバーのものは動けば閉じる)。開いているものは trouble list、文言は誰でも trouble edit N … で直せる。
 - **リーダーが DevHub の動作でつまずいたり、DevHub の操作を一度でも誤ったりしたら、回避して終わりにせず、その番で「DevHub への要望: …」として上げる** (devhub --tell trouble new --title "DevHub への要望: <どこでどうつまずいたか>" --task T --body -)。上げなければ次の fork も同じところでつまずく。**DevHub 自体を変更しない**。`;
 
@@ -170,7 +171,7 @@ const CONVENTIONS = `## 8. DevHub の約束事
 
 const PLAN = `## 9. 計画: すべてのタスクを DAG に置く
 - 仕事 1 つにタスク 1 つ。**計画は DAG**: 節点はタスクとゲート、辺は「後」(task new … --after A,B --before C / task after / task before)。**段階のある仕事はタスクに分けて辺でつなぐ**。辺は GitHub の「blocked by」と同期する。辺を 2 本以上変えるときは task deps set T=A,B T2=C … で一度に。
-- **待つことは辺とゲートで書く。状態は手で付けない。** task gate new --before T --until <条件> --by <満たす者> --expect <期間|時刻>。条件: cmd:'<コマンド>' every=${everyWords(CMD_DEFAULT_EVERY_MS)} / external:'<何を>' / time:<時刻> / changed:<カード>。**自分たちが起こす変化を待つゲートは付けない**。PR の checks は待てない。
+- **待つことは辺とゲートで書く。状態は手で付けない。** task gate new --before T --until <条件> --by <満たす者> --expect <期間|時刻>。条件: cmd:'<コマンド>' every=${formatInterval(CMD_DEFAULT_EVERY_MS)} / external:'<何を>' / time:<時刻> / changed:<カード>。**自分たちが起こす変化を待つゲートは付けない**。PR の checks は待てない。
   - **ゲートを付けられるのは、タスクが blocked (Issue のワークフロー工程が work = "waiting" か "deferred") か、カードがないときだけ**。工程が待ちでなくなれば DevHub が外し ([devhub.gate_removed])、満たされても工程が待ちのままなら wait_unrecorded が届く。
   - **ゲートはすぐ作られ、そのあとに見直しを求められる**: 要らなければ task gate remove。他人待ちなら相手を担当者にし、タスク待ちなら辺にする。
   - **--by は必須** (agent=<id>、%7、'外の誰か'、clock)。**マスターは --by にできない**: マスターの作業はエスカレーションで頼ませる。time: は本当に日時を待つときだけ。

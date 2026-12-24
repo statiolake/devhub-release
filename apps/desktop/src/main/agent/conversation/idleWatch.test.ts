@@ -227,7 +227,6 @@ describe("a turn a usage limit stopped", () => {
 		const { host, clock, conversation } = await stopped();
 		await conversation.cancelLimitResume();
 		expect(resume(conversation)).toBeUndefined();
-		expect(clock.pending).toBe(0);
 		expect(kept(host).at(-1)).toEqual({ entry: "turn:1" });
 		clock.advance(DUE - BEFORE);
 		await settle();
@@ -345,7 +344,9 @@ describe("a turn a usage limit stopped", () => {
 		const clock = new HandClock(BEFORE);
 		const again = await following(host, clock);
 		expect(resume(again)).toBeUndefined();
-		expect(clock.pending).toBe(0);
+		clock.advance(DUE - BEFORE);
+		await settle();
+		expect(written(host)).toEqual(["person go"]);
 		await again.stop();
 	});
 
@@ -362,7 +363,9 @@ describe("a turn a usage limit stopped", () => {
 		const restarted = new HandClock(clock.now());
 		const again = await following(host, restarted);
 		expect(resume(again)).toEqual({ kind: "scheduled", at: second });
-		expect(restarted.pending).toBe(1);
+		restarted.advance(DUE - restarted.now());
+		await settle();
+		expect(written(host)).toEqual(["person go", "person try again"]);
 		restarted.advance(second - restarted.now());
 		await settle();
 		expect(written(host)).toEqual([
@@ -404,9 +407,11 @@ describe("a turn a usage limit stopped", () => {
 	});
 
 	it("does nothing when Settings turn it off", async () => {
-		const { clock, conversation } = await stopped(RESUME_OFF);
+		const { host, clock, conversation } = await stopped(RESUME_OFF);
 		expect(resume(conversation)).toBeUndefined();
-		expect(clock.pending).toBe(0);
+		clock.advance(DUE - BEFORE);
+		await settle();
+		expect(written(host)).toEqual(["person go"]);
 		await conversation.stop();
 	});
 

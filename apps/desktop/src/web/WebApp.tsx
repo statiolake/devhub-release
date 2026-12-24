@@ -9,6 +9,7 @@
  * them.
  */
 
+import { PhoneSheets } from "./PhoneSheets";
 import type { AgentId } from "../model/ids";
 import { agentSurfaceKey } from "../ipc/terminal";
 import { Listeners } from "../model/listeners";
@@ -95,6 +96,7 @@ export function WebApp({
         <AgentsProvider>
           <AgentsDevhubLinks>
             <Layout router={router} signOut={signOut} />
+            <PhoneSheets />
             <Overlays phoneUi={phoneUi} failures={failures} />
           </AgentsDevhubLinks>
         </AgentsProvider>

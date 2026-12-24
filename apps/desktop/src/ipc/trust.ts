@@ -80,11 +80,13 @@ export const trustUnit = kinds("kind", {
 });
 export type TrustUnitWire = Taken<typeof trustUnit>;
 
-/** A value DevHub does not keep or show: an env value or argument that looks like a secret. */
+/** A value DevHub does not keep or show, or not all of it: it is a secret, or one is in it (`model/secretShapes.ts`). */
 const hiddenValue = record({
 	hidden: oneOf(true),
 	/** A salted hash of it, so a changed secret still changes the identity. */
 	hash: text,
+	/** It without the secrets in it, where there is more to it than those. */
+	shown: optional(text),
 });
 export type HiddenValueWire = Taken<typeof hiddenValue>;
 
@@ -119,13 +121,13 @@ export type McpFileWire = Taken<typeof mcpFile>;
 const mcpIdentity = record({
 	transport: oneOf("stdio", "http"),
 	/** stdio: the command as written. */
-	command: optional(text),
+	command: optional(maybeHidden),
 	args: optional(listOf(maybeHidden)),
-	cwd: optional(text),
-	/** Its environment as the configuration gives it, secret-looking values hidden. */
+	cwd: optional(maybeHidden),
+	/** Its environment as the configuration gives it. */
 	env: optional(listOf(record({ name: text, value: maybeHidden }))),
 	/** http: where it connects. */
-	url: optional(text),
+	url: optional(maybeHidden),
 	/** Header names; every header value is hidden. */
 	headers: optional(listOf(record({ name: text, value: hiddenValue }))),
 	/** A well-known package launcher: the package it runs, and what that is. */

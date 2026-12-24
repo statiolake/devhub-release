@@ -34,6 +34,7 @@ import {
 import { ariaKey, type KeyInput } from "../../model/vimKeys";
 import { readKey } from "../monaco/keys";
 import type { Keymap } from "../core/parser";
+import type { KeyedKind } from "../core/personBindings";
 import type { Key } from "../core/types";
 import type { Registry } from "../core/registry";
 
@@ -194,10 +195,10 @@ export function personProblems(registry: Registry): readonly string[] {
   return registry.withBindings(person, taken).problems;
 }
 
-/** The keys that run the action, the motion or the alias `id` in normal mode now, for a hint: none while it has none. */
+/** The keys that run the entry `id` of `kind` in normal mode now, for a hint: none while it has none. */
 export function keysOf(
   registry: Registry,
-  kind: "action" | "motion" | "alias",
+  kind: KeyedKind,
   id: string,
 ): readonly string[] {
   return registry.withBindings(person, taken).keysOf(kind, id);

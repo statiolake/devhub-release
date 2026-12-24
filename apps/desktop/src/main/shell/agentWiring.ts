@@ -16,13 +16,14 @@
  * conversation sends from.
  */
 
+import type { Runs } from "../agent/conversation/conversation.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { SessionId, AgentId, WorkspaceId } from "../../model/ids.js";
 import type { AgentObservation } from "../../model/agentReading.js";
 import type { AgentProfile } from "../../model/agentProfile.js";
 import { type PendingMessage, pendingId } from "../../model/conversation.js";
 import type { BesideAgent, ClaudeRound } from "../agent/claudeBilling.js";
-import type { SdkLaunch } from "../agent/conversation/claude/sdkBackend.js";
+import type { ApiKeyStart } from "../agent/conversation/claude/apiKeyStart.js";
 
 import { readPersonPicture } from "../orchestrator/personPictures.js";
 import { AgentSessions } from "../agent/sessions.js";
@@ -119,8 +120,8 @@ export interface AgentWiringOptions {
 	) => OrchestratorLaunchSkill | undefined;
 	/**
 	 * What the session is for, as `DEVHUB_CONTEXT` (`sessionContext.ts`),
-	 * asked at each launch and restart: the start-time hint the service
-	 * reads where the live state says nothing. Absent or undefined: none.
+	 * asked at each launch and restart: told to the session, and never read
+	 * back. Absent or undefined: none.
 	 */
 	readonly sessionContext?: (agentId: AgentId) => string | undefined;
 	/**
@@ -159,23 +160,26 @@ export interface AgentWiringOptions {
 	 */
 	readonly carriedInto?: (cli: string, session: SessionId) => readonly string[];
 	/**
-	 * Whether a new Claude session of `agentId` starts on the SDK backend
+	 * Whether a start of `agentId`'s CLI is to be on the API key
 	 * (`claudeBilling.ts`): Claude's subscription window is full and the
-	 * order puts the API key next. Asked once, at its launch.
+	 * order puts the API key next. Asked at each start, before its backend.
 	 */
 	readonly startsOnApi?: (agentId: AgentId, profile: string) => boolean;
 	/**
-	 * The SDK backend's launch for a Claude GUI Agent on API billing now
-	 * (`claudeBilling.ts`); undefined: the CLI on the subscription. Asked at
+	 * The API key of a Claude GUI Agent on API billing now, placed on its
+	 * machine (`claudeBilling.ts`); undefined: the subscription. Asked at
 	 * each start of its host's CLI: launch, restart, rewind, wake.
 	 */
-	readonly claudeBackend?: (agentId: AgentId) => Promise<SdkLaunch | undefined>;
+	readonly claudeBackend?: (
+		agentId: AgentId,
+		machine: MachineId,
+	) => Promise<ApiKeyStart | undefined>;
 	/** An Agent's CLI has started as its last start was put together: what it ran on before is over. */
 	readonly claudeStarted?: (agentId: AgentId) => void;
 	/** Why what a Claude Agent runs on may not be asked for more now (`MayWrite`). */
 	readonly claudeMayWrite?: (
 		agentId: AgentId,
-		atRest: boolean,
+		runs: Runs,
 	) => string | undefined;
 	/**
 	 * The Claude account a GUI Agent on this Mac runs on now
@@ -207,7 +211,7 @@ export interface AgentWiringOptions {
 		profile: string,
 	) => Readonly<Record<string, string>> | undefined;
 	/**
-	 * What a side question of a Claude GUI Agent on this Mac is answered on
+	 * What a side question of a Claude GUI Agent is answered on
 	 * (`AgentBilling.claudeBeside`): what the Agent is on now, which stays as
 	 * it is. Rejects, with why, where it may not be used. Absent: the CLI,
 	 * as its profile says.
@@ -215,6 +219,7 @@ export interface AgentWiringOptions {
 	readonly claudeBeside?: (
 		agentId: AgentId,
 		profile: string,
+		machine: MachineId,
 	) => Promise<BesideAgent>;
 	/** Each Claude GUI Agent's reading, as it changes and every round: the billing decides on it. */
 	readonly observeBilling?: (round: ClaudeRound) => void;

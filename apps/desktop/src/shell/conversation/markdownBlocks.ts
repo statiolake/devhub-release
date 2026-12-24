@@ -1,3 +1,9 @@
+import {
+  type Fence,
+  fenceCloses,
+  fenceOpening,
+} from "../../model/markdownCode";
+
 /**
  * Where a streaming answer stops being final.
  *
@@ -14,34 +20,6 @@
  * ended count, because the last line of a delta may still be growing — "```"
  * becomes "``` js" and stops closing anything.
  */
-
-interface Fence {
-  readonly marker: "`" | "~";
-  readonly length: number;
-}
-
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-
-function fenceOpening(line: string): Fence | undefined {
-  const match = FENCE.exec(line);
-  if (!match) return undefined;
-  const run = match[1]!;
-  const marker = run[0] as "`" | "~";
-  // CommonMark: a backtick fence's info string cannot contain a backtick.
-  if (marker === "`" && match[2]!.includes("`")) return undefined;
-  return { marker, length: run.length };
-}
-
-function closes(line: string, open: Fence): boolean {
-  const match = FENCE.exec(line);
-  if (!match) return false;
-  const run = match[1]!;
-  return (
-    run[0] === open.marker &&
-    run.length >= open.length &&
-    match[2]!.trim() === ""
-  );
-}
 
 /** The length of the prefix of `markdown` whose blocks are final. */
 export function settledLength(markdown: string): number {
@@ -69,7 +47,7 @@ export function settledBounds(markdown: string, from = 0): number[] {
     const line = markdown.slice(start, newline);
     const end = newline + 1;
     if (open) {
-      if (closes(line, open)) {
+      if (fenceCloses(line, open)) {
         open = undefined;
         settle(end);
       }

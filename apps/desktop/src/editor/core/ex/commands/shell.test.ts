@@ -135,6 +135,13 @@ describe("expansion", () => {
     expect(
       expandShellPercent("ls %:h", { cwd: "/ws", current: "/ws/a.ts" }),
     ).toMatchObject({ shown: "ls .", paths: ["."] });
+    // every modifier `:e` knows; `:~` too leaves a name `sh` can open
+    expect(
+      expandShellPercent("ls %:. %:~ %:p:. %:h:h", {
+        cwd: "/ws",
+        current: "/ws/src/a.ts",
+      }),
+    ).toMatchObject({ paths: ["src/a.ts", "src/a.ts", "src/a.ts", "."] });
     expect(expandShellPercent("ls \\%", { cwd: "/ws" })).toEqual({
       cmd: "ls %",
       shown: "ls %",
@@ -351,28 +358,28 @@ describe(":r !cmd", () => {
     const { v, sh } = shellVim("|a\nb");
     v.keys(":r !echo x<CR>");
     sh.answer("x\ny\n");
-    v.is("a\n|x\ny\nb");
+    v.is("a\nx\n|y\nb");
     v.keys(":r!echo z<CR>");
     sh.answer("z\n");
-    v.is("a\nx\n|z\ny\nb");
+    v.is("a\nx\ny\n|z\nb");
     v.keys(":0r !echo top<CR>");
     sh.answer("top\n");
-    v.is("|top\na\nx\nz\ny\nb");
+    v.is("|top\na\nx\ny\nz\nb");
   });
 
   it("below the last line", () => {
     const { v, sh } = shellVim("a\n|b");
     v.keys(":r !x<CR>");
     sh.answer("1\n2\n");
-    v.is("a\nb\n|1\n2");
+    v.is("a\nb\n1\n|2");
   });
 
   it("N cursors: one process, inserted at each", () => {
     const { v, sh } = shellVim("|a\nb\n|c");
     v.keys(":r !x<CR>");
     expect(sh.started[0].requests).toHaveLength(1);
-    sh.answer("1\n");
-    v.is("a\n|1\nb\nc\n|1");
+    sh.answer("1\n2\n");
+    v.is("a\n1\n|2\nb\nc\n1\n|2");
   });
 });
 

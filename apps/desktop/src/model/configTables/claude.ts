@@ -1,3 +1,4 @@
+import { firstTwice } from "../twice.js";
 import {
   DEFAULT_API_KEY,
   MIGRATE_SECRETS,
@@ -18,28 +19,28 @@ const NOT_TAKEN = "invalid_claude";
 
 /** The refusal of a list that has one of its entries twice. */
 function twice(values: readonly string[]): ValueRefusal | undefined {
-  return new Set(values).size === values.length
+  return firstTwice(values, (one) => one) === undefined
     ? undefined
     : { code: NOT_TAKEN };
 }
 
 /**
- * `[claude]`: which backend Claude Agents run on — the subscription's CLI,
- * or the Agent SDK with the API key while the subscription is out
- * (`main/agent/claudeBilling.ts`, `docs/claude-billing.md`). Off by default.
- * The key itself is never in the settings: they name it by a secret
- * reference (`api_keys`, `model/secretRef.ts`); main resolves it at the SDK
- * backend's start and hands it over in a file the backend reads and deletes,
- * into the SDK's `env` option as `ANTHROPIC_API_KEY`, nowhere else.
+ * `[claude]`: what Claude Agents' CLIs are billed to — the subscription, or
+ * the API key while the subscription is out (`main/agent/claudeBilling.ts`,
+ * `docs/claude-billing.md`). Off by default. The key itself is never in the
+ * settings: they name it by a secret reference (`api_keys`,
+ * `model/secretRef.ts`); main resolves it at each start of a CLI on it and
+ * hands it over in a file on the Agent's machine that the start reads into
+ * `ANTHROPIC_API_KEY` and deletes, nowhere else.
  */
 export const CLAUDE = {
   name: "claude",
   docs: "docs/claude-billing.md",
-  note: `ここにキーは書かない: ここに書くのはキーの参照（api_keys。DevHub の保存先 — macOS ではキーチェーン、ほかでは 0600 のファイル — に DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）。使う順は、まずサブスクリプション、DevHub が数えた支出が月の上限より下なら API キー（Agent SDK のバックエンド。プランの月の API クレジットで払える）、次にプランの追加の使用量、それから再び API キー。キーの作り方: サードパーティのアプリに API キーを渡す OAuth や CLI の道はない（Claude Code 自身の Console へのログインは Claude Code の中だけのもので、使い回せない）ので、マスターが Claude Console で作る。まず claude.ai でプランに Console の組織を結びつけ（Settings > Billing > API credits）、月のクレジットがそこに入るようにする。API キー: その組織で Console > Settings > API keys（platform.claude.com/settings/keys）。それからマスターが DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で Claude の API キーとして登録する（api_keys が空なら、DevHub がそのとき api_keys = ["devhub://local/anthropic-api-key"] を書く）。値は表示しない。`,
+  note: `ここにキーは書かない: ここに書くのはキーの参照（api_keys。DevHub の保存先 — macOS ではキーチェーン、ほかでは 0600 のファイル — に DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）。使う順は、まずサブスクリプション、DevHub が数えた支出が月の上限より下なら API キー（同じ CLI に ANTHROPIC_API_KEY で渡す。プランの月の API クレジットで払える）、次にプランの追加の使用量、それから再び API キー。キーの作り方: サードパーティのアプリに API キーを渡す OAuth や CLI の道はない（Claude Code 自身の Console へのログインは Claude Code の中だけのもので、使い回せない）ので、マスターが Claude Console で作る。まず claude.ai でプランに Console の組織を結びつけ（Settings > Billing > API credits）、月のクレジットがそこに入るようにする。API キー: その組織で Console > Settings > API keys（platform.claude.com/settings/keys）。それからマスターが DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で Claude の API キーとして登録する（api_keys が空なら、DevHub がそのとき api_keys = ["devhub://local/anthropic-api-key"] を書く）。値は表示しない。`,
   keys: {
     /**
-     * Run a Claude Agent on its Agent SDK backend with the API key while the
-     * subscription's window is full, and back on the CLI once it resets
+     * Run a Claude Agent's CLI on the API key while the subscription's
+     * window is full, and back on the subscription once it resets
      * (`docs/claude-billing.md`).
      */
     api_switch: setting(
@@ -47,11 +48,11 @@ export const CLAUDE = {
       {
         default: false,
         means:
-          "Claude の 5 時間枠か週間枠がいっぱいの間（やエージェントが上限で止まったとき）、このマシンの Claude GUI エージェントを、番と番の間に同じセッションのまま、API キーで Agent SDK のバックエンドで動かす。枠がリセットされたら idle のときに CLI とサブスクリプションに戻る。その間に始まる新しい Claude のセッションは SDK で始まる。エージェントには API の印が出る。api_keys にキーが要る。",
+          "Claude の 5 時間枠か週間枠がいっぱいの間（やエージェントが上限で止まったとき）、Claude GUI エージェント（SSH ホスト上のものも）を、番と番の間に同じセッションのまま、API キーで動かす。枠がリセットされたら idle のときにサブスクリプションに戻る。その間に始まる新しい Claude のセッションは API キーで始まる。エージェントには API の印が出る。api_keys にキーが要る。",
         example: true,
         row: {
           label: "サブスクリプションが上限のとき API キーを使う",
-          help: "SSH ホスト上のエージェントは切り替えない。",
+          help: "SSH ホスト上のエージェントも、このマシンと同じアカウントにサインインしているものとして切り替える。",
         },
       },
     ),
@@ -65,7 +66,7 @@ export const CLAUDE = {
       {
         default: "ask",
         means:
-          "api_switch がオンでキーが指定されているときに、Claude の 5 時間枠を使い切って止まったらどうするか。ask: 止まったエージェントに「API で続ける」（すべてをすぐ API キーに切り替えて続ける）と「待つ」（リセットを待つ）を出し、通知はまとめて 1 つ。答えがなければリセットで消え、サブスクリプションでの再開はいつもどおり続く。auto: すぐ切り替える。never: いつも待つ。週間枠は、これによらず api_switch_weekly_percent でひとりでに切り替わる。",
+          "api_switch がオンでキーが指定されているときに、Claude の 5 時間枠を使い切って止まったらどうするか。「API で続ける」はすべてをすぐ API キーに切り替えて続け、通知はまとめて 1 つ。週間枠は、これによらず api_switch_weekly_percent でひとりでに切り替わる。",
         example: "auto",
         row: {
           label: "5 時間枠を使い切ったとき",
@@ -85,13 +86,12 @@ export const CLAUDE = {
         default: 100,
         refused: NOT_TAKEN,
         means:
-          "api_switch がオンのとき、Claude のエージェントが API キーに切り替わる週間枠の使用量。5 時間枠は使い切ったとき（100）だけ切り替わる。下げると、週間枠の一部を自分の対話の作業に残せる。週間枠がこれを下回り（5 時間枠が 100 未満）になったら、idle のときに戻る。100: 週間枠を使い切ったときだけ。",
+          "api_switch がオンのとき、Claude のエージェントが API キーに切り替わる週間枠の使用量。下げると、週間枠の一部を自分の対話の作業に残せる。週間枠がこれを下回り（5 時間枠が 100 未満）になったら、idle のときに戻る。",
         example: 80,
         row: {
+          unit: "%",
           label: "週間の切り替え点",
-          name: "週間の切り替え点（パーセント）",
           help: "5 時間枠は使い切ったときだけ移す。",
-          refused: () => "1 から 100 までの整数にしてください。",
         },
       },
     ),
@@ -101,7 +101,7 @@ export const CLAUDE = {
       {
         default: true,
         means:
-          "今月 DevHub が数えた API の支出が api_monthly_limit_usd より下なら、プランの追加の使用量より先に API キーを使う。false: 追加の使用量が先で、それがオフか使い切ったら API キー（やはり上限より下のときだけ）。",
+          "プランの追加の使用量より先に API キーを使う。どちらが先でも、API キーは今月 DevHub が数えた API の支出が api_monthly_limit_usd より下のときだけ。",
         example: true,
         row: {
           label: "Extra usage より先に API クレジットを使う",
@@ -121,14 +121,12 @@ export const CLAUDE = {
         default: 0,
         refused: NOT_TAKEN,
         means:
-          "DevHub が数えた API の支出の月の上限: DevHub 自身のエージェントがこの暦月（UTC）に API バックエンドで行った要求を定価で数える。数えるのは DevHub 自身のキーの使用だけで、ほかでの使用は数えない。0: api_switch がオンでキーがあっても、DevHub は Claude を API で動かさない。0 より大きければ、数えた支出がそれより下で、API がクレジットの残高不足を返していない間だけ API キーを選ぶ（週の切り替え、5 時間の auto と ask、新しいセッション）。DevHub の価格表に価格のないモデルの要求は、表で最も高い価格で数える。上限に達すると、API のエージェントは idle のときにサブスクリプションに戻り、通知は 1 つ。プランのクレジットか予算の許す値にする。何も仮定しない。",
-        typeNote: "（米ドル）",
+          "DevHub が数えた API の支出の月の上限: DevHub 自身のエージェントがこの暦月（UTC）に API バックエンドで行った要求を定価で数える。数えた支出がこれより下で、API がクレジットの残高不足を返していない間だけ API キーを選ぶ（週の切り替え、5 時間の auto と ask、新しいセッション）。DevHub の価格表に価格のないモデルの要求は、表で最も高い価格で数える。上限に達すると、API のエージェントは idle のときにサブスクリプションに戻り、通知は 1 つ。プランのクレジットか予算の許す値にする。何も仮定しない。",
         example: 50,
         row: {
+          unit: "米ドル",
           label: "月間の API 上限",
-          help: "米ドル。DevHub での使用分だけを数える。",
-          refused: () =>
-            "0 以上の数にしてください（0 なら API を使いません）。",
+          help: "DevHub での使用分だけを数える。0 なら、ほかの設定によらず API を使わない。",
         },
       },
     ),
@@ -149,7 +147,6 @@ export const CLAUDE = {
           "`claude` の種類のエージェントプロファイルの ID のリスト（同じ ID は 1 回だけ）",
         rule: twice,
         means: `複数の Claude のサブスクリプション。1 つにつき 1 プロファイル（それぞれの CLAUDE_CONFIG_DIR でサインイン済み）を、使う順に。このマシンの GUI エージェントのアカウントが尽きたら（枠が切り替えの点に達したか、番が上限で止まった）、エージェントは番と番の間に同じ会話のまま、余裕のある次のアカウントで続ける: セッションファイルをそのアカウントの設定フォルダに写し、CLI が再開する。すべてのアカウントが尽きてはじめて api_switch（API キー）かリセット待ちになる。切り替えのたびに通知 1 つとログ 1 行。空か 1 アカウント: アカウント間で切り替えない。各 id は kind claude のエージェントプロファイル。例: ["claude", "claude-b"] と、env で CLAUDE_CONFIG_DIR を自分のフォルダ（絶対パス）にした 2 つ目のプロファイル。docs/multi-account.md を参照。`,
-        typeNote: "（kind claude のエージェントプロファイルの id）",
         example: ["claude"],
       },
     ),
@@ -170,8 +167,7 @@ export const CLAUDE = {
           index: Number(path[path.length - 1]),
         }),
         rule: twice,
-        means: `API バックエンドの API キーを、シークレットの参照で、使う順に（1 つのキーは 1 つだけの並び）。devhub://<名前空間>/<名前> は DevHub の保存先（DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）、op://… は 1Password（この起動で読むのに失敗するまでは使えるキーと見なす）。Agent SDK のバックエンドを始めるたびに DevHub が値を読み、ブリッジが読んで消すファイルで渡す。SDK の env オプション（ANTHROPIC_API_KEY）にだけ入る。使っているキーを API がクレジット不足で断ったら、API のエージェントは次のキーで続ける。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: キーなし、API では動かさない。`,
-        typeNote: "（シークレットの参照）",
+        means: `API バックエンドの API キー（1 つのキーは 1 つだけの並び）。devhub://<名前空間>/<名前> は DevHub の保存先（DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録したもの）、op://… は 1Password（この起動で読むのに失敗するまでは使えるキーと見なす）。API キーで CLI を始めるたびに DevHub が値を読み、エージェントのマシンに置いたファイルで渡す。起動のときに読まれて消え、CLI の ANTHROPIC_API_KEY にだけ入る。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: キーなし、API では動かさない。`,
         example: [
           "devhub://work/anthropic-api-key",
           "devhub://local/anthropic-api-key.personal",

@@ -18,6 +18,7 @@
 
 import { sharedEnds } from "./lineDiff.js";
 import { parseTomlValue } from "./tomlSource.js";
+import { entryName } from "./tomlPath.js";
 import {
   isTable,
   isTableList,
@@ -39,21 +40,16 @@ export interface SettingChange {
 }
 
 /**
- * What names each element of an array of tables: its `id`, else its `name`,
- * when every element has one of its own; else its place in the array.
+ * What names each element of an array of tables: its own name (`entryName`),
+ * when every element has one no other has; else its place in the array.
  */
 function elementNames(
   elements: readonly Record<string, TomlValue>[],
 ): string[] {
-  for (const field of ["id", "name"]) {
-    const names = elements.map((element) => element[field]);
-    if (
-      names.every((name) => typeof name === "string" && name !== "") &&
-      new Set(names).size === names.length
-    )
-      return names as string[];
-  }
-  return elements.map((_, index) => String(index));
+  const names = elements.map((element) => entryName(element) ?? "");
+  return !names.includes("") && new Set(names).size === names.length
+    ? names
+    : elements.map((_, index) => String(index));
 }
 
 /**

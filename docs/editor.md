@@ -2144,7 +2144,7 @@ stdin })`. `ExecRequest` already carries `stdin` and `cancel`:
   - `:!cmd` runs without a terminal and shows its output in the `:!`
     output buffer ([Command output](#command-output)), which is what
     Neovim's GUIs do. Interactive programs belong in the terminal.
-  - `%` / `%:p` / `%:h` / `%:t` / `%:r` / `%:e`, `!` (the previous
+  - `%` with a file name's modifiers (below), `!` (the previous
     command) and `\%` `\!` work, `%` always one word: a file's name (`[slug].tsx`, `a b.ts`, `$(x).ts`) is
     given to the command in a variable of the shell and never read as shell
     text, with quotes around the `%` or none.
@@ -2152,7 +2152,8 @@ stdin })`. `ExecRequest` already carries `stdin` and `cancel`:
     changes nothing.
 - **File names**: relative to the Workspace's folder (Vim's cwd). `/…` is
   absolute on the Workspace's machine, `~` is that machine's home
-  (`runtime.home()`), and `%` takes modifiers. `:e` of a path that does not
+  (`runtime.home()`), and `%` takes Vim's
+  modifiers (`:p :. :~ :h :t :r :e`, one after another). `:e` of a path that does not
   exist opens a new buffer for that path. Tab completion lists the typed
   directory (`runtime.readdir`).
 - **Closing with unsaved buffers.** A pane or a tab closed by the person's
@@ -2291,10 +2292,13 @@ The Editor opens large files as VS Code does:
   go back across it. A modified buffer always takes the least edits, so its
   changes stay one `u` away. `:r` that takes a buffer past the threshold makes a
   new model too, modified until written; its undo starts there (the message says
-  so). The status bar says **Large File**, its tooltip what is off; a fold
+  so). The status bar says 大きなファイル, its tooltip what is off; a fold
   command finds no fold (`E490`). Long lines are tokenized up to Monaco's
   `maxTokenizationLineLength` (20,000) and drawn up to its
   `stopRenderingLineAfter` (10,000), as they are by default.
+- **Invisible characters** are marked in a text of up to `SCAN_MAX_LINES`
+  (100,000; `monaco/invisibles.ts`); past it, while a setting asks for
+  the marks, the same word of the status bar says they are off.
 - **Wrapping**: by the DOM's measure (`"advanced"`) for a model of up to
   2,000 lines and 256 KB, by character count (`"simple"`, VS Code's
   default) past that (`wrappingFor`, `monaco/options.ts`). A reload or `:r`

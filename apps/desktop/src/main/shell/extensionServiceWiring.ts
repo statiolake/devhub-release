@@ -163,11 +163,10 @@ export function wireExtensionServices(
 		places: (workspaceId) => extensionWorkspaces.places(workspaceId),
 		theme: () => themePublicationIfInstalled()?.current(),
 		font: () => windowLook.editorFont(),
-		nameOf: (repository) =>
+		extension: (repository) =>
 			extensions.running
 				.config()
-				.extensions.find((one) => one.repository === repository)?.manifest
-				.name ?? repository,
+				.extensions.find((one) => one.repository === repository),
 		showPage: (workspaceId, repository) =>
 			pagesShown.pageShown(parseWorkspaceId(workspaceId), repository),
 		// What an extension says is an event of its own: drawn, and gone

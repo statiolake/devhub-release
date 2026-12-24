@@ -20,7 +20,12 @@ import {
   type WorkspaceSide,
 } from "../../model/workspaceFile.js";
 import type { TerminalRunArgs } from "../../ipc/extensionBroker.js";
-import { capabilityRefusal, read, refused, type Caller } from "./access.js";
+import {
+  capabilityRefusal,
+  refused,
+  type Caller,
+} from "../../ipc/extensionAccess.js";
+import { read } from "./access.js";
 import type { ServicesBroker } from "./services.js";
 
 type ProgramsBroker = Pick<
@@ -123,12 +128,11 @@ export async function terminalRunArgs(
 }
 
 /**
- * Throws the refusal when `caller` may not run this `pane` line: `layout`
- * arranges the panes of the part's own Workspace (a `ui` part's: the one on
- * screen); another Workspace, and the questions of the whole window, need
- * `workspaces`, and what starts a program needs `terminal`, in the place it
- * may start one. What the line would do is main's to read (`ext/paneLine`);
- * one that does not read is main's to refuse.
+ * Throws the refusal when `caller` may not start what this `pane` line
+ * would: that needs `terminal`, in the place the part may start a program.
+ * What the line would do is main's to read (`ext/paneLine`), and which
+ * Workspace it may be about main's to judge as it answers the member; one
+ * that does not read is main's to refuse.
  */
 export async function authorizePaneLine(
   broker: ProgramsBroker,
@@ -136,14 +140,8 @@ export async function authorizePaneLine(
   words: readonly string[],
 ): Promise<void> {
   const line = await broker.paneLine(words);
-  if (line === null) return;
+  if (line === null || line.starts === null) return;
   const workspace = line.workspace ?? caller.workspace;
-  if (
-    (line.workspace !== null && line.workspace !== caller.workspace) ||
-    (line.wholeWindow && caller.workspace !== null)
-  )
-    broker.authorize(caller, "workspaces.get");
-  if (line.starts === null) return;
   broker.authorize(caller, "workspace.terminal.run");
   // A `ui` part's alone names none: it is this Mac's.
   if (workspace === null) return;

@@ -5,6 +5,7 @@
  * answers first; or gone with its page, unanswered.
  */
 
+import { keeps } from "../../model/browserContainer.js";
 import { Listeners } from "../../model/listeners.js";
 import type { AuditLog } from "./audit.js";
 import {
@@ -12,6 +13,7 @@ import {
 	dialogAnswerWords,
 	dialogAuditTarget,
 	dialogBlocks,
+	MAY_LEAVE_MS,
 	dialogSite,
 	pageDialogType,
 	type DialogAnswerer,
@@ -41,12 +43,6 @@ export interface HeldDialogsPorts extends PageDialogPorts {
 	/** A dialog came or went: the pane draws it. */
 	changed(): void;
 }
-
-/**
- * How long a 離れる answer lets a page's next ask to stay go unheeded: the
- * leave repeated, or made again by whoever answered.
- */
-const LEAVE_MS = 60_000;
 
 /** A dialog a tab's page holds open, and how it is answered or let go. */
 interface OpenDialog {
@@ -146,9 +142,10 @@ export class HeldDialogs {
 				const agentId = this.ports.agentOf(tab);
 				if (agentId !== undefined)
 					this.ports.audit.record({
-						agentId,
+						by: { kind: "agent", agentId },
 						road: "page",
 						tab: tab.id,
+						kept: keeps(tab.container),
 						url: tab.contents.getURL(),
 						action: "dialog",
 						target: `${pageDialogType(info.dialogType)} ${String(info.messageText ?? "")}`,
@@ -267,7 +264,7 @@ export class HeldDialogs {
 		this.leaving.add(tab);
 		setTimeout(() => {
 			this.leaving.delete(tab);
-		}, LEAVE_MS).unref?.();
+		}, MAY_LEAVE_MS).unref?.();
 	}
 
 	/** A dialog held for `tab`: asked of the person, logged, heard by the Agent's roads. */
@@ -300,9 +297,10 @@ export class HeldDialogs {
 		});
 		if (agentId !== undefined)
 			this.ports.audit.record({
-				agentId,
+				by: { kind: "agent", agentId },
 				road: "page",
 				tab: tab.id,
+				kept: keeps(tab.container),
 				url: tab.contents.getURL(),
 				action: "dialog",
 				target: dialogAuditTarget(dialog),
@@ -335,9 +333,10 @@ export class HeldDialogs {
 			dialog.agentId ?? (by.kind === "agent" ? by.agentId : undefined);
 		if (agentId !== undefined)
 			this.ports.audit.record({
-				agentId,
+				by: { kind: "agent", agentId },
 				road: by.kind === "agent" ? by.road : "page",
 				tab: tab.id,
+				kept: keeps(tab.container),
 				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
 				action: "handle-dialog",
 				target: dialogAuditTarget(dialog),
@@ -357,9 +356,10 @@ export class HeldDialogs {
 		open.withdraw();
 		if (open.dialog.agentId !== undefined)
 			this.ports.audit.record({
-				agentId: open.dialog.agentId,
+				by: { kind: "agent", agentId: open.dialog.agentId },
 				road: "page",
 				tab: tab.id,
+				kept: keeps(tab.container),
 				action: "dialog-gone",
 				target: dialogAuditTarget(open.dialog),
 				outcome: "ok",

@@ -51,4 +51,12 @@ describe("a question asked of the trust", () => {
 				);
 		}
 	});
+
+	it("does not run a program whose path climbs above the root, whatever is answered", async () => {
+		const [there, climbs] = await whyNotRun(["/a/../b", "/a/../../b"], () =>
+			Promise.resolve([undefined, undefined]),
+		);
+		expect(there).toBeUndefined();
+		expect(climbs).toContain("ルート（/）より上");
+	});
 });

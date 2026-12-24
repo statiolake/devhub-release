@@ -16,6 +16,7 @@ import {
 import type { StatusItem } from "../statusBar/registry";
 import { runCommandLine } from "../window/runCommandLine";
 import type { UsageLimitsWire } from "../../ipc/usageLimits";
+import { usageShareWords } from "../../model/usage";
 import { planWindowWords } from "../../model/usageClis";
 
 /**
@@ -36,7 +37,7 @@ export function autoSavingWords(
     .find((one) => one.cli === auto.cli)
     ?.windows?.find((one) => one.window === auto.window)?.usedPercent;
   const threshold = `${String(auto.threshold)}% 以上`;
-  return `自動で Saving: ${planWindowWords(auto)}が ${used === undefined ? threshold : `${String(Math.round(used))}%（${threshold}）`}。${resets}に Full に戻る。`;
+  return `自動で Saving: ${planWindowWords(auto)}が ${used === undefined ? threshold : `${usageShareWords(used)}（${threshold}）`}。${resets}に Full に戻る。`;
 }
 
 /**
@@ -69,7 +70,7 @@ export function useModeStatus(
   board: OrchestratorBoardWire,
   limits: UsageLimitsWire,
 ): StatusItem {
-  const current: OrchestratorMode = board.mode ?? "off";
+  const current: OrchestratorMode = board.mode;
   const mode = modeWords(current);
   const auto = autoSavingWords(board.autoSaving, limits);
   const night = autoOffWords(board.autoOff);

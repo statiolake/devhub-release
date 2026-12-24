@@ -1,8 +1,8 @@
 /**
  * A pane's handle (`docs/design-language.md`, "Panes, the gap, focus, the
  * handle"): what the pointer drags to re-lay the panes, with zoom and
- * close. One element in two sizes at the card's top right, taking no
- * height: at rest a small translucent mark, and only when the pane has
+ * close. One element in two sizes on the gap over the card's top right,
+ * taking no height: at rest a small translucent mark, and only when the pane has
  * state (a stack, a shared page, a zoom), which takes no press; once the
  * pointer rests in the gap at that corner (`handleZone.ts`), or with the
  * keys on one of its buttons, the handle itself. It widens leftward; its
@@ -16,6 +16,7 @@
 
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { PageLook } from "../../model/pageKinds";
+import { GripGlyph } from "../components/GripGlyph";
 import { Glyph } from "../components/sidebar/icons";
 import { openRowMenu, type RowMenuItem } from "../components/sidebar/rowMenu";
 
@@ -35,16 +36,6 @@ function Icon({ children }: { readonly children: ReactNode }) {
   );
 }
 
-const GRIP = (
-  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-    <circle cx="6" cy="4" r="1.1" />
-    <circle cx="10" cy="4" r="1.1" />
-    <circle cx="6" cy="8" r="1.1" />
-    <circle cx="10" cy="8" r="1.1" />
-    <circle cx="6" cy="12" r="1.1" />
-    <circle cx="10" cy="12" r="1.1" />
-  </svg>
-);
 const LAYERS = (
   <Icon>
     <path d="M8 2.5 2.5 5.5 8 8.5l5.5-3z" />
@@ -156,7 +147,7 @@ export function HandleGrip({
       style={style}
       aria-hidden="true"
     >
-      {GRIP}
+      <GripGlyph />
     </span>
   );
 }
@@ -277,7 +268,7 @@ export function PaneHandle({
           title={bound ? "ドラッグして 2 つとも移動" : "ドラッグして移動"}
           onPointerDown={onGrip}
         >
-          {GRIP}
+          <GripGlyph />
         </span>
       )}
       {stack ? (

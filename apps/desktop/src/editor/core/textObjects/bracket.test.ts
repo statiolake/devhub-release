@@ -33,8 +33,20 @@ describe("i( a( and b", () => {
     vim("(a (b) |c)").keys("di(").is("(|)");
   });
 
-  it("skips brackets in strings", () => {
-    vim('f("a)", |b)').keys("di(").is("f(|)");
+  it("counts brackets in quotes, as Vim does, whatever the quotes", () => {
+    expect(vim('f("a)", |b)').keys("di(").engine.lastFailed).toBe(true);
+    vim('f(")|", b)').keys("di(").is('f(")|", b)');
+    vim("f('(', |x)").keys("di(").is("f('(|)");
+    vim('say " (|a b)').keys("di(").is('say " (|)');
+  });
+
+  it("does not count a bracket after a backslash", () => {
+    vim("(|a \\\\) b)").keys("di(").is("(|)");
+    vim("(x \\\\(a |b)").keys("di(").is("(|)");
+    vim("|\\\\(a (b)\\\\)").keys("di(").is("\\\\(a (|)\\\\)");
+    // two backslashes are one, and escape nothing
+    vim("(|a \\\\\\\\) b)").keys("di(").is("(|) b)");
+    vim("<x \\\\> |y>").keys("di<lt>").is("<|>");
   });
 
   it("fails where there is no pair", () => {

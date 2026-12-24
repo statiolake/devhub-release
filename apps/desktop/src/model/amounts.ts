@@ -3,7 +3,7 @@
  * the same figure reads the same wherever it is (`docs/ui-glossary.md`). A
  * moment, and how long ago one was, are `clockTime.ts`'s. An interval the
  * person writes (`90s`, `1h30m`) is not one of these: it is a setting's
- * notation, read back as it is written (`formatInterval`, `everyWords`).
+ * notation, read back as it is written (`formatInterval`).
  */
 
 /**

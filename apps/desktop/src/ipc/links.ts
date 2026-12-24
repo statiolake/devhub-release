@@ -128,7 +128,7 @@ export const LINK_CALLS = family("links", {
 		heard: takes(["path", absolutePath], ["range", optional(fileRange)]),
 		phone: "acts",
 	}),
-	/** The open Agent running `session` (an id or a 4+ prefix), or `null`. */
+	/** The open Agent running `session` (`onlyNamed`), or `null`. */
 	devhubSessionAgent: call<(session: string) => string | null>({
 		heard: takes(["session", text]),
 		phone: "reads",

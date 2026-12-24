@@ -18,6 +18,7 @@
  * "Terminal programs".
  */
 
+import { ANSI_COLOURS } from "./themes/color.js";
 import { join } from "node:path";
 import type { ProfileLocations } from "./profile.js";
 import { hexOf, over, parseCssColor } from "./themes/color.js";
@@ -96,7 +97,7 @@ function publishedColorsOf(theme: Theme): PublishedThemeColors {
       opaqueHex(theme.selectionBackground, background) ?? foreground,
     ...(selectionForeground === undefined ? {} : { selectionForeground }),
     ansi: Array.from(
-      { length: 16 },
+      { length: ANSI_COLOURS },
       (_, index) =>
         opaqueHex(theme.palette[index] ?? "", background) ?? foreground,
     ),

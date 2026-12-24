@@ -6,6 +6,7 @@
  * is asked on the way are said here side by side, for each vendor.
  */
 
+import { COMMAND_ENVIRONMENT_SCRIPT } from "../agent/conversation/codex/commandEnvironment.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
 import {
@@ -23,9 +24,9 @@ import { workspaceLocation } from "../../model/location.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 import { type MachineId, THIS_MACHINE } from "../../model/machineId.js";
 import { guiAgentInstructions } from "../agent/conversation/linkInstructions.js";
-import { CLAUDE_BARE_FLAGS } from "../agent/conversation/bare.js";
+import { CLAUDE_BARE_FLAGS } from "../agent/conversation/claude/bare.js";
 import { hostOn } from "../agent/conversation/conversationHost.js";
-import { SDK_SCRIPT } from "../agent/conversation/claude/sdkBackend.js";
+import { withSecretReader } from "../secrets/secretLaunch.js";
 import {
 	CLAUDE_STRUCTURED_FLAGS,
 	SCHEDULE_TOOLS,
@@ -67,7 +68,14 @@ const SESSION = sessionId("0199a213-81c0-7800-8aa1-bbab2a035a53");
 /** What is long and said elsewhere, by a name. */
 const NAMED: readonly (readonly [string, string])[] = [
 	[HOST_SCRIPT, "<host>"],
-	[SDK_SCRIPT, "<sdk>"],
+	[COMMAND_ENVIRONMENT_SCRIPT, "<told to its commands>"],
+	...(["agent", "aside"] as const).map(
+		(slot) =>
+			[
+				withSecretReader([], { ANTHROPIC_API_KEY: `/keys/${slot}` })[2]!,
+				`<key ${slot}>`,
+			] as const,
+	),
 	[CLAUDE_STRUCTURED_FLAGS.join(" "), "<structured>"],
 	[CLAUDE_BARE_FLAGS.join(" "), "<bare>"],
 	[`--disallowedTools ${SCHEDULE_TOOLS.join(" ")}`, "<no schedules>"],
@@ -105,7 +113,7 @@ function argvOf(stdin: string): string[] {
 }
 
 function profile(
-	{ kind, bare, shell, plainKey, holdsOwn }: With,
+	{ kind, bare, shell, plainKey, sandbox }: With,
 	id = "own",
 ): AgentProfile {
 	return AgentProfile.create(
@@ -115,7 +123,7 @@ function profile(
 		`/bin/${id}-${kind}`,
 		[
 			...(kind === "claude" || kind === "codex" ? ["--model", "m"] : []),
-			...(holdsOwn === undefined ? [] : ["-c", "sandbox_mode=workspace-write"]),
+			...(sandbox === undefined ? [] : ["-c", `sandbox_mode=${sandbox}`]),
 		],
 		new Map([
 			["OF", id],
@@ -140,6 +148,8 @@ interface With {
 	readonly machine?: MachineId;
 	/** The profile gives a key as plain text. */
 	readonly plainKey?: boolean;
+	/** The `sandbox_mode` a Codex's arguments name. */
+	readonly sandbox?: string;
 	/** A server the person left out of the project's. */
 	readonly leftOut?: boolean;
 	/** The Claude account it is moved to, and that it is on an API key. */
@@ -202,9 +212,12 @@ function agent(on: With) {
 		}) => {
 			const name = request.argv[3];
 			const asked = request.stdin?.toString() ?? "";
-			if (asked.includes("permissionProfile/list")) {
+			if (asked.includes("config/read")) {
+				const profiles = asked.includes("permissionProfile/list");
 				const trusted = request.argv.some((arg) => arg.startsWith("projects="));
-				did.push(`asks Codex${trusted ? ", trusted" : ""}`);
+				did.push(
+					`asks Codex${profiles ? "" : " its sandbox"}${trusted ? ", trusted" : ""}`,
+				);
 				return answer(
 					[
 						{
@@ -218,9 +231,16 @@ function agent(on: With) {
 								},
 							},
 						},
-						on.holdsOwn?.profiles === true
-							? { id: 3, result: { data: [{ id: "devhub" }] } }
-							: { id: 3, error: { code: -32600, message: "unknown variant" } },
+						...(!profiles
+							? []
+							: on.holdsOwn?.profiles === true
+								? [{ id: 3, result: { data: [{ id: "devhub" }] } }]
+								: [
+										{
+											id: 3,
+											error: { code: -32600, message: "unknown variant" },
+										},
+									]),
 					]
 						.map((one) => `${JSON.stringify(one)}\n`)
 						.join(""),
@@ -267,15 +287,8 @@ function agent(on: With) {
 		keepOut: [],
 		projectRoot: ROOT,
 	};
-	const sdk = (slot: string) =>
-		api
-			? {
-					electron: "/devhub",
-					script: "/bridge.js",
-					keyFile: `/keys/${slot}`,
-					fallback: "/fallback",
-				}
-			: undefined;
+	const apiKey = (slot: string) =>
+		api ? { keyFile: `/keys/${slot}` } : undefined;
 	const accountEnv = () =>
 		account === undefined
 			? undefined
@@ -310,13 +323,14 @@ function agent(on: With) {
 		},
 		claudeBackend: async () => {
 			did.push("backend");
-			return sdk("agent");
+			return apiKey("agent");
 		},
 		claudeBeside: async () => {
 			did.push("beside what it is on");
 			return {
-				env: accountEnv(),
-				sdk: sdk("aside"),
+				// The accounts are this Mac's (`AgentBilling.claudeBeside`).
+				env: local ? accountEnv() : undefined,
+				apiKey: apiKey("aside"),
 				ended: async () => {
 					did.push("ended");
 				},
@@ -398,10 +412,10 @@ function agent(on: With) {
 			await wiring.conversations.of(AGENT);
 			return services!.asides;
 		},
-		/** Whether its adapter is to greet a Codex with DevHub's permission profile. */
-		profiles: async () => {
+		/** What its adapter is told of a Codex as it opens. */
+		codex: async () => {
 			await wiring.conversations.of(AGENT);
-			return (await services!.prepareHost()).codex?.profiles;
+			return (await services!.prepareHost()).codex;
 		},
 		/** What was done since the last look. */
 		did: () => did.splice(0),
@@ -481,6 +495,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		restart: [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"in place",
@@ -488,6 +503,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"on a session": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for 0199a213-81c0-7800-8aa1-bbab2a035a53",
 			"backend",
 			"in place",
@@ -495,6 +511,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"another profile": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of other for a new session",
 			"backend",
 			"respawn agent-host",
@@ -504,6 +521,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		"an earlier DevHub's host": [
 			"trust",
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -512,6 +530,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"asleep in a host in its place": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -541,6 +560,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		restart: [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"in place",
@@ -548,6 +568,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"on a session": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for 0199a213-81c0-7800-8aa1-bbab2a035a53",
 			"backend",
 			"in place",
@@ -555,6 +576,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"another account": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -563,6 +585,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"another profile": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of other for a new session",
 			"backend",
 			"respawn agent-host",
@@ -572,6 +595,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		"an earlier DevHub's host": [
 			"trust",
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -580,6 +604,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"asleep in a host in its place": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -608,6 +633,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		restart: [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"in place",
@@ -615,6 +641,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"on a session": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for 0199a213-81c0-7800-8aa1-bbab2a035a53",
 			"backend",
 			"in place",
@@ -622,6 +649,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"another profile": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of other for a new session",
 			"backend",
 			"respawn agent-host",
@@ -630,6 +658,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"an earlier DevHub's host": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -638,6 +667,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 		],
 		"asleep in a host in its place": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -662,42 +692,47 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 			"account of own for a new session",
 			"backend",
 			"spawn agent-host",
-			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <sdk> devhub-agent-sdk /devhub /bridge.js file /keys/agent /bin/own-claude /fallback --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 			"env <reads its secrets> CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own DEVHUB_CONTEXT=context OF=own SSH_AUTH_SOCK=/devhub.sock",
 		],
 		restart: [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"in place",
-			"argv /bin/sh -c <sdk> devhub-agent-sdk /devhub /bridge.js file /keys/agent /bin/own-claude /fallback --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 		],
 		"on a session": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for 0199a213-81c0-7800-8aa1-bbab2a035a53",
 			"backend",
 			"in place",
-			"argv /bin/sh -c <sdk> devhub-agent-sdk /devhub /bridge.js file /keys/agent /bin/own-claude /fallback --model m --add-dir=/skills --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 <structured> <no schedules> --append-system-prompt <instructions>",
 		],
 		"another profile": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of other for a new session",
 			"backend",
 			"respawn agent-host",
-			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <sdk> devhub-agent-sdk /devhub /bridge.js file /keys/agent /bin/other-claude /fallback --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <key agent> devhub-secrets /bin/other-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 			"env <reads its secrets> CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own DEVHUB_CONTEXT=context OF=other SSH_AUTH_SOCK=/devhub.sock",
 		],
 		"an earlier DevHub's host": [
 			"trust",
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
-			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <sdk> devhub-agent-sdk /devhub /bridge.js file /keys/agent /bin/own-claude /fallback --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 			"env <reads its secrets> CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own DEVHUB_CONTEXT=context OF=own SSH_AUTH_SOCK=/devhub.sock",
 		],
 		"asleep in a host in its place": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
 			"account of own for a new session",
 			"backend",
 			"respawn agent-host",
@@ -708,7 +743,7 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 			"secret <fresh>.OWN_KEY",
 			"beside what it is on",
 			"beside",
-			'argv /bin/sh -c <sdk> devhub-agent-sdk /devhub /bridge.js file /keys/aside /bin/other-claude /fallback --model m --add-dir=/skills --settings {"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'DevHub: 横の質問ではツールを使えません。会話から分かることだけで答えてください。\' >&2; exit 2"}]}]}} --no-session-persistence --max-turns 1 --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 --fork-session <structured> <no schedules> --append-system-prompt <instructions>',
+			'argv /bin/sh -c <key aside> devhub-secrets /bin/other-claude --model m --add-dir=/skills --settings {"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'DevHub: 横の質問ではツールを使えません。会話から分かることだけで答えてください。\' >&2; exit 2"}]}]}} --no-session-persistence --max-turns 1 --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 --fork-session <structured> <no schedules> --append-system-prompt <instructions>',
 			"env CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own MACHINE=1 OF=other",
 			"ended",
 		],
@@ -718,78 +753,104 @@ const EXPECTED: Record<string, Record<string, readonly string[]>> = {
 			"trust",
 			"secret <agent>.OWN_KEY",
 			"directory",
+			"starts on API?",
+			"backend",
 			"spawn agent-host",
-			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 			"env <reads its secrets> CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own DEVHUB_CONTEXT=context OF=own",
 		],
 		restart: [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
+			"backend",
 			"in place",
-			"argv /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 		],
 		"on a session": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
+			"backend",
 			"in place",
-			"argv /bin/own-claude --model m --add-dir=/skills --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 <structured> <no schedules> --append-system-prompt <instructions>",
 		],
 		"another account": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
+			"backend",
 			"in place",
-			"argv /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 		],
 		"another profile": [
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
+			"backend",
 			"respawn agent-host",
-			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/other-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <key agent> devhub-secrets /bin/other-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 			"env <reads its secrets> CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own DEVHUB_CONTEXT=context OF=other",
 		],
 		"an earlier DevHub's host": [
 			"trust",
 			"secret <agent>.OWN_KEY",
+			"starts on API?",
+			"backend",
 			"respawn agent-host",
-			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
+			"argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <key agent> devhub-secrets /bin/own-claude --model m --add-dir=/skills <structured> <no schedules> --append-system-prompt <instructions>",
 			"env <reads its secrets> CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own DEVHUB_CONTEXT=context OF=own",
 		],
 		"a side question": [
 			"secret <fresh>.OWN_KEY",
+			"beside what it is on",
 			"beside",
-			'argv /bin/other-claude --model m --add-dir=/skills --settings {"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'DevHub: 横の質問ではツールを使えません。会話から分かることだけで答えてください。\' >&2; exit 2"}]}]}} --no-session-persistence --max-turns 1 --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 --fork-session <structured> <no schedules> --append-system-prompt <instructions>',
+			'argv /bin/sh -c <key aside> devhub-secrets /bin/other-claude --model m --add-dir=/skills --settings {"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo \'DevHub: 横の質問ではツールを使えません。会話から分かることだけで答えてください。\' >&2; exit 2"}]}]}} --no-session-persistence --max-turns 1 --resume 0199a213-81c0-7800-8aa1-bbab2a035a53 --fork-session <structured> <no schedules> --append-system-prompt <instructions>',
 			"env CLAUDE_CODE_DISABLE_CRON=1 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 CLAUDE_CODE_SHELL=/devhub/bash CLAUDE_CONFIG_DIR=/own MACHINE=1 OF=other",
+			"ended",
 		],
 	},
 	"Codex, a server left out": {
 		launch: [
 			"trust",
+			"secret <fresh>.OWN_KEY",
+			"asks Codex its sandbox, trusted",
 			"secret <agent>.OWN_KEY",
 			"directory",
 			"spawn agent-host",
-			'argv /bin/sh -c <host> devhub-agent-host <directory> /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
+			'argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <told to its commands> devhub-codex /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
 			"env <reads its secrets> DEVHUB_CONTEXT=context OF=own SSH_AUTH_SOCK=/devhub.sock",
 		],
 		restart: [
+			"secret <fresh>.OWN_KEY",
+			"asks Codex its sandbox, trusted",
 			"secret <agent>.OWN_KEY",
 			"in place",
-			'argv /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
+			'argv /bin/sh -c <told to its commands> devhub-codex /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
 		],
 		"on a session": [
+			"secret <fresh>.OWN_KEY",
+			"asks Codex its sandbox, trusted",
 			"secret <agent>.OWN_KEY",
 			"in place",
-			'argv /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
+			'argv /bin/sh -c <told to its commands> devhub-codex /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
 		],
 		"another profile": [
+			"secret <fresh>.OWN_KEY",
+			"asks Codex its sandbox, trusted",
 			"secret <agent>.OWN_KEY",
 			"respawn agent-host",
-			'argv /bin/sh -c <host> devhub-agent-host <directory> /bin/other-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
+			'argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <told to its commands> devhub-codex /bin/other-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
 			"env <reads its secrets> DEVHUB_CONTEXT=context OF=other SSH_AUTH_SOCK=/devhub.sock",
 		],
 		"an earlier DevHub's host": [
 			"trust",
+			"secret <fresh>.OWN_KEY",
+			"asks Codex its sandbox, trusted",
 			"secret <agent>.OWN_KEY",
 			"respawn agent-host",
-			'argv /bin/sh -c <host> devhub-agent-host <directory> /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
+			'argv /bin/sh -c <host> devhub-agent-host <directory> /bin/sh -c <told to its commands> devhub-codex /bin/own-codex --model m -c projects={"/srv/api"={trust_level="trusted"}} -c mcp_servers={"docs"={enabled=false}} app-server',
 			"env <reads its secrets> DEVHUB_CONTEXT=context OF=own SSH_AUTH_SOCK=/devhub.sock",
 		],
 		"asleep in a host in its place": [
+			"secret <fresh>.OWN_KEY",
+			"asks Codex its sandbox, trusted",
 			"secret <agent>.OWN_KEY",
 			"respawn agent-host",
 			"argv /bin/sh -c <host> devhub-agent-host <directory> sleep 2147483647",
@@ -918,7 +979,11 @@ describe("what a GUI Agent's CLI is started as", () => {
 	});
 
 	const inOwn = async (profiles: boolean) => {
-		const one = agent({ kind: "codex", holdsOwn: { profiles } });
+		const one = agent({
+			kind: "codex",
+			sandbox: "workspace-write",
+			holdsOwn: { profiles },
+		});
 		await one.launch();
 		// Asking it places its secrets too, as any start of it does.
 		const launch = one.did().filter((each) => !each.startsWith("secret"));
@@ -940,7 +1005,10 @@ describe("what a GUI Agent's CLI is started as", () => {
 			`-c default_permissions="devhub" -c permissions.devhub={"extends"=":workspace","workspace_roots"={"/data"=true},"network"={"enabled"=true},"filesystem"={"${ROOT}/.devhub"="read"}}`,
 		);
 		expect(argv).not.toContain("sandbox_mode");
-		expect(await one.profiles()).toBe(true);
+		expect(await one.codex()).toMatchObject({
+			profiles: true,
+			workspace: undefined,
+		});
 		one.did();
 		await (await one.host()).restart([], MARK);
 		expect(one.did()).not.toContain("trust");
@@ -949,13 +1017,30 @@ describe("what a GUI Agent's CLI is started as", () => {
 		expect(one.did()).toContain("asks Codex, trusted");
 	});
 
+	it("is a Codex asked what its workspace-write sandbox gives at each start on another one, for its thread will not say it", async () => {
+		const readOnly = agent({ kind: "codex", sandbox: "read-only" });
+		await readOnly.launch();
+		expect(readOnly.did()).toContain("asks Codex its sandbox, trusted");
+		expect(await readOnly.codex()).toMatchObject({
+			profiles: false,
+			workspace: { roots: ["/data"], network: true },
+		});
+		await (await readOnly.host()).restart([], MARK);
+		expect(readOnly.did()).toContain("asks Codex its sandbox, trusted");
+
+		const onIt = agent({ kind: "codex", sandbox: "workspace-write" });
+		await onIt.launch();
+		expect(onIt.did().join("\n")).not.toContain("asks Codex");
+		expect((await onIt.codex())?.workspace).toBeUndefined();
+	});
+
 	it("is a Codex too old for that as it was", async () => {
 		const { one, launch, argv } = await inOwn(false);
 		expect(launch.slice(0, 2)).toEqual(["trust", "asks Codex"]);
 		expect(launch).not.toContain("asks Codex, trusted");
 		expect(argv).toContain("sandbox_mode=workspace-write");
 		expect(argv).not.toContain("permissions");
-		expect(await one.profiles()).toBe(false);
+		expect((await one.codex())?.profiles).toBe(false);
 	});
 
 	it("is not made of a profile that gives a key as plain text: nothing is asked, placed or moved for it", async () => {

@@ -8,7 +8,7 @@
  *   DevHub (`Overlay.inspectNodeRequested`) and never reaches the page.
  *   Nothing is put in the page's document or its JavaScript.
  * - **Naming and finding** an element run in an isolated world of DevHub's
- *   own (`DEVHUB_WORLD`, `elementIdentity.ts`): the page shares its DOM with
+ *   own (`devhubWorlds.ts`, `elementIdentity.ts`): the page shares its DOM with
  *   that world and nothing else, and Agents are kept out of it (`worlds.ts`).
  *   One in an iframe is named and found in the iframe (`elementFinder.ts`),
  *   and drawn over where the page has it. An iframe of another site, or a
@@ -33,6 +33,7 @@
  */
 
 import type { PickedElement } from "../../../../../packages/extension-api/devhub.js";
+import { type NamingFile, unnamedAside } from "../storage/namedFiles.js";
 import { containerWords, keeps } from "../../model/browserContainer.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -49,13 +50,12 @@ import { toPane } from "./agentCursor.js";
 import {
 	addRefusal,
 	commentsMessage,
-	commentWords,
 	onPage,
 	type BrowserComment,
 	type Unpinned,
 } from "./comments.js";
 import type { DrawnPin } from "../../ipc/pageOverlay.js";
-import type { DevHubMethod } from "./debuggerMux.js";
+import { handOf } from "./devhubWorlds.js";
 import { screenshotRefusal } from "./loginFill.js";
 import { handedOut } from "../secrets/handedOut.js";
 import type { RunPictures } from "./runPictures.js";
@@ -72,7 +72,6 @@ import {
 	shared,
 	UNSEEN_FRAME,
 	viewportOf,
-	type PageSender,
 	type Rect,
 } from "./pagePoint.js";
 import type { BrowserTab } from "./types.js";
@@ -173,10 +172,13 @@ export class BrowserComments {
 	constructor(
 		ports: CommentsPorts,
 		kept: Readonly<Record<string, readonly BrowserComment[]>> = {},
+		/** How the file that names the pictures read. */
+		private readonly named: NamingFile = "whole",
 	) {
 		this.ports = ports;
 		for (const [workspaceId, list] of Object.entries(kept))
 			this.lists.set(workspaceId, [...list]);
+		if (named === "unread") unnamedAside(ports.folder, new Set());
 		this.sweep();
 		this.ensureTimer();
 	}
@@ -374,7 +376,7 @@ export class BrowserComments {
 			picking.told !== told ||
 			tab.contents.isDestroyed();
 		if (over()) return;
-		const frame = await focusedUnreachable(sender(tab));
+		const frame = await focusedUnreachable(handOf(tab.mux));
 		if (frame === undefined || over()) return;
 		picking.missed = unreachableWords(frame);
 		this.published(workspaceId);
@@ -400,7 +402,7 @@ export class BrowserComments {
 				.catch(() => undefined);
 			const refused = addRefusal(this.list(workspaceId).length);
 			if (refused !== undefined) throw new Refusal(refused);
-			const element = await nameElement(sender(tab), backendNodeId);
+			const element = await nameElement(handOf(tab.mux), backendNodeId);
 			const id = randomUUID();
 			const hidden = (await screenshotRefusal(tab)) !== undefined;
 			const screenshot = hidden
@@ -455,7 +457,7 @@ export class BrowserComments {
 		if (this.picking.get(workspaceId)?.forExtension !== forExtension) return;
 		this.end(workspaceId);
 		try {
-			const element = await nameElement(sender(tab), backendNodeId);
+			const element = await nameElement(handOf(tab.mux), backendNodeId);
 			forExtension.resolve({
 				...readFrom(tab, element),
 			});
@@ -496,7 +498,7 @@ export class BrowserComments {
 		id: string,
 	): Promise<string | undefined> {
 		const pad = 8;
-		const viewport = await viewportOf(sender(tab));
+		const viewport = await viewportOf(handOf(tab.mux));
 		const seen =
 			shown &&
 			shared(
@@ -541,9 +543,7 @@ export class BrowserComments {
 		if (!list.some((one) => one.id === id)) return;
 		this.lists.set(
 			workspaceId,
-			list.map((one) =>
-				one.id === id ? { ...one, comment: commentWords(text) } : one,
-			),
+			list.map((one) => (one.id === id ? { ...one, comment: text } : one)),
 		);
 		this.saved();
 		this.published(workspaceId);
@@ -761,7 +761,7 @@ export class BrowserComments {
 		if (tab.contents.isLoading()) return;
 		let found: readonly FoundElement[];
 		try {
-			found = await findElements(sender(tab), here);
+			found = await findElements(handOf(tab.mux), here);
 		} catch {
 			// A document of the page went while it was looked in: the next
 			// measurement finds what is there then.
@@ -796,6 +796,7 @@ export class BrowserComments {
 
 	/** Pictures of comments that are no longer anywhere, past their day for a reader by path. */
 	private sweep(): void {
+		if (this.named === "newer") return;
 		let names: string[];
 		try {
 			names = readdirSync(this.ports.folder);
@@ -822,13 +823,6 @@ export class BrowserComments {
 	}
 }
 
-/** DevHub's own road to a tab's page (`DebuggerMux.devhub`), for finding what is in it. */
-function sender(tab: BrowserTab): PageSender<DevHubMethod> {
-	return (method, params, sessionId) =>
-		tab.mux.devhub(method, params, sessionId);
-}
-
-/** What finds a picked element again, as a comment and an extension have it. */
 /**
  * What a comment, or an extension, is given of the page and its element. A
  * secret DevHub handed out is masked in it: it is kept on disk and leaves

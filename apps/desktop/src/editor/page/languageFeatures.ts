@@ -11,6 +11,7 @@ import type {
   RequestAt,
   RequestFeature,
 } from "../../model/languageRequests";
+import { hoverSections } from "../../model/languageRequests";
 import type { LanguageFeatures } from "../core/languageFeatures";
 import type { PendingAnswer } from "../core/pending";
 import type { Pos } from "../core/types";
@@ -42,10 +43,10 @@ export function hostLanguageFeatures(
       own.length === 0
         ? served
         : {
-            markdown: [
+            markdown: hoverSections([
               ...(served === null ? [] : [served.markdown]),
               ...own,
-            ].join("\n\n---\n\n"),
+            ]),
             ...(served?.range === undefined ? {} : { range: served.range }),
           };
     if (hosts.provides(buffer, "hover")) {

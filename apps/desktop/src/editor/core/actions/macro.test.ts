@@ -94,6 +94,19 @@ describe("Q", () => {
     vim("|a b c d e f").keys("qwdwqqxxq").keys("Q").is("|c d e f");
     vim("|a b c d").keys("qwdwq").keys("Q").is("|c d");
   });
+  it("asked for by its name, waits for its register as its key does", () => {
+    const v = vim("|abc");
+    const entry = v.services!.registry.findAction("macroRecord")!;
+    v.engine.act(entry);
+    expect(v.engine.recording).toBeUndefined();
+    v.keys("a");
+    expect(v.engine.recording).toBe("a");
+    v.keys("x");
+    v.engine.act(entry);
+    expect(v.engine.recording).toBeUndefined();
+    expect(v.register("a")).toEqual({ type: "char", values: [["x"]] });
+  });
+
   it("fails before any recording", () => {
     expect(vim("|a").keys("Q").engine.lastFailed).toBe(true);
   });

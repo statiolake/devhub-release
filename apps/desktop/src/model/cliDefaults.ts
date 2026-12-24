@@ -211,46 +211,47 @@ export function argumentValue(
   return value;
 }
 
+/** Each `-c key=value` (or `--config key=value`, `--config=key=value`) override of `key` in `args`: the arguments it is, and its value as written. */
+function overridesOf(
+  args: readonly string[],
+  key: string,
+): readonly { readonly at: readonly number[]; readonly value: string }[] {
+  return args.flatMap((arg, index) => {
+    const [pair, at] =
+      arg === "-c" || arg === "--config"
+        ? [args[index + 1], [index, index + 1]]
+        : arg.startsWith("--config=")
+          ? [arg.slice("--config=".length), [index]]
+          : [undefined, []];
+    const equals = pair?.indexOf("=") ?? -1;
+    return pair === undefined ||
+      equals < 0 ||
+      pair.slice(0, equals).trim() !== key
+      ? []
+      : [{ at, value: pair.slice(equals + 1).trim() }];
+  });
+}
+
 /**
- * The value of the last `-c key=value` (or `--config key=value`) override
- * of `key` in `args`, as Codex reads one: TOML when it parses as a TOML
- * value, else the text itself.
+ * The value of the last override of `key` in `args`, as Codex reads one:
+ * TOML when it parses as a TOML value, else the text itself.
  */
 export function overrideValue(
   args: readonly string[],
   key: string,
 ): string | undefined {
-  let found: string | undefined;
-  args.forEach((arg, index) => {
-    const pair =
-      (arg === "-c" || arg === "--config") && index + 1 < args.length
-        ? args[index + 1]
-        : arg.startsWith("--config=")
-          ? arg.slice("--config=".length)
-          : undefined;
-    if (pair === undefined) return;
-    const equals = pair.indexOf("=");
-    if (equals < 0 || pair.slice(0, equals).trim() !== key) return;
-    const raw = pair.slice(equals + 1).trim();
-    found = tomlString(raw) ?? raw;
-  });
-  return found === undefined || found.trim() === "" ? undefined : found.trim();
+  const last = overridesOf(args, key).at(-1)?.value;
+  const value = last === undefined ? "" : (tomlString(last) ?? last).trim();
+  return value === "" ? undefined : value;
 }
 
-/** `args` without the `-c key=value` (or `--config`) overrides of `key`. */
+/** `args` without the overrides of `key`. */
 export function withoutOverride(
   args: readonly string[],
   key: string,
 ): readonly string[] {
-  const names = (pair: string | undefined) =>
-    pair?.split("=", 1)[0]?.trim() === key && pair.includes("=");
-  const flag = (arg: string | undefined) => arg === "-c" || arg === "--config";
-  return args.filter(
-    (arg, index) =>
-      !(flag(arg) && names(args[index + 1])) &&
-      !(flag(args[index - 1]) && names(arg)) &&
-      !(arg.startsWith("--config=") && names(arg.slice("--config=".length))),
-  );
+  const out = new Set(overridesOf(args, key).flatMap(({ at }) => at));
+  return args.filter((_, index) => !out.has(index));
 }
 
 /** `raw` as the TOML string it is, or undefined when it is not one. */

@@ -82,8 +82,10 @@ function fixture(...answers: Answer[]) {
       return () => undefined;
     },
   };
+  const questions: unknown[] = [];
   const calls = new Calls({
     link,
+    onAsked: (request) => questions.push(request),
     onSignedOut: (message) => signedOut.push(message),
     fetch: async (_input, init) => {
       const ask = wireParse(init.body as string) as CallAskWire;
@@ -96,6 +98,7 @@ function fixture(...answers: Answer[]) {
     calls,
     asked,
     signedOut,
+    questions,
     link,
     reopen: () => reopened(),
     comeBack: () => {

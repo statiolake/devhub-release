@@ -8,6 +8,7 @@
  * own words are keys (`model/tokenReportWords.ts`), said by who draws it.
  */
 
+import type { TokenGrouping } from "../model/tokenGroupings.js";
 import type { TokenCli } from "../model/tokenTranscripts.js";
 import type { SpendUnread } from "../model/tokenReport.js";
 import type { TokenCounts } from "../model/tokenPrices.js";
@@ -25,20 +26,6 @@ export const TOKEN_RANGE_KINDS = [
 	"custom",
 ] as const;
 export type TokenRangeKind = (typeof TOKEN_RANGE_KINDS)[number];
-
-/** What a report's rows are. */
-export const TOKEN_GROUPINGS = [
-	"agent",
-	"task",
-	"workspace",
-	"role",
-	"model",
-] as const;
-export type TokenGrouping = (typeof TOKEN_GROUPINGS)[number];
-
-/** Raw counts, or weighted by list price with the cache taken into account. */
-export const TOKEN_VIEWS = ["raw", "weighted"] as const;
-export type TokenView = (typeof TOKEN_VIEWS)[number];
 
 /**
  * Who ran a session: the Orchestrator, an Agent it manages (a managed agent), an

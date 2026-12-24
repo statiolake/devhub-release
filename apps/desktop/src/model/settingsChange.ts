@@ -12,7 +12,7 @@ import { isRecord } from "./record.js";
 import type { Config } from "./config.js";
 import { ConfigError } from "./configError.js";
 import type { ResetRows } from "./settingsReset.js";
-import type { TomlPath } from "./tomlPath.js";
+import { entryName, type TomlPath } from "./tomlPath.js";
 
 /** A step to an entry of a list, by its name there (`entryNames`). */
 export interface EntryStep {
@@ -88,15 +88,9 @@ function saying(one: unknown): string {
   );
 }
 
-/** The name of one entry of a list: its `id`, the text it is, or all it says. */
-export function listEntryName(one: unknown): string {
-  if (typeof one === "string") return one;
-  return typeof one === "object" &&
-    one !== null &&
-    "id" in one &&
-    typeof one.id === "string"
-    ? one.id
-    : saying(one);
+/** The name of one entry of a list: the text it is, its own name (`entryName`), or all it says. */
+function listEntryName(one: unknown): string {
+  return typeof one === "string" ? one : (entryName(one) ?? saying(one));
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   locationLabel,
   rootParentComponents,
   type WorkspaceLocation,
+  workspaceAt,
 } from "./location.js";
 import { sameContext, type NavigationContext } from "./navigationContext.js";
 import {
@@ -65,7 +66,8 @@ import {
 } from "./layoutShape.js";
 import {
   pageHeld,
-  pageTouchKey,
+  pagesTouched,
+  pageOfKind,
   type PageKind,
   type PageLook,
   type PageRef,
@@ -97,7 +99,7 @@ import {
   landingTab,
   selectedWorkspace,
   tabOrder,
-  type TabOf,
+  type SidebarRow,
 } from "./sidebarOrder.js";
 import {
   type NavigationDirection,
@@ -111,7 +113,10 @@ import {
   samePage,
   type OrchestratorView,
 } from "./orchestratorView.js";
+import type { TaskId } from "./orchestrationIds.js";
+import { taskRef } from "./plan.js";
 import { baseName } from "./pathNames.js";
+import { THIS_MACHINE } from "./machineId.js";
 
 function fail(code: DomainErrorCode): never {
   throw new DomainError(code);
@@ -244,7 +249,7 @@ export interface WorkspaceSnapshot
 }
 
 /**
- * The pages an Agent is acting on, by `pageTouchKey`: its id. An Agent
+ * The pages an Agent is acting on, by `pageOfKind`: its id. An Agent
  * touches a page from its first act there in a turn until the turn ends,
  * or — a browser's tab — until the person has the browser
  * (`AppModel.touchPage`). The tab and every pane showing the page wear
@@ -634,10 +639,7 @@ export class AppModel {
       own ??
       (root === undefined
         ? undefined
-        : this.workspaceList.find(
-            (workspace) =>
-              workspace.location.kind === "local" && workspace.root === root,
-          )?.id);
+        : workspaceAt(this.workspaceList, THIS_MACHINE, root)?.id);
     return id === this.scratchId ? undefined : id;
   }
 
@@ -1539,6 +1541,11 @@ export class AppModel {
     return this.agent(id) === undefined ? undefined : this.agentLabel(id);
   }
 
+  /** The same for who names one either way: one that has gone, by its id. */
+  agentCalled(id: AgentId): string {
+    return this.agentLabelIfOpen(id) ?? id;
+  }
+
   /** Agent `id` runs `session` (`Agent.session`): main's to know, no news to a page. */
   setAgentSession(id: AgentId, session: SessionId): void {
     this.requireAgent(id).setSession(session);
@@ -1819,13 +1826,13 @@ export class AppModel {
    * the window is in front, and the Orchestrator's pane shows its page, or
    * the diagram with its popover open. `isAgentVisible`, of a task.
    */
-  isTaskVisible(id: number): boolean {
+  isTaskVisible(id: TaskId): boolean {
     if (!this.windowFocusedValue) return false;
     if (this.selectionValue.context.kind !== "orchestrator") return false;
     const view = this.orchestratorViewValue;
     return (
       (view.kind === "task" && view.id === id) ||
-      (view.kind === "graph" && view.popover === `t${String(id)}`)
+      (view.kind === "graph" && view.popover === taskRef(id))
     );
   }
 
@@ -2200,7 +2207,7 @@ export class AppModel {
   ): void {
     if (this.agent(agentId) === undefined) return;
     const before = this.touchesValue.get(workspaceId) ?? NO_TOUCHES;
-    const key = pageTouchKey(of, page);
+    const key = pageOfKind(of, page);
     if (before[key] === agentId) return;
     this.touchesValue.set(workspaceId, { ...before, [key]: agentId });
     this.bumpRevision();
@@ -2212,20 +2219,20 @@ export class AppModel {
     of: PageKind,
     page: string,
   ): AgentId | undefined {
-    return this.touchesValue.get(workspaceId)?.[pageTouchKey(of, page)];
+    return this.touchesValue.get(workspaceId)?.[pageOfKind(of, page)];
   }
 
   /** The person has a Workspace's pages of a kind (they took the browser): no Agent touches them. */
   handOverPages(workspaceId: WorkspaceId, of: PageKind): void {
     const before = this.touchesValue.get(workspaceId);
     if (before === undefined) return;
-    const prefix = pageTouchKey(of, "");
-    const keys = Object.keys(before);
-    const kept = keys.filter((key) => !key.startsWith(prefix));
-    if (kept.length === keys.length) return;
+    const its = new Set(pagesTouched(before, of).map(([key]) => key));
+    if (its.size === 0) return;
     this.touchesValue.set(
       workspaceId,
-      Object.fromEntries(kept.map((key) => [key, before[key]!])),
+      Object.fromEntries(
+        Object.entries(before).filter(([key]) => !its.has(key)),
+      ),
     );
     this.bumpRevision();
   }
@@ -2453,9 +2460,7 @@ export class AppModel {
    * name exactly the Workspaces there are is a caller reading a list that no
    * longer exists.
    */
-  private tabs(
-    drawn: readonly WorkspaceId[],
-  ): readonly TabOf<WorkspaceId, AgentId>[] {
+  private tabs(drawn: readonly WorkspaceId[]): readonly SidebarRow[] {
     if (
       drawn.length !== this.workspaceList.length ||
       new Set(drawn).size !== drawn.length ||
@@ -2511,9 +2516,7 @@ export class AppModel {
    * (`layoutTree.ts`, `remove`) is overruled by it: the row landed on is on
    * screen with the keys (`arriveAt`).
    */
-  private repairSelection(
-    before: readonly TabOf<WorkspaceId, AgentId>[],
-  ): void {
+  private repairSelection(before: readonly SidebarRow[]): void {
     const selected = this.selectionValue.context;
     if (selected.kind === "orchestrator" || this.contextExists(selected))
       return;

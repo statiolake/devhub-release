@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import { describe, expect, it, vi } from "vitest";
 import { DebuggerMux } from "./debuggerMux.js";
 import {
 	deliverToGuest,
@@ -8,11 +9,19 @@ import {
 	keyEvents,
 } from "./guestCommands.js";
 
+const nobodyHears = {
+	on: () => undefined,
+	off: () => undefined,
+} as unknown as Pick<GuestPage, "on" | "off">;
+
 /** A page's own input, recording what it was given. */
 function page(loading = true) {
 	const done: unknown[] = [];
 	const keyboard: GuestPage = {
-		isLoadingMainFrame: () => loading,
+		// Loading once it is reloaded, but for one that begins nothing.
+		isLoadingMainFrame: () =>
+			loading && done.some((one) => String(one).startsWith("reload")),
+		...nobodyHears,
 		reload: () => done.push("reload"),
 		reloadIgnoringCache: () => done.push("reloadIgnoringCache"),
 		insertText: async (text) => {
@@ -179,6 +188,53 @@ describe("an Agent's keys, by the page's own input", () => {
 			/フォームを送信した答え/u,
 		);
 		expect(done).toEqual(["reload"]);
+	});
+
+	it("tells a reload of a page still loading by what the page does, not by its loading", async () => {
+		vi.useFakeTimers();
+		try {
+			const emitter = new EventEmitter();
+			const one = (reload: () => void) => ({
+				keyboard: Object.assign(emitter, {
+					...page().keyboard,
+					on: emitter.on.bind(emitter),
+					off: emitter.off.bind(emitter),
+					isLoadingMainFrame: () => true,
+					reload,
+				}) as unknown as GuestPage,
+			});
+			const goes = { isMainFrame: true, isSameDocument: false };
+			for (const [event, details] of [
+				["did-start-navigation", goes],
+				["will-prevent-unload", {}],
+			] as const) {
+				const answer = deliverToGuest(
+					one(() => setTimeout(() => emitter.emit(event, details), 900))
+						.keyboard,
+					"Page.reload",
+					{},
+				);
+				await vi.advanceTimersByTimeAsync(900);
+				expect(await answer).toEqual({});
+			}
+			const answersAForm = expect(
+				deliverToGuest(
+					one(() =>
+						emitter.emit("did-start-navigation", {
+							...goes,
+							isMainFrame: false,
+						}),
+					).keyboard,
+					"Page.reload",
+					{},
+				),
+			).rejects.toThrow(/フォームを送信した答え/u);
+			await vi.advanceTimersByTimeAsync(2_000);
+			await answersAForm;
+			expect(emitter.eventNames()).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("reloads the page by its own, and refuses a reload's script", async () => {

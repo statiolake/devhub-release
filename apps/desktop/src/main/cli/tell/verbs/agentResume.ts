@@ -3,7 +3,10 @@
  * or by its own id (`../resume.ts`), as its caller asks for it.
  */
 
+import { taskMark } from "../../../../model/orchestrationIds.js";
+import { shortId } from "../../../../model/idNames.js";
 import { agentClosing } from "../../../pane/paneRights.js";
+import type { Plan } from "../../../../model/plan.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { type CommandOf, type VerbTable, TellCall } from "../call.js";
 import { permitOver } from "../othersAgents.js";
@@ -18,12 +21,7 @@ import {
 	type ResumePorts,
 	taskAgentToResume,
 } from "../resume.js";
-import {
-	background,
-	startInBackground,
-	startRecord,
-	startsFromOrchestratorSide,
-} from "../starts.js";
+import { background, startInBackground, startRecord } from "../starts.js";
 import { metaWords, pickedWords } from "../words/agent.js";
 import { matchSession, sessionTitle } from "../words/session.js";
 import { waitingWords } from "../words/task.js";
@@ -51,7 +49,7 @@ function resumedBy(
 	call: TellCall,
 ): ResumedBy {
 	return {
-		guiOnly: startsFromOrchestratorSide(call),
+		guiOnly: call.callerIsOrchestratorSide(),
 		manages: call.callerIsOrchestratorSide(),
 		record: startRecord(ports, call, "resumed"),
 		mayEnd: (agent) => permitOver(ports, call, [agent], agentClosing, "ends"),
@@ -94,7 +92,10 @@ export async function agentResume(
 				found.task,
 				command,
 			);
-			return { message: `${message}${waitingWords(found.task)}`, data };
+			return {
+				message: `${message}${waitingWords(ports.orchestrator.tasks.plan(), found.task)}`,
+				data,
+			};
 		}
 		resumed =
 			found.kind === "running"
@@ -117,11 +118,15 @@ export async function agentResume(
 	// told nothing.
 	if (resumed.kind === "resumed" && prompt !== undefined)
 		ports.queueText(resumed.agentId, call.bySpeaker(prompt, resumed.agentId));
-	return resumedAnswer(resumed, command);
+	return resumedAnswer(resumed, command, ports.orchestrator.tasks.plan());
 }
 
 /** What came of it, for the command line that asked. */
-function resumedAnswer(resumed: Resumed, command: ResumeCommand): TellAnswer {
+function resumedAnswer(
+	resumed: Resumed,
+	command: ResumeCommand,
+	plan: Plan,
+): TellAnswer {
 	if (resumed.kind === "running") return runningAlready(resumed, command);
 	const { agentId, session, profile, model, dropped, root, name, was } =
 		resumed;
@@ -142,7 +147,7 @@ function resumedAnswer(resumed: Resumed, command: ResumeCommand): TellAnswer {
 	if (was === undefined) return { message: goesOn, data };
 	const { pick, agent } = was.target;
 	return {
-		message: `${pickedWords(pick, "を再開")}${goesOn}\n%${String(was.task.id)} のエージェント ${agent.name} (前は ${agent.agentId}) として会話に戻りました。${command.prompt === undefined ? "" : "準備ができたらプロンプトを伝えます。"}${waitingWords(was.task)}`,
+		message: `${pickedWords(pick, "を再開")}${goesOn}\n${taskMark(was.task.id)} のエージェント ${agent.name} (前は ${agent.agentId}) として会話に戻りました。${command.prompt === undefined ? "" : "準備ができたらプロンプトを伝えます。"}${waitingWords(plan, was.task)}`,
 		data: { ...data, task: was.task.id, was: agent.agentId },
 	};
 }
@@ -152,11 +157,11 @@ function runningAlready(
 	{ agent, task, session }: AlreadyRunning,
 	command: ResumeCommand,
 ): TellAnswer {
-	const handle = agent.id.slice(0, 8);
+	const handle = shortId(agent.id);
 	const of =
 		task === undefined
 			? ""
-			: `${pickedWords(task.pick, "は開いている")}%${String(task.task.id)} の`;
+			: `${pickedWords(task.pick, "は開いている")}${taskMark(task.task.id)} の`;
 	const unused = [
 		command.prompt === undefined ? undefined : "--prompt",
 		command.name === undefined ? undefined : "--name",

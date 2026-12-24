@@ -10,7 +10,9 @@
 import type { KeyStateWire } from "../../ipc/appShell.js";
 import type { ApiUsageLineWire } from "../../ipc/usageLimits.js";
 import type { ApiCreditWire } from "../../ipc/tokenUsage.js";
-import { keyRemedy, type ApiKeySource } from "./apiKeySource.js";
+import { apiBar } from "./apiBar.js";
+import type { ApiKeySource } from "./apiKeySource.js";
+import { apiAllowance } from "./apiSpend.js";
 
 export interface ApiLineFacts {
 	/** `[claude] api_switch`: off, there is no API part at all. */
@@ -26,20 +28,33 @@ export interface ApiLineFacts {
 export function apiUsageLine(
 	facts: ApiLineFacts,
 ): ApiUsageLineWire | undefined {
-	if (!facts.apiSwitch) return undefined;
-	if (facts.key !== "registered") {
-		const remedy = keyRemedy(facts.apiKey, facts.key);
-		// Not known yet: drawn once it is.
-		return remedy === undefined ? undefined : { kind: "no-api-key", ...remedy };
+	const { credit, limitUsd } = facts;
+	const bar = apiBar({
+		enabled: facts.apiSwitch,
+		source: facts.apiKey,
+		key: facts.key,
+		allowance: apiAllowance(limitUsd, credit),
+	});
+	switch (bar?.kind) {
+		// A key not known of yet is drawn once it is.
+		case "off":
+		case "key-unknown":
+			return undefined;
+		case "no-key":
+		case "key-missing":
+		case "key-unread":
+			return { kind: "no-api-key", ...bar.remedy };
+		case "limit":
+			if (bar.limit === "limit-zero") return { kind: "limit-zero" };
+			if (bar.limit === "credit" && credit.exhausted !== undefined)
+				return { kind: "credit-exhausted", at: credit.exhausted.at };
 	}
-	if (!(facts.limitUsd > 0)) return { kind: "limit-zero" };
-	if (facts.credit.exhausted !== undefined)
-		return { kind: "credit-exhausted", at: facts.credit.exhausted.at };
-	const { countedUsd, unpricedModels, unread } = facts.credit;
+	// The spend itself says whether it is at the limit, or not whole.
+	const { countedUsd, unpricedModels, unread } = credit;
 	return {
 		kind: "spend",
 		spendUsd: countedUsd,
-		limitUsd: facts.limitUsd,
+		limitUsd,
 		...(unpricedModels === undefined ? {} : { unpricedModels }),
 		...(unread === undefined ? {} : { unread }),
 	};

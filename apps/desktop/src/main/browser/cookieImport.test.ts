@@ -26,7 +26,7 @@ import {
 import { planLoginImport, saveImportedLogins } from "../secrets/loginImport.js";
 import { LoginBook } from "../secrets/logins.js";
 import { Refusal } from "../../model/refusal.js";
-import type { DevhubRef } from "../../model/secretRef.js";
+import { devhubRef, type DevhubRef } from "../../model/secretRef.js";
 import { chromiumKey, LINUX_ITERATIONS } from "./cookieCrypto.js";
 import {
 	type CookieImportPorts,
@@ -372,13 +372,13 @@ describe("saved passwords", () => {
 		]);
 		expect(run.book.list()).toEqual([
 			{
-				ref: "devhub://web/github.com-1",
+				ref: devhubRef("web", "github.com-1"),
 				origins: ["https://github.com"],
 				user: "alice@example.test",
 				hints: ["imported from Google Chrome（仕事）"],
 			},
 			{
-				ref: "devhub://web/example.test-1",
+				ref: devhubRef("web", "example.test-1"),
 				origins: ["https://console.example.test"],
 				user: "admin",
 				hints: ["imported from Google Chrome（仕事）"],
@@ -406,6 +406,23 @@ describe("saved passwords", () => {
 			expect(said).not.toContain(value);
 	});
 
+	it("count one saved empty as not saved, and the others come in", async () => {
+		const run = ports(
+			[],
+			(rows) => rows.map((row) => row.site),
+			{},
+			{
+				"/store/Login Data": [
+					login({ encrypted: v10("") }),
+					login({ username: "bob", encrypted: v10("pa55-bob") }),
+				],
+			},
+		);
+		await importFromBrowser(run.ports);
+		expect([...run.store.values.values()]).toEqual(["pa55-bob"]);
+		expect(run.said[0]!.detail).toContain("パスワードが空です");
+	});
+
 	it("come in alone when only passwords are chosen, the cookies untouched and unsaid", async () => {
 		const run = ports(
 			[cookie({})],
@@ -415,7 +432,7 @@ describe("saved passwords", () => {
 		);
 		await importFromBrowser(run.ports);
 		expect(run.set).toEqual([]);
-		expect(run.book.list().map((record) => record.ref)).toEqual([
+		expect(run.book.list().map((record) => record.ref.uri)).toEqual([
 			"devhub://web/github.com-1",
 		]);
 		const notice = run.said[0]!;
@@ -742,7 +759,7 @@ describe("saved passwords", () => {
 			},
 		);
 		await importFromBrowser(run.ports);
-		expect(run.book.list().map((record) => record.ref)).toEqual([
+		expect(run.book.list().map((record) => record.ref.uri)).toEqual([
 			"devhub://web/github.com-1",
 		]);
 		expect(run.said[0]!.level).toBe("error");

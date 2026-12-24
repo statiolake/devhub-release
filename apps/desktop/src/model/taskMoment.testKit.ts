@@ -184,7 +184,12 @@ function holding(hold: OwnHold | undefined): {
     case "cleanup":
       return {
         task: {
-          cleanupHold: { what: hold.what, why: "", leftovers: ["残り"], at: 0 },
+          cleanupHold: {
+            what: hold.what,
+            why: "",
+            leftovers: [{ root: "/w/x", reason: "残り" }],
+            at: 0,
+          },
         },
       };
     case "usage":
@@ -324,7 +329,7 @@ export function taskMoment(said: Said = {}): TaskMoment {
       ...NOW,
       agents,
       live: new Map(agents.map((one) => [one.id, one])),
-      taken: new Map([[1, agents]]),
+      taken: new Map([[taskId(1), agents]]),
       leader: leader ? NOW.leader : undefined,
       off,
       away,

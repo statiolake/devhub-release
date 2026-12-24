@@ -3,8 +3,13 @@
  * run or asked of it, and that a leader turn has dealt with something.
  */
 
+import {
+	taskMark,
+	gateMark,
+	type TaskId,
+} from "../../../model/orchestrationIds.js";
+import { OUTSIDE_RAISER } from "../../../model/screening.js";
 import { escalationRef } from "../../../model/raised.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
 import type { TellPorts, TellAnswer } from "./ports.js";
 import { cardOf } from "../../../model/verbCards.js";
 import type { TellCall } from "./call.js";
@@ -18,10 +23,10 @@ function spelledVerb(verb: string): string {
 	return cardOf(verb)?.spelled ?? verb;
 }
 
-/** Who the caller is, for the leader's words: its agent id, or the person's CLI. */
+/** Who the caller is, for the leader's words: its agent id, or a caller that is no Agent. */
 export function callerWords(call: TellCall): string {
 	const id = call.caller?.agentId;
-	return id === undefined ? "マスターの CLI" : `メンバー ${id}`;
+	return id === undefined ? OUTSIDE_RAISER : `メンバー ${id}`;
 }
 
 /** The task a member's words to the leader go on: its own, else the one it named. */
@@ -46,9 +51,9 @@ export function toldLeader(
 	const spelled = spelledVerb(command.verb);
 	const subjects = commandSubjects(command);
 	const about = [
-		...subjects.tasks.map((one) => `%${String(one)}`),
+		...subjects.tasks.map(taskMark),
 		...subjects.escalations.map((one) => escalationRef(one)),
-		...subjects.gates.map((one) => `gate=${String(one)}`),
+		...subjects.gates.map(gateMark),
 	].join(", ");
 	if (task !== undefined)
 		ports.orchestrator.lines.tellLeader(

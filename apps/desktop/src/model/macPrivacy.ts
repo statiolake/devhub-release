@@ -28,7 +28,7 @@ import { posix } from "node:path";
 import { isWithin, pathBelow } from "./pathWithin.js";
 import { abbreviateHome } from "./location.js";
 import type { Wording } from "./notice.js";
-import { stripSlashes } from "./pathNames.js";
+import { normalisePath } from "./pathNames.js";
 
 /** The System Settings pane that holds the switch: Files and Folders, or Full Disk Access. */
 export type PrivacyPane = "files_and_folders" | "full_disk_access";
@@ -179,8 +179,8 @@ export function guardedPlace(
   home: string,
 ): PrivacyRefusal | undefined {
   if (!posix.isAbsolute(path) || !posix.isAbsolute(home)) return undefined;
-  const at = stripSlashes(posix.normalize(path));
-  const homeAt = stripSlashes(posix.normalize(home));
+  const at = normalisePath("/", path);
+  const homeAt = normalisePath("/", home);
   for (const one of GUARDED_IN_HOME) {
     const place = posix.join(homeAt, one.under);
     if (!isWithin(at, place)) continue;

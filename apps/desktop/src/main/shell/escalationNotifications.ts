@@ -10,30 +10,32 @@
  * is the event: a notification and a sound, one per escalation.
  *
  * Rules, all here and all testable without Electron:
- * - Level-triggered from the board (`boardEscalations`): an escalation
- *   reaches the person when it is `open` — on their board. A draft or one
+ * - Level-triggered from the tasks' records: an escalation reaches the
+ *   person when it is `open` and is what stands on its task (`forMaster`). A draft or one
  *   waiting for the leader's screening is not there yet; it is notified when
  *   it is published (released). Answered or withdrawn ones never are.
  * - One per escalation: an id is notified at most once. A reraise is a new
  *   escalation (`reraiseRequest`, a new number), so it is notified again.
- * - Never for what is already there at first sight: the board DevHub reads
- *   at start (a restart replaying its store) is taken as seen.
+ * - Never for what is already there at first sight: what DevHub reads at
+ *   start (a restart replaying its store) is taken as seen.
  * - Debounced like the Agents' (`NOTIFICATION_DEBOUNCE_MS`): it must still be open when
  *   the debounce runs out.
  * - Not when the person is already looking at its task
  *   (`AppModel.isTaskVisible`).
  *
- * Every escalation is on a task (`EscalationWire.taskId`): DevHub's own and
+ * Every escalation is on a task (`Escalation.taskId`): DevHub's own and
  * an agent's on no task are on a tracking task made for it, whose title
  * says what it tracks.
  */
 
 import { escalationRef } from "../../model/raised.js";
-import type { EscalationId } from "../../model/orchestrationIds.js";
+import type { EscalationId, TaskId } from "../../model/orchestrationIds.js";
 import type { Clock } from "../../model/clock.js";
 import type { AppModel } from "../../model/appModel.js";
-import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
-import { boardEscalations } from "../../model/boardReading.js";
+import { type Escalation, escalationState } from "../../model/escalations.js";
+import { forMaster } from "../../model/forMaster.js";
+import type { Task } from "../../model/tasks.js";
+import type { Trouble } from "../../model/troubles.js";
 import { NOTIFICATION_DEBOUNCE_MS, snippet } from "./agentNotifications.js";
 
 export interface EscalationNotification {
@@ -42,23 +44,32 @@ export interface EscalationNotification {
 	readonly body: string;
 }
 
+/** Of the tasks' store, what is read here. */
+export interface EscalationRecords {
+	task(id: TaskId): Task | undefined;
+	tasks(): readonly Task[];
+	escalations(): readonly Escalation[];
+	troubles(): readonly Trouble[];
+}
+
 export interface EscalationNotifierHost {
 	model(): Pick<AppModel, "isTaskVisible">;
-	board(): OrchestratorBoardWire;
+	/** The tasks, what is recorded on them and the open troubles. */
+	store(): EscalationRecords;
 	/** The person is told, where the settings have them told. */
 	notify(notification: EscalationNotification): void;
 	readonly clock: Pick<Clock, "after">;
 }
 
 export class EscalationNotifier {
-	/** Every escalation seen open; undefined until the first board. */
+	/** Every escalation seen open; undefined until the first look. */
 	private shown: Set<number> | undefined;
 	private readonly timers = new Map<number, () => void>();
 
 	constructor(private readonly host: EscalationNotifierHost) {}
 
-	observe(board: OrchestratorBoardWire): void {
-		const open = boardEscalations(board).filter((one) => one.state === "open");
+	observe(): void {
+		const open = this.reached();
 		if (this.shown === undefined) {
 			this.shown = new Set(open.map((one) => one.id));
 			return;
@@ -77,15 +88,23 @@ export class EscalationNotifier {
 		}
 	}
 
+	/** The escalations before the person now: open, and what stands on their task. */
+	private reached(): readonly Escalation[] {
+		const store = this.host.store();
+		const escalations = store.escalations();
+		const troubles = store.troubles();
+		return store
+			.tasks()
+			.filter((task) => task.ephemeral !== true)
+			.flatMap((task) => forMaster(task.id, escalations, troubles).escalations)
+			.filter((one) => escalationState(one) === "open");
+	}
+
 	private fire(id: EscalationId): void {
-		const task = this.host
-			.board()
-			.tasks.find((one) =>
-				one.escalations.some((escalation) => escalation.id === id),
-			);
-		const escalation = task?.escalations.find((one) => one.id === id);
+		const escalation = this.reached().find((one) => one.id === id);
+		const task = escalation && this.host.store().task(escalation.taskId);
 		// Gone or closed within the debounce: it reached nobody.
-		if (task === undefined || escalation?.state !== "open") return;
+		if (task === undefined || escalation === undefined) return;
 		if (this.host.model().isTaskVisible(task.id)) return;
 		const question = snippet(escalation.question.markdown);
 		this.host.notify({

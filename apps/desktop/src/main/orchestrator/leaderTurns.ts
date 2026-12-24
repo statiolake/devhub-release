@@ -1,13 +1,17 @@
+import { named } from "../../model/idNames.js";
 import { parseSubject } from "../../model/subject.js";
 import type { Ledger } from "./ledger.js";
 import { type DirectTalk } from "./directTalk.js";
 import { type TaskStates } from "./taskStates.js";
 import { eventStands, type EventStandsPorts } from "./eventStands.js";
-import type {
-	EscalationId,
-	GateId,
-	TaskId,
-	TaskIdOrNone,
+import {
+	gateMark,
+	taskMark,
+	parseMarkedTaskId,
+	type EscalationId,
+	type GateId,
+	type TaskId,
+	type TaskIdOrNone,
 } from "../../model/orchestrationIds.js";
 import { escalationRef } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
@@ -65,6 +69,7 @@ export interface LeaderTurnsPorts {
 		| "wordsReading"
 		| "leaderTurn"
 		| "acknowledged"
+		| "agent"
 		| "agents"
 		| "workspaceToken"
 		| "personMessage"
@@ -286,7 +291,7 @@ export class LeaderTurns {
 			if (handledWhileQueued(event, queuedAt, this.#handledAt)) return true;
 			if (isPersonInput(event)) return false;
 			return !eventStands(event, {
-				agents: this.ports.host.agents,
+				agent: this.ports.host.agent,
 				store: this.ports.store,
 				states: this.ports.states(),
 				directTalk: this.ports.directTalk(),
@@ -306,7 +311,7 @@ export class LeaderTurns {
 	 */
 	async handedOver(agentId: AgentId, branch?: string): Promise<void> {
 		if (agentId === this.ports.store.orchestratorAgentId) return;
-		const agent = this.ports.host.agents().find((one) => one.id === agentId);
+		const agent = this.ports.host.agent(agentId);
 		if (agent === undefined) return;
 		const task = this.ports.members.taskOf(agentId);
 		const request = (
@@ -466,7 +471,7 @@ export class LeaderTurns {
 
 	sayInit(): void {
 		const init = this.#initOwed;
-		if (init === undefined || this.ports.events.paused) return;
+		if (init === undefined || this.ports.mode.mode === "off") return;
 		this.#initOwed = undefined;
 		this.ports.events.turn(init);
 	}
@@ -519,7 +524,7 @@ export class LeaderTurns {
 	 * own subject or another's): a delivery about them still waiting, queued
 	 * before now, is dropped at dequeue rather than handled again
 	 * (`#staleForFork`). An agent counts for the open task it is bound to
-	 * (a full id or its prefix).
+	 * (as it was typed: `named`, or `%T`).
 	 */
 	leaderTurnActed(acts: {
 		readonly tasks?: readonly TaskId[];
@@ -529,15 +534,20 @@ export class LeaderTurns {
 		const at = this.ports.now();
 		const tasks = new Set(acts.tasks ?? []);
 		for (const agent of acts.agents ?? []) {
-			if (agent.length === 0) continue;
-			const task = this.ports.store
-				.tasks()
-				.find(
+			const typed = parseMarkedTaskId(agent);
+			const task =
+				typed ??
+				this.ports.store.tasks().find(
 					(one) =>
 						one.done === undefined &&
-						one.agents.some((bound) => bound.agentId.startsWith(agent)),
-				);
-			if (task !== undefined) tasks.add(task.id);
+						named(
+							one.agents,
+							agent,
+							(bound) => bound.agentId,
+							(bound) => bound.name === agent,
+						).length > 0,
+				)?.id;
+			if (task !== undefined) tasks.add(task);
 		}
 		for (const id of tasks) this.#handledAt.tasks.set(id, at);
 		for (const id of acts.escalations ?? [])
@@ -861,7 +871,7 @@ export function deliveryCause(
 	if (events.length === 0) return undefined;
 	const gate = (id: GateId) => {
 		const one = store.gate(id);
-		return `gate ${String(id)}${one === undefined ? "" : ` ${one.conditions.map(termShort).join(" / ")}`}`;
+		return `${gateMark(id)}${one === undefined ? "" : ` ${one.conditions.map(termShort).join(" / ")}`}`;
 	};
 	const words = events.map((event): string => {
 		if (event.type === "gate.check")
@@ -886,7 +896,5 @@ export function deliveryCause(
 /** A subject (`task 7`, `agent a1`) as a line names it: `%7`, `agent=a1`. */
 function subjectWords(subject: string): string {
 	const read = parseSubject(subject);
-	return read?.kind === "task"
-		? `%${String(read.id)}`
-		: subject.replace(" ", "=");
+	return read?.kind === "task" ? taskMark(read.id) : subject.replace(" ", "=");
 }

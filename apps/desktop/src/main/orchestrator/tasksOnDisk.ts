@@ -6,7 +6,7 @@
  */
 
 import { tasksJson } from "../../model/tasksStorage/current/file.js";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { appendPrivate, keepAside, setAside } from "../storage/jsonFile.js";
 import { writeFileAtomic } from "../../model/atomicFile.js";
 import {
@@ -21,6 +21,8 @@ import type { TaskArchive } from "./taskArchive.js";
 export interface TaskStoreIo {
 	readonly exists: (path: string) => boolean;
 	readonly read: (path: string) => string;
+	/** The names in the folder at `path`; none when it is not there. */
+	readonly names: (path: string) => readonly string[];
 	readonly write: (path: string, text: string) => void;
 	/** `text` added at the end of the file at `path` (made when absent): the archive's. */
 	readonly append: (path: string, text: string) => void;
@@ -48,6 +50,7 @@ export const TASKS_WRITE_DELAY_MS = 500;
 export const DISK: TaskStoreIo = {
 	exists: existsSync,
 	read: (path) => readFileSync(path, "utf8"),
+	names: (path) => (existsSync(path) ? readdirSync(path) : []),
 	write: writeFileAtomic,
 	append: appendPrivate,
 	keepAside,

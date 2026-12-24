@@ -48,6 +48,7 @@ export function conversationWith(
 		held: given.held ?? HELD_IN_MEMORY,
 		asides: given.asides ?? NO_FORK,
 		judge: given.judge ?? NO_GOAL_JUDGE,
+		orchestrators: given.orchestrators ?? (() => false),
 		mayWrite: given.mayWrite ?? (async () => undefined),
 		settings: () => ({
 			limitResume: RESUME_OFF,

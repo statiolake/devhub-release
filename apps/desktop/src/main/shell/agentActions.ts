@@ -44,7 +44,7 @@ export interface AgentActionsPorts {
 	 */
 	readonly look: (id: WorkspaceId) => Promise<void>;
 	/** An Agent as the person knows it. */
-	readonly agentCalled: (agentId: string) => string;
+	readonly agentCalled: (agentId: AgentId) => string;
 	/** What an Agent waits to be told changed: every page draws it. */
 	readonly changed: () => void;
 }

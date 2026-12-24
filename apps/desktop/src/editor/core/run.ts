@@ -4,6 +4,8 @@
  * the cursors, the mode, the insert it starts, the jump.
  */
 
+import { vimError } from "../../model/vimErrors";
+import { bindingOf } from "./keymapTables";
 import { noGitLines, type GitLines } from "./gitLines";
 import { Change, positionAtWantX } from "./change";
 import {
@@ -28,7 +30,7 @@ import {
   type TextObjectContext,
 } from "./context";
 import { clampPos } from "./cursors";
-import { CANNOT_WAIT, type EngineCore } from "./engineCore";
+import { CANNOT_WAIT, type EngineCore, type FeedOptions } from "./engineCore";
 import type { JumpLocation, PendingAnswer } from "./pending";
 import {
   readExLine,
@@ -61,7 +63,7 @@ import type { Command, Forced, ObjectKind } from "./parser";
 import { entryName } from "./entryKeys";
 import { typedLine, parseKeys } from "./keys";
 import { keymapMode } from "./modes";
-import { actionRefusal } from "./registry";
+import { actionRefusal, NORMAL_ONLY } from "./registry";
 import {
   isTyping,
   isVisual,
@@ -223,15 +225,7 @@ export class Run
   // ---- the buffer's language ----
   get language(): Language {
     const { options, language } = this.services;
-    const id = options.has("editor.language")
-      ? String(
-          options.get(
-            "editor.language",
-            this.core.buffer,
-            this.services.window,
-          ),
-        )
-      : "plaintext";
+    const id = options.languageOf(this.core.buffer);
     return language?.languages?.facts(id) ?? { id };
   }
   get features(): LanguageFeatures {
@@ -423,12 +417,13 @@ export class Run
       action.kind === "action"
         ? registry.findAction(action.id)
         : registry.findAlias(action.id);
-    if (entry === undefined) return fail(`E492: ${noSuchCommand(name)}`);
+    if (entry === undefined)
+      return fail(vimError.notACommand(noSuchCommand(name)));
     const mode = keymapMode(this.core.mode);
     const refused =
       mode === "normal" || mode === "visual"
         ? actionRefusal(entry, mode)
-        : "ノーマルモードで使う操作です";
+        : NORMAL_ONLY;
     if (refused !== undefined) return fail(`${name}: ${refused}`);
     if (entry.kind === "alias") {
       // Its keys, typed as DevHub's own after the count, as its key's are.
@@ -442,20 +437,7 @@ export class Run
       if (!typed) this.failed = true;
       return typed;
     }
-    const chars = entry.chars;
-    const recording = this.core.recording !== undefined;
-    const outcome = this.core.pressAction(
-      {
-        kind: "action",
-        id: entry.id,
-        chars:
-          typeof chars === "function"
-            ? (got) => chars({ recording, chars: got })
-            : (chars ?? 0),
-        ...(entry.line === undefined ? {} : { line: entry.line }),
-      },
-      action.count,
-    );
+    const outcome = this.core.pressAction(bindingOf(entry), action.count);
     if (outcome.failed) this.failed = true;
     return !outcome.failed;
   }
@@ -634,13 +616,16 @@ export class Run
       );
     }
   }
-  undo(count: number): number {
-    this.settled("undo");
-    return this.core.undo(count);
+  undo(count: number): void {
+    this.restore("undo", count);
   }
-  redo(count: number): number {
-    this.settled("redo");
-    return this.core.redo(count);
+  redo(count: number): void {
+    this.restore("redo", count);
+  }
+  private restore(way: "undo" | "redo", count: number): void {
+    this.settled(way);
+    if (!this.modifiable) this.error(MODIFIABLE_OFF);
+    else if (this.core[way](count) === 0) this.fail();
   }
   repeatLast(count: number | undefined): boolean {
     this.settled("repeatLast");
@@ -650,10 +635,7 @@ export class Run
     }
     return !this.core.repeatLast(count).failed;
   }
-  feedKeys(
-    keys: readonly Key[],
-    options?: { readonly oneUndoStep?: boolean; readonly noremap?: boolean },
-  ): boolean {
+  feedKeys(keys: readonly Key[], options?: FeedOptions): boolean {
     finish(this, this.core);
     return !this.core.feedKeys(keys, options).failed;
   }
@@ -784,13 +766,15 @@ export function emitJump(core: EngineCore, before: CursorSet): void {
 }
 
 /** Curswant measured where it was left to be. */
-export function resolveWantX(core: EngineCore, set: CursorSet): CursorSet {
+export function resolveWantX(
+  core: Pick<EngineCore, "view">,
+  set: CursorSet,
+): CursorSet {
+  if (!set.cursors.some((c) => Number.isNaN(c.wantX))) return set;
   return {
     ...set,
     cursors: set.cursors.map((c) =>
-      typeof c.wantX === "number" && Number.isNaN(c.wantX)
-        ? { ...c, wantX: core.view.xOf(c.head) }
-        : c,
+      Number.isNaN(c.wantX) ? { ...c, wantX: core.view.xOf(c.head) } : c,
     ),
   };
 }

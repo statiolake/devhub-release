@@ -28,7 +28,7 @@
  *   of the block and `D C` go to the end of every line (`$`).
  */
 
-import { isVisual, order, type VisualMode } from "../types";
+import { isVisual, order, type VisualMode, type CursorSet } from "../types";
 import type { ChangeContext, Pos, AfterChange } from "../context";
 import { clampPos } from "../cursors";
 import { defineAction, defineHook, defineState } from "../registry";
@@ -68,17 +68,7 @@ const originalMode = defineState<VisualMode | undefined>({
   init: () => undefined,
 });
 
-function savedOf(
-  mode: VisualMode,
-  cursors: {
-    readonly cursors: readonly {
-      readonly anchor: Pos;
-      readonly head: Pos;
-      readonly wantX: number | "eol";
-    }[];
-    readonly primary: number;
-  },
-): SavedVisual {
+function savedOf(mode: VisualMode, cursors: CursorSet): SavedVisual {
   return {
     mode,
     primary: cursors.primary,

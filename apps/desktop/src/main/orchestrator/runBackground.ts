@@ -33,8 +33,9 @@
  *   here (`accept` returns false), the one place that holds it.
  */
 
+import { type WorkspaceId } from "../../model/ids.js";
 import type { MemberRunField } from "../../model/taskMoment.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { Handovers, type HandoverPorts, type WriteAt } from "./handover.js";
 
 /** A start or resume of the task's agent, or words sent into its open one. */
@@ -75,7 +76,7 @@ interface Run {
 	/** It starts past the limit, and counts only once handed over. */
 	readonly pastLimit: boolean;
 	/** The Workspace prepared for it, by id (a start). */
-	readonly workspace?: string;
+	readonly workspace?: WorkspaceId;
 	/**
 	 * Resolves once the agent took the words — where they were written, or
 	 * true (a start came up) — or false: nothing went.
@@ -110,14 +111,14 @@ export class MemberRuns {
 		carries: {
 			readonly field?: MemberRunField;
 			readonly pastLimit?: boolean;
-			readonly workspace?: string;
+			readonly workspace?: WorkspaceId;
 		} = {},
 	): boolean {
 		if (kind === "start") {
 			const other = this.inFlightStart(task);
 			if (other !== undefined) {
 				this.ports.log(
-					`[run.start] %${String(task)}: ${label} refused: ${other} is in flight`,
+					`[run.start] ${taskMark(task)}: ${label} refused: ${other} is in flight`,
 				);
 				return false;
 			}
@@ -167,7 +168,7 @@ export class MemberRuns {
 	 * open: no sweep closes it meanwhile. A task done or being closed starts
 	 * nothing, and holds none.
 	 */
-	startsIn(): ReadonlyMap<string, number> {
+	startsIn(): ReadonlyMap<WorkspaceId, TaskId> {
 		return new Map(
 			this.#runs.flatMap((one) =>
 				one.workspace !== undefined && this.ports.open(one.task)
@@ -272,7 +273,7 @@ export class MemberRuns {
 			if (!this.ports.open(run.task)) {
 				this.#runs.splice(this.#runs.indexOf(run), 1);
 				this.ports.log(
-					`[run.start] %${String(run.task)}: ${run.label} dropped: the task is done or being closed`,
+					`[run.start] ${taskMark(run.task)}: ${run.label} dropped: the task is done or being closed`,
 				);
 				continue;
 			}
@@ -290,7 +291,7 @@ export class MemberRuns {
 
 	#start(run: Run): void {
 		run.started = true;
-		this.ports.log(`[run.start] %${String(run.task)}: ${run.label}`);
+		this.ports.log(`[run.start] ${taskMark(run.task)}: ${run.label}`);
 		const finish = (handed: boolean | WriteAt): void => {
 			const at = this.#runs.indexOf(run);
 			if (at >= 0) this.#runs.splice(at, 1);

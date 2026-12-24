@@ -28,7 +28,8 @@ import {
 	priceOf,
 	ratesFor,
 	unpricedName,
-	weightedInput,
+	inputTokens,
+	weightedParts,
 } from "../../model/tokenPrices.js";
 import {
 	type ApiUse,
@@ -374,7 +375,9 @@ describe("the prices", () => {
 		};
 		const opus = ratesFor("claude-opus-5-5", counts)!;
 		// $4 in, $20 out, reads $0.20 (0.05×).
-		expect(weightedInput(counts, opus)).toBeCloseTo(10 + 150 + 1250 + 4000);
+		expect(inputTokens(weightedParts(counts, opus))).toBeCloseTo(
+			10 + 150 + 1250 + 4000,
+		);
 		expect(costOf(counts, opus)).toBeCloseTo(
 			(10 * 4 + 3000 * 0.2 + 1000 * 5 + 2000 * 8 + 200 * 20) / 1e6,
 		);

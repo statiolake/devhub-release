@@ -68,6 +68,7 @@
  * controller starts, reads and closes the fork agents (`ForkPorts`).
  */
 
+import type { SetTimer } from "./heldTimers.js";
 import type { SkippedProfile } from "../../model/orchestratorPurposes.js";
 import { type AgentId } from "../../model/ids.js";
 import { sameCondition } from "../../model/condition.js";
@@ -339,7 +340,7 @@ export interface ForkPorts {
 	) => void;
 	readonly now?: () => number;
 	readonly log?: (line: string) => void;
-	readonly setTimer?: (ms: number, run: () => void) => { cancel(): void };
+	readonly setTimer?: SetTimer;
 	readonly changed?: () => void;
 }
 

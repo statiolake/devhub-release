@@ -17,8 +17,8 @@ import {
   type ContentRevision,
   type LoadedConfig,
 } from "./configStore.js";
-import type { TomlPath } from "./tomlPath.js";
-import { permissionsOf, valueAt } from "./configTables/declare.js";
+import { itemAt, type TomlPath } from "./tomlPath.js";
+import { permissionsOf } from "./configTables/declare.js";
 import { CONFIG_SCHEMA_VERSION, SETTINGS_FILE } from "./configTables/index.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./agentProfile.js";
 import { PLAINTEXT_KEPT } from "./profileSecrets.js";
@@ -1272,7 +1272,7 @@ describe("a write over a file with entries DevHub leaves out", () => {
       const unsaid = permissionsOf(SETTINGS_FILE)
         .filter(
           ([key, one]) =>
-            valueAt(configDocument(defaultConfig()), key) === undefined &&
+            itemAt(configDocument(defaultConfig()), key) === undefined &&
             one.unset === undefined,
         )
         .map(([key]) => key.join("."));

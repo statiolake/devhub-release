@@ -20,7 +20,7 @@ import type { DirectoryEntry } from "../../model/directoryEntry";
 import type { SettingDeclaration } from "../../model/settingLayers";
 import { completionTarget, completeNames, type NameEnv } from "./fileNames";
 import { parseExLine } from "./ex/parse";
-import type { Registry } from "./registry";
+import type { Registry, ExEntry } from "./registry";
 import {
   SETTING_COMMANDS,
   settingMarkdown,
@@ -30,23 +30,10 @@ import {
 import { shown } from "../../model/schema";
 import { TEXT_ENCODINGS } from "../../model/textEncoding";
 
-export type CompletionKind =
-  | "command"
-  | "option"
-  | "file"
-  | "directory"
-  | "buffer"
-  | "extension"
-  | "encoding";
+/** What the line's word is completed as: a command's name, or what a command says its argument is. */
+export type SiteKind = "command" | NonNullable<ExEntry["complete"]>;
 
-/** What the line's word is completed as. */
-export type SiteKind =
-  | "command"
-  | "option"
-  | "file"
-  | "buffer"
-  | "extension"
-  | "encoding";
+export type CompletionKind = SiteKind | "directory";
 
 /** The word under completion: where it starts in the line, and what is typed of it (up to the caret). */
 export interface CompletionSite {

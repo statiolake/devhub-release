@@ -28,7 +28,7 @@ import type { LinkedFiles } from "./linkedFiles.js";
 import type { OpenSessions } from "./openSessions.js";
 import type { Projection } from "./projection.js";
 import type { RunningSettings } from "./runningSettings.js";
-import type { SessionNames } from "./sessionNames.js";
+import type { SessionMetaKeeper } from "./sessionMetaKeeper.js";
 import { shellDocument } from "./shellWindow.js";
 import type { WorktreeResume } from "./worktreeResume.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
@@ -45,7 +45,7 @@ export interface ConversationAnswerParts {
 	readonly engine: EngineClient;
 	readonly drafts: Drafts;
 	readonly notices: ConversationIpcOptions["notices"];
-	readonly sessionNames: SessionNames;
+	readonly sessionMeta: Pick<SessionMetaKeeper, "resumedIn">;
 	readonly closeQuestions: CloseQuestions;
 	readonly agentProfiles: AgentProfiles;
 	readonly worktreeResume: WorktreeResume;
@@ -68,7 +68,7 @@ export function conversationAnswers(
 		engine,
 		drafts,
 		notices,
-		sessionNames,
+		sessionMeta,
 		closeQuestions,
 		agentProfiles,
 		worktreeResume,
@@ -81,8 +81,8 @@ export function conversationAnswers(
 	return {
 		pageIpc: pageIpc(),
 		phoneIpc: phoneIpc(),
-		// `/resume` gives an Agent with no name of its own the name the
-		// session it goes on with was given. A session another Agent is on
+		// `/resume` gives an Agent back what the session it goes on with was
+		// known by. A session another Agent is on
 		// is that one's: the person is taken there.
 		conversations: {
 			...conversations,
@@ -93,7 +93,8 @@ export function conversationAnswers(
 					return;
 				}
 				await conversations.resume(agentId, session);
-				await sessionNames.sessionResumedIn(agentId, session);
+				const agent = model().agent(agentId);
+				if (agent !== undefined) sessionMeta.resumedIn(agent, session);
 			},
 		},
 		drafts,

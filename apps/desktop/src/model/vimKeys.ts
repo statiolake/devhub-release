@@ -176,7 +176,7 @@ function spell(mods: ReadonlySet<KeyModifier>, key: string): Key {
   const prefix = MODIFIER_ORDER.filter((m) => mods.has(m))
     .map((m) => `${m}-`)
     .join("");
-  return `<${prefix}${key}>`;
+  return chord(prefix, key);
 }
 
 function build(mods: Set<KeyModifier>, name?: string, char?: string): Key {
@@ -198,7 +198,7 @@ function build(mods: Set<KeyModifier>, name?: string, char?: string): Key {
     mods.delete("S"); // Shift is in the character already
   }
   if (mods.size === 0) return c;
-  return spell(mods, CHAR_NAMES[c] ?? c);
+  return spell(mods, c);
 }
 
 /**
@@ -318,9 +318,7 @@ export function isPlainChar(key: Key): boolean {
  * no key one can see).
  */
 export function printKeys(keys: readonly Key[]): string {
-  return keys
-    .map((k) => (k === "<" ? "<lt>" : k === " " ? "<Space>" : k))
-    .join("");
+  return keys.map((k) => (k === "<" || k === " " ? chord("", k) : k)).join("");
 }
 
 /*
@@ -394,13 +392,13 @@ const MODIFIER_KEYS: ReadonlySet<string> = new Set([
 
 const MODIFIER_CODE = /^(Shift|Control|Alt|Meta|OS)(Left|Right)$|^Lang[0-9]$/u;
 
-/** Named keys by `code`, for a Meta chord whose `key` Option replaced. */
+/** Keys whose `code` is the `key` they have a name by, for a Meta chord whose `key` Option replaced. */
 const NAMED_CODES: Readonly<Record<string, string>> = {
-  Enter: "CR",
-  NumpadEnter: "CR",
+  Enter: "Enter",
+  NumpadEnter: "Enter",
   Tab: "Tab",
-  Backspace: "BS",
-  Escape: "Esc",
+  Backspace: "Backspace",
+  Escape: "Escape",
 };
 
 /**
@@ -461,7 +459,8 @@ export function readKey(
     (event.ctrlKey ? "C-" : "") +
     (meta || (event.altKey && NAVIGATION.has(event.key)) ? "M-" : "");
   const named =
-    KEY_NAMES[event.key] ?? (meta ? NAMED_CODES[event.code] : undefined);
+    KEY_NAMES[event.key] ??
+    (meta ? KEY_NAMES[NAMED_CODES[event.code] ?? ""] : undefined);
   if (named !== undefined) {
     return key(chord(mods + (event.shiftKey ? "S-" : ""), named));
   }
@@ -481,7 +480,7 @@ export function readKey(
   // One character from here on; a key with no character (`Unidentified`,
   // `AudioVolumeUp`) is none of the engine's.
   if ([...new Intl.Segmenter().segment(ch)].length !== 1) return NONE;
-  if (mods === "") return key(ch === "<" ? "<lt>" : ch);
+  if (mods === "") return key(ch === "<" ? chord("", ch) : ch);
   // Under a modifier a letter is lower case and Shift is said (`<D-S-z>`:
   // Chrome on a Mac reports Cmd+Shift+Z as "z", with shiftKey).
   if (/^[a-z]$/iu.test(ch)) {

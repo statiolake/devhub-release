@@ -2,10 +2,13 @@
  * `agent new`: an Agent started, in the Workspace the line names.
  */
 
+import { taskMark } from "../../../../model/orchestrationIds.js";
 import { joined } from "../../../../model/japaneseSpacing.js";
 import { namesOfMachine } from "../../../../model/machineId.js";
 import { machineNote } from "../../../../model/machineName.js";
-import { NAME_FROM_LEADER, checkGivenMeta } from "../words/agent.js";
+import { checkGivenMeta } from "../words/agent.js";
+import { mustName } from "../words/start.js";
+import { unnamed } from "../../../../model/startRules.js";
 import type {
 	TellPorts,
 	TellClock,
@@ -15,7 +18,6 @@ import type {
 import type { VerbTable, TellCall } from "../call.js";
 import type { TellCommand } from "../command.js";
 import {
-	startsFromOrchestratorSide,
 	refuseSecondAgent,
 	background,
 	startInBackground,
@@ -25,14 +27,12 @@ import {
 } from "../starts.js";
 import {
 	requiredProfile,
-	requiredGui,
-	memberRefused,
+	startableProfile,
 	requiredManaged,
 	requiredFollowed,
 	modelFits,
 } from "../startProfile.js";
 import { waitingWords, sameMemberProblem, roleOf } from "../words/task.js";
-import { taskIssue } from "../words/issue.js";
 import { ISSUE_LINK_KEY } from "../../../orchestrator/invariant.js";
 import { refuseMissing } from "../missing.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -42,7 +42,7 @@ import {
 	NOT_MAIN_CHECKOUT,
 	type NotMain,
 } from "../words/workspace.js";
-import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
+import type { Task } from "../../../../model/tasks.js";
 
 type Ports = Pick<
 	TellPorts,
@@ -106,7 +106,7 @@ async function agentWorkspace(
 		root,
 		machine,
 		branch,
-		startsFromOrchestratorSide(call) ? "orchestrator" : "person",
+		call.callerIsOrchestratorSide() ? "orchestrator" : "person",
 		branch === undefined ? undefined : command.worktreeName,
 	);
 	const opened = ports.workspaces().find((each) => each.id === id);
@@ -136,9 +136,9 @@ async function agentNaming(
 	missing: string[],
 ): Promise<boolean> {
 	if (call.prepared?.workspaceId !== undefined) return false;
-	const orchestratorSide = startsFromOrchestratorSide(call);
-	if (orchestratorSide && command.name === undefined)
-		missing.push(NAME_FROM_LEADER);
+	const side = call.startSide();
+	for (const one of unnamed(side, { agent: true }, { agent: command.name }))
+		missing.push(mustName(one));
 	worktreeNameProblems(command.worktreeName, missing);
 	if (command.workspace === undefined) return false;
 	let place: WorkspacePlace;
@@ -154,7 +154,7 @@ async function agentNaming(
 		command.branch === undefined ? undefined : "--branch",
 		command.worktreeName === undefined ? undefined : "--worktree-name",
 	].filter((one) => one !== undefined);
-	if (given.length === 0 && !orchestratorSide) return false;
+	if (given.length === 0 && side === "person") return false;
 	const checkout = await mainCheckout(ports, place);
 	if (checkout.kind !== "main") {
 		if (given.length > 0)
@@ -163,16 +163,19 @@ async function agentNaming(
 			);
 		return false;
 	}
-	if (orchestratorSide) {
-		if (command.branch === undefined)
-			missing.push(
-				`クローンのメインのチェックアウト ${workspace.root} では、リーダーの側からは --branch <branch> を付けてください: エージェントはチェックアウトそのものではなく、そのブランチの worktree (まだなければ origin の既定から作ります) で作業します`,
-			);
-		if (command.worktreeName === undefined)
-			missing.push(
-				`${workspace.root} では、リーダーの側からは --worktree-name <folder> を付けてください: クローンの隣に作る worktree のフォルダ名で、あなたが決めます`,
-			);
-	} else if (given.length === 1)
+	const left = unnamed(
+		side,
+		{ branch: true, worktree: true },
+		{ branch: command.branch, worktree: command.worktreeName },
+	);
+	for (const one of left)
+		missing.push(
+			mustName(
+				one,
+				`${workspace.root} はクローンのメインのチェックアウトなので、`,
+			),
+		);
+	if (left.length === 0 && given.length === 1)
 		missing.push(
 			"--branch と --worktree-name は一緒に付けてください (worktree のブランチとフォルダです)",
 		);
@@ -254,24 +257,28 @@ async function newAgent(
 			`--workspace を付けてください: ${workspaceChoices(ports)} (devhub --tell workspace list で確かめられます)`,
 		);
 	const profile = requiredProfile(ports, clock, call, command.profile, missing);
-	requiredGui(call, profile, missing);
-	memberRefused(ports, clock, call, profile, command.task, missing);
+	startableProfile(ports, clock, call, profile, command.task, missing);
 	requiredManaged(call, command.managed, profile, command.task, missing);
 	if (command.prompt !== undefined)
 		requiredFollowed(profile, "--prompt", missing);
 	modelFits(profile, command.model, missing);
 	const task = command.task === undefined ? undefined : call.task(command.task);
-	if (task?.state.kind === "done")
-		missing.push(
-			`%${String(task.id)} は完了しています。新しい作業は開いているタスクに付けてください (task new)`,
-		);
 	// A task waiting in the plan is started on all the same: its wait is
 	// said with the answer, never a refusal
 	// (as `agent resume`). Said when typed, once: one given past the slots
 	// and carried out now is not said again.
-	const waits = task === undefined || call.background ? "" : waitingWords(task);
+	const waits =
+		task === undefined || call.background
+			? ""
+			: waitingWords(ports.orchestrator.tasks.plan(), task);
 	// Read again when a held start is carried out: the task's agents now.
-	if (task !== undefined) sameMemberProblem(task, command.name, missing);
+	if (task !== undefined)
+		sameMemberProblem(
+			task,
+			ports.orchestrator.members.agentsOf(task),
+			command.name,
+			missing,
+		);
 	// From the orchestrator's side a task's Issue is started the one way
 	// that links it and makes its worktree: `issue assign`. Not a start
 	// whose Workspace was settled before (`prepared`): one typed so was
@@ -280,10 +287,10 @@ async function newAgent(
 	// Issue's worktree, made already.
 	const issue =
 		task === undefined ||
-		!startsFromOrchestratorSide(call) ||
+		!call.callerIsOrchestratorSide() ||
 		call.prepared?.workspaceId !== undefined
 			? undefined
-			: taskIssue(task);
+			: task.issue;
 	if (issue !== undefined)
 		missing.push(issueAssignInstead(ports, task!, issue, command));
 	const mainCheckout = await agentNaming(ports, call, command, missing);
@@ -330,12 +337,10 @@ async function newAgent(
 		const bound =
 			task === undefined
 				? undefined
-				: ports.orchestrator.board.taskWire(
-						ports.orchestrator.tasks.bindTask(
-							task.id,
-							[agentId],
-							roleOf(command.role),
-						),
+				: ports.orchestrator.tasks.bindTask(
+						task.id,
+						[agentId],
+						roleOf(command.role),
 					);
 		// Started from the orchestrator's side, it is the orchestrator's,
 		// whatever it was asked (a held start carried out by DevHub
@@ -353,7 +358,7 @@ async function newAgent(
 	if (command.prompt !== undefined)
 		ports.queueText(agentId, call.bySpeaker(command.prompt, agentId));
 	return {
-		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${command.model === undefined ? "" : `、モデル ${command.model}`}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。%${String(bound.id)} に付けました`}${command.prompt === undefined ? "" : "。準備ができたらプロンプトを伝えます"}。${waits}`,
+		message: `エージェント ${agentId} (${profile!.id}、${profile!.presentation.toUpperCase()}${command.model === undefined ? "" : `、モデル ${command.model}`}) を ${workspace.root} で起動しています${opened}${bound === undefined ? "" : `。${taskMark(bound.id)} に付けました`}${command.prompt === undefined ? "" : "。準備ができたらプロンプトを伝えます"}。${waits}`,
 		data: {
 			agentId,
 			workspaceId: workspace.id,
@@ -375,7 +380,7 @@ async function newAgent(
  */
 function issueAssignInstead(
 	ports: Ports,
-	task: TaskWire,
+	task: Task,
 	issue: string,
 	command: Extract<TellCommand, { verb: "agent-new" }>,
 ): string {
@@ -403,7 +408,7 @@ function issueAssignInstead(
 	const role = secondary
 		? "。副担当は PR に付けます: Issue のエージェントは 1 体だけです"
 		: "";
-	const head = `%${String(task.id)} は Issue ${issue} をリンクしています。メンバーは issue assign で始めてください (メンバーを付け、コードのリポジトリに worktree を作ります${role})`;
+	const head = `${taskMark(task.id)} は Issue ${issue} をリンクしています。メンバーは issue assign で始めてください (メンバーを付け、コードのリポジトリに worktree を作ります${role})`;
 	if (code === undefined)
 		return `${head}。--workspace ${command.workspace ?? "-"} はそのクローンではないので、コードのリポジトリを指定してください — devhub --tell issue assign ${item} --task ${String(task.id)} ${secondary ? "--secondary" : "--primary"} --repo <作業するコードのリポジトリの GitHub URL> --branch <branch> --worktree-name <folder> --name <name> --profile ${profile} --action <id|none> --managed`;
 	return `${head} — devhub --tell issue assign ${item} --task ${String(task.id)} ${secondary ? "--secondary" : "--primary"} --repo ${code} --branch <branch> --worktree-name <folder> --name <name> --profile ${profile} --action <id|none> --managed (リーダーの側からは、Issue のあるタスクを agent new で始めません)`;

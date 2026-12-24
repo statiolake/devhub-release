@@ -14,7 +14,12 @@
  * off; one that came due while off goes when it turns on.
  */
 
-import type { TaskId, GateId } from "../../model/orchestrationIds.js";
+import {
+	taskMark,
+	gateMark,
+	type TaskId,
+	type GateId,
+} from "../../model/orchestrationIds.js";
 import { timeLength } from "../../model/amounts.js";
 import { gitHubItemKey, type KnownItem } from "../../model/github.js";
 import type { Agent } from "../../model/agent.js";
@@ -24,6 +29,8 @@ import {
 	isTaskRef,
 	refId,
 	refWords,
+	deadlineRisk,
+	type DeadlineRisk,
 	type Gate,
 } from "../../model/plan.js";
 import { subjectKey } from "../../model/subject.js";
@@ -66,14 +73,14 @@ export function nextReviewAt(
 /** The plan as a review saw it: what the next says changed since. */
 interface ReviewedState {
 	readonly tasks: ReadonlyMap<
-		number,
+		TaskId,
 		{ readonly rev: number; readonly open: boolean; readonly agents: number }
 	>;
 	readonly edges: string;
 	readonly met: ReadonlySet<GateId>;
 	readonly gates: number;
 	/** Each deadline's risk then: its kind, not its shares (they move with the clock). */
-	readonly risks: ReadonlyMap<TaskId, "behind" | "late" | "overdue">;
+	readonly risks: ReadonlyMap<TaskId, DeadlineRisk>;
 	/** The plan order then. */
 	readonly order: readonly TaskId[];
 	readonly person: number;
@@ -152,7 +159,7 @@ export class PlanReview {
 	>();
 
 	/** Each deadline's risk as last read: the graph's flags. */
-	#behind = new Map<TaskId, "behind" | "late" | "overdue">();
+	#behind = new Map<TaskId, DeadlineRisk>();
 
 	/** When the plan review was last asked for (dispatched): asked once. */
 	#reviewAskedAt: number | undefined;
@@ -195,6 +202,11 @@ export class PlanReview {
 			PLAN_REVIEW_EVERY_MS,
 			this.ports.now(),
 		);
+	}
+
+	/** When the plan or its review is next due (`DuePart`). */
+	moments(now: number): readonly (number | undefined)[] {
+		return [this.planNextAt(now), this.nextReviewAt];
 	}
 
 	/**
@@ -264,7 +276,7 @@ export class PlanReview {
 				const held = plan
 					.succs(gateRef(gate.id))
 					.filter(isTaskRef)
-					.map((ref) => `%${String(refId(ref))}`);
+					.map((ref) => taskMark(refId(ref)));
 				return {
 					id: gate.id,
 					age: timeLength(now - gate.createdAt),
@@ -345,13 +357,12 @@ export class PlanReview {
 		if (due.length > 0) {
 			const clock = (at: number) => clockAt(at, now);
 			const lines = due.map((gate) => {
-				const id = String(gate.id);
 				const waiting = plan
 					.succs(gateRef(gate.id))
 					.filter((one) => !plan.satisfied(one))
 					.map(refWords)
 					.join(", ");
-				return `gate=${id} ${gate.conditions.map(termShort).join(" / ")} by ${satisfierWords(gate.by)} — 待っているもの: ${waiting === "" ? "なし" : waiting}${gate.checked === undefined ? "" : `。前回: ${clock(gate.checked.at)}「${gate.checked.note}」`}`;
+				return `${gateMark(gate.id)} ${gate.conditions.map(termShort).join(" / ")} by ${satisfierWords(gate.by)} — 待っているもの: ${waiting === "" ? "なし" : waiting}${gate.checked === undefined ? "" : `。前回: ${clock(gate.checked.at)}「${gate.checked.note}」`}`;
 			});
 			// Each gate due is a row; its marks are the slot it is on since it
 			// fell due, so one still unanswered on its next slot is said again.
@@ -386,18 +397,12 @@ export class PlanReview {
 	 */
 	watchBehind(now: number): void {
 		const plan = this.ports.tasks.plan();
-		const seen = new Map<TaskId, "behind" | "late" | "overdue">();
+		const seen = new Map<TaskId, DeadlineRisk>();
 		for (const root of plan.deadlineRoots()) {
 			if (this.ports.cards.quietWorkflow(root.id)) continue;
 			const urgency = plan.urgency(root.id, now);
 			if (urgency === undefined) continue;
-			const clause = urgency.overdue
-				? "overdue"
-				: urgency.infeasible !== undefined
-					? "late"
-					: urgency.behind
-						? "behind"
-						: undefined;
+			const clause = deadlineRisk(urgency);
 			if (clause === undefined) continue;
 			seen.set(root.id, clause);
 		}
@@ -512,7 +517,7 @@ export class PlanReview {
 	}
 
 	/** The risk task `id`'s deadline is at, as last read. */
-	behindOf(id: TaskId): "behind" | "late" | "overdue" | undefined {
+	behindOf(id: TaskId): DeadlineRisk | undefined {
 		return this.#behind.get(id);
 	}
 
@@ -550,7 +555,7 @@ export function orderInversions(
 	const why = (id: TaskId) => {
 		const gates = gatesOf(id);
 		return gates.length > 0
-			? `${word(id)}: gate=${gates.map((one) => String(one.id)).join(",")} 予定超過`
+			? `${word(id)}: ${gates.map((one) => gateMark(one.id)).join("、")} 予定超過`
 			: word(id);
 	};
 	const out: string[] = [];
@@ -560,7 +565,7 @@ export function orderInversions(
 		const below = open.slice(at + 1).find((other) => !stuck(other));
 		if (below !== undefined)
 			out.push(
-				`%${String(id)} (${why(id)}) が %${String(below)} (${word(below)}) より上`,
+				`${taskMark(id)} (${why(id)}) が ${taskMark(below)} (${word(below)}) より上`,
 			);
 	});
 	return out.length <= 6
@@ -581,24 +586,25 @@ export function reviewChanges(
 	const out: string[] = [];
 	// Gone from the store (done, or dropped): finished since.
 	for (const [id, was] of before.tasks)
-		if (was.open && !now.tasks.has(id)) out.push(`%${String(id)} 完了`);
+		if (was.open && !now.tasks.has(id)) out.push(`${taskMark(id)} 完了`);
 	for (const [id, task] of now.tasks) {
 		const was = before.tasks.get(id);
-		if (was === undefined) out.push(`%${String(id)} 追加`);
-		else if (was.open && !task.open) out.push(`%${String(id)} 完了`);
-		else if (task.open && was.rev !== task.rev) out.push(`%${String(id)} 変更`);
+		if (was === undefined) out.push(`${taskMark(id)} 追加`);
+		else if (was.open && !task.open) out.push(`${taskMark(id)} 完了`);
+		else if (task.open && was.rev !== task.rev)
+			out.push(`${taskMark(id)} 変更`);
 		else if (task.open && was.agents !== task.agents)
-			out.push(`%${String(id)} の担当`);
+			out.push(`${taskMark(id)} の担当`);
 	}
 	for (const id of now.met)
-		if (!before.met.has(id)) out.push(`gate=${String(id)} 満たされた`);
+		if (!before.met.has(id)) out.push(`${gateMark(id)} 満たされた`);
 	if (now.gates > before.gates) out.push("ゲート追加");
 	if (now.edges !== before.edges) out.push("依存の変更");
 	const risky = [...now.risks.keys()].filter(
 		(id) => before.risks.get(id) !== now.risks.get(id),
 	);
 	if (risky.length > 0)
-		out.push(`期限の危うさ ${risky.map((id) => `%${String(id)}`).join(" ")}`);
+		out.push(`期限の危うさ ${risky.map(taskMark).join(" ")}`);
 	// The order among the tasks in both: a task added or done is not a move.
 	const common = (order: readonly TaskId[], other: readonly number[]) =>
 		order.filter((id) => other.includes(id)).join(",");
@@ -610,10 +616,9 @@ export function reviewChanges(
 	// want it elsewhere. A gate newly past its time, too.
 	for (const [id, kind] of now.states ?? [])
 		if (before.states?.has(id) === true && before.states.get(id) !== kind)
-			out.push(`%${String(id)} ${TASK_STATE_WORDS[kind]}に`);
+			out.push(`${taskMark(id)} ${TASK_STATE_WORDS[kind]}に`);
 	for (const id of now.overdue ?? [])
-		if (before.overdue?.has(id) !== true)
-			out.push(`gate=${String(id)} 予定超過`);
+		if (before.overdue?.has(id) !== true) out.push(`${gateMark(id)} 予定超過`);
 	return out.length <= 6
 		? out
 		: [...out.slice(0, 6), `ほか ${String(out.length - 6)} 件`];

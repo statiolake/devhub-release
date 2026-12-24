@@ -238,6 +238,7 @@ import type { SentRecord } from "./hostLink.js";
 import { type Reason, reasonIn } from "../../../model/refusal.js";
 import {
 	standsHeld,
+	underReview,
 	type HeldEditor,
 	type PendingId,
 	type RemovedPending,
@@ -358,6 +359,8 @@ export interface ConversationPorts {
 	/** What it reads as (`facts`) may have changed by something no event says. */
 	readonly changed: () => void;
 	readonly settings: () => ConversationSettings;
+	/** The Orchestrator sends the Agent on after a usage limit (`LimitOthers`). */
+	readonly orchestrators: () => boolean;
 	readonly clock: Clock;
 	/** Where it keeps what it holds. */
 	readonly held: HeldKeeping;
@@ -368,11 +371,14 @@ export interface ConversationPorts {
 
 /**
  * Asked before each message is written to a CLI that is up: whether what it
- * runs on may be asked for more (`AgentBilling.mayWrite`); why not, else.
- * `atRest`: neither a turn runs nor anything one set going, so that the CLI
- * can be started again on something else, which who answers does by itself.
+ * runs on may be asked for more (`AgentBilling.mayWrite`); why not, else, with
+ * what the person can do. The CLI may have to be started again on something
+ * else for it, which who answers does by itself, weighing what would stop.
  */
-export type MayWrite = (atRest: boolean) => Promise<string | undefined>;
+export type MayWrite = (runs: Runs) => Promise<string | undefined>;
+
+/** What of the Agent a start of its CLI would stop: its turn, else the background tasks it set going, else nothing. */
+export type Runs = "turn" | "tasks" | "nothing";
 
 /** How soon it is asked again for a message that waits for it. */
 export const MAY_WRITE_AGAIN_MS = 5_000;
@@ -482,7 +488,8 @@ export class AgentConversation {
 	#leftRunning: Reason | undefined;
 
 	constructor(ports: ConversationPorts) {
-		const { host, adapter, settings, held, asides, judge } = ports;
+		const { host, adapter, settings, held, asides, judge, orchestrators } =
+			ports;
 		this.#host = host;
 		this.#adapter = adapter;
 		this.#fold = adapter.fold;
@@ -509,7 +516,10 @@ export class AgentConversation {
 			},
 			saying: () => this.#held.saying,
 		};
-		this.#limits = new LimitResumer(keeping, () => settings().limitResume);
+		this.#limits = new LimitResumer(keeping, () => settings().limitResume, {
+			orchestrators,
+			over: this.#changed,
+		});
 		this.#afterStop = new AfterStop(keeping);
 		this.#loops = new LoopKeeper(keeping, () => settings().loop);
 		this.#goals = new GoalKeeper(keeping, () => settings().goal, judge);
@@ -559,8 +569,7 @@ export class AgentConversation {
 			transcript: () => this.#transcript,
 			clock: this.#clock,
 			unfollowed: () => this.#cancel.isCancelled,
-			request: ({ id, question }, history) =>
-				this.command({ kind: "aside", id, question, history }),
+			request: (id, message) => this.command({ kind: "aside", id, message }),
 			fork: (request) => asides.fork(request),
 			settle: (id, outcome) => this.#settleAside(id, outcome),
 			failed: (error) => this.#crash(error),
@@ -673,7 +682,7 @@ export class AgentConversation {
 			crashed: this.#crashed,
 			saying: this.#hasWords(),
 			autoCompactAt: this.#autoCompactAt(),
-			limitResetsAt: this.#limits.reported,
+			limit: this.#limits.limit,
 			...(this.#restoring() ? { restoring: true } : {}),
 			...this.#releaseReading(),
 		};
@@ -880,7 +889,7 @@ export class AgentConversation {
 	 */
 	given(message: PendingMessage): Promise<void> {
 		return this.#held.given(message, () => {
-			if (message.state.kind !== "review") this.#asked();
+			if (!underReview(message)) this.#asked();
 		});
 	}
 
@@ -966,9 +975,9 @@ export class AgentConversation {
 		return this.#limits.cancel();
 	}
 
-	/** Whoever the Agent works for says when it goes on after the usage limit it stopped at (`LimitResumer.whenTold`). */
-	limitResumeWhenTold(): Promise<void> {
-		return this.#limits.whenTold();
+	/** Who sends the Agent on after a usage limit may have changed (`ConversationPorts.orchestrators`). */
+	reconsiderLimit(): void {
+		this.#limits.look();
 	}
 
 	/** The compaction and sleep settings may have changed. */
@@ -1143,10 +1152,20 @@ export class AgentConversation {
 
 	/** Why nothing may be asked of what the CLI runs on now (`MayWrite`); nor may it while nobody can say. */
 	async #refusedNow(): Promise<string | undefined> {
+		const withheld = await this.#mayNotWrite();
+		if (withheld !== this.#transcript.withheld)
+			this.#apply({ type: "withheld", withheld });
+		return withheld;
+	}
+
+	async #mayNotWrite(): Promise<string | undefined> {
 		try {
 			return await this.#mayWrite(
-				!turnRuns(this.#transcript) &&
-					this.#transcript.backgroundTasks.length === 0,
+				turnRuns(this.#transcript)
+					? "turn"
+					: this.#transcript.backgroundTasks.length > 0
+						? "tasks"
+						: "nothing",
 			);
 		} catch (error: unknown) {
 			const why = failureText(error);
@@ -1596,8 +1615,7 @@ export class AgentConversation {
 		if (over === "said") this.#endedNow = true;
 		if (over === "said" || (over === "known" && !this.#attached)) {
 			const unasked = !this.#transcript.pending.some(
-				({ devhub, state }) =>
-					idle || (devhub?.owned === true && state.kind !== "review"),
+				(each) => idle || (each.devhub?.owned === true && !underReview(each)),
 			);
 			if (unasked !== this.#transcript.unasked)
 				this.#apply({ type: "unasked", unasked });

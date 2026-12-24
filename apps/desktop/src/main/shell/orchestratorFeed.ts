@@ -9,12 +9,17 @@
  * (`releaseTerminalAgents`).
  */
 
+import { systemTimer } from "../orchestrator/heldTimers.js";
 import { graphQlRate } from "../../model/githubBudget.js";
 import { gitHubBudgets } from "./githubHttp.js";
 import type { TaskAgentPlace } from "../../model/taskAgents.js";
 import type { Notices } from "./notices.js";
 import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
-import { agentId as parseAgentId, type WorkspaceId } from "../../model/ids.js";
+import {
+	agentId as parseAgentId,
+	type WorkspaceId,
+	type AgentId,
+} from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import type { UserIntent } from "../../model/intents.js";
 import type { LateServices } from "./lateServices.js";
@@ -22,7 +27,11 @@ import { type AppModel } from "../../model/appModel.js";
 import type { Config } from "../../model/config.js";
 import { failureText } from "../../model/failure.js";
 import type { TaskStore } from "../orchestrator/taskStore.js";
-import { adoption, openWorkRecords, terminalRelease } from "./workAgents.js";
+import {
+	adoption,
+	openWorkRecords,
+	terminalRelease,
+} from "../../model/workAgents.js";
 import { workspaceToken } from "../orchestrator/eventWords.js";
 import { GitHubItemSource } from "../orchestrator/githubItems.js";
 import type { KnownItem } from "../../model/github.js";
@@ -103,10 +112,7 @@ export class OrchestratorFeed {
 				this.githubStatus.publish();
 				this.#ports.services.orchestrator.board.publish();
 			},
-			setTimer: (ms, run) => {
-				const timer = setTimeout(run, ms);
-				return { cancel: () => clearTimeout(timer) };
-			},
+			setTimer: systemTimer,
 			pace: this.#ports.pace,
 			now: Date.now,
 			random: Math.random,
@@ -116,7 +122,7 @@ export class OrchestratorFeed {
 	}
 
 	/** Every Agent open now: whom a task's record may name (`recordTakes`). */
-	openAgentIds(): ReadonlySet<string> {
+	openAgentIds(): ReadonlySet<AgentId> {
 		return new Set(this.#ports.model().agents.map((agent) => agent.id));
 	}
 
@@ -253,7 +259,7 @@ export class OrchestratorFeed {
 				})
 				.catch(
 					this.#ports.notices.sayFailure(
-						`ターミナルの ${agent.name} をオーケストレーターの管理から外す処理`,
+						`ターミナルの ${agent.name} を Orchestrator の管理から外す処理`,
 					),
 				);
 		}

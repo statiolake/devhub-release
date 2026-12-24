@@ -522,7 +522,7 @@ desktop_build() {
 
 # The devhub command (cli/, Go) the tests run, unless out/cli holds a build
 # of the same sources.
-devhub_cli_hash() { tree_stamp cli apps/desktop/scripts/{build-devhub-cli,targets}.mjs apps/desktop/src/main/shell/layout.json -- "$(go version 2>/dev/null)"; }
+devhub_cli_hash() { tree_stamp cli apps/desktop/scripts/{build-devhub-cli,devhub-cli-sources,targets}.mjs apps/desktop/src/main/shell/layout.json -- "$(go version 2>/dev/null)"; }
 devhub_cli_build() {
 	local stamp witness=apps/desktop/out/cli/SHA256SUMS
 	stamp="$(devhub_cli_hash)"

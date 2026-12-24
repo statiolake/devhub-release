@@ -12,8 +12,26 @@ import { SETTLED_MS } from "../../model/hand";
 /** How far along the card's top edge, and down its right one, the gap asks. */
 const CORNER = { across: 96, down: 48 } as const;
 
-/** How far down from the card's top edge an open handle and its inset go. */
-const OPEN_DOWN = 36;
+/** The handle's height (`--control-height-small`). */
+const HANDLE_HEIGHT = 20;
+
+/**
+ * Where the handle's top is, its mark's and the grip's in the gap being the
+ * same: all are centred on the gap over the card, so opening moves nothing
+ * up or down.
+ */
+export function handleTop(box: LayoutRect): number {
+  return box.y - (PANE_INSET + HANDLE_HEIGHT) / 2;
+}
+
+/** Whether `at` is in the gap around this card's top right corner. */
+function inCorner(box: LayoutRect, at: Point): boolean {
+  const right = box.x + box.width;
+  if (at.x >= right + PANE_INSET || at.y < box.y - PANE_INSET) return false;
+  const above = at.y < box.y && at.x >= right - CORNER.across;
+  const beside = at.x >= right && at.y < box.y + CORNER.down;
+  return above || beside;
+}
 
 /**
  * How long the pointer rests there first: crossing the gap, from the tab
@@ -26,13 +44,7 @@ export function asksForHandle(
   panes: ReadonlyMap<string, LayoutRect>,
   at: Point,
 ): string | undefined {
-  for (const [id, box] of panes) {
-    const right = box.x + box.width;
-    if (at.x >= right + PANE_INSET || at.y < box.y - PANE_INSET) continue;
-    const above = at.y < box.y && at.x >= right - CORNER.across;
-    const beside = at.x >= right && at.y < box.y + CORNER.down;
-    if (above || beside) return id;
-  }
+  for (const [id, box] of panes) if (inCorner(box, at)) return id;
   return undefined;
 }
 
@@ -54,14 +66,16 @@ export function paneAt(
 
 /**
  * Whether the pointer, the handle of the pane at `box` open, is still by
- * it: in the corner, from the gap down to the handle's own lower edge.
+ * it: in the corner that asks for it, or level with the handle there.
  */
 export function keepsHandle(box: LayoutRect, at: Point): boolean {
   const right = box.x + box.width;
+  const top = handleTop(box);
   return (
-    at.x >= right - CORNER.across &&
-    at.x < right + PANE_INSET &&
-    at.y >= box.y - PANE_INSET &&
-    at.y < box.y + OPEN_DOWN
+    inCorner(box, at) ||
+    (at.x >= right - CORNER.across &&
+      at.x < right + PANE_INSET &&
+      at.y >= top &&
+      at.y < top + HANDLE_HEIGHT)
   );
 }

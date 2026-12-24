@@ -20,20 +20,20 @@
  * Workspace's Agents), ← closes (`TreeTable`), and every column heading sorts.
  */
 
+import { Segmented } from "../shell/components/Segmented";
 import { namesOfMachine } from "../model/machineId";
 import { tokenCount } from "../model/amounts";
 import { reportText, type ReportText } from "../model/tokenReportWords";
 import { useCallback, useMemo, useState } from "react";
 import {
-  type TokenGrouping,
   type TokenQueryWire,
   TOKEN_RANGE_KINDS,
   type TokenRangeKind,
   type TokenReportWire,
   type TokenRowWire,
-  type TokenView,
 } from "../ipc/tokenUsage";
-import { formatCost, formatRate } from "../model/tokenFigures";
+import { formatBilled, formatCost, formatRate } from "../model/tokenFigures";
+import { type TokenGrouping, type TokenView } from "../model/tokenGroupings";
 import type { TokenManagerApi } from "../ipc/tokenManager";
 import { extraUsageRemaining } from "../model/usage";
 import { usePolled } from "../shell/components/polled";
@@ -71,87 +71,38 @@ const said = (text: ReportText | readonly ReportText[]) =>
 /** How often the visible window asks again. */
 export const TOKENS_REFRESH_MS = 5_000;
 
-const RANGES = TOKEN_RANGE_KINDS.map((key) => ({
-  key,
-  label: said({ word: key }),
+const RANGES = TOKEN_RANGE_KINDS.map((id) => ({
+  id,
+  label: said({ word: id }),
 }));
 
-const GROUPINGS: readonly { key: TokenGrouping; label: string }[] = [
-  { key: "agent", label: "エージェント" },
-  { key: "task", label: "タスク" },
-  { key: "workspace", label: "ワークスペース" },
-  { key: "role", label: "役割" },
-  { key: "model", label: "モデル" },
+const GROUPINGS: readonly { id: TokenGrouping; label: string }[] = [
+  { id: "agent", label: "エージェント" },
+  { id: "task", label: "タスク" },
+  { id: "workspace", label: "ワークスペース" },
+  { id: "role", label: "役割" },
+  { id: "model", label: "モデル" },
 ];
 
-const VIEWS: readonly { key: TokenView; label: string; title: string }[] = [
+const VIEWS: readonly { id: TokenView; label: string; tooltip: string }[] = [
   {
-    key: "raw",
+    id: "raw",
     label: "生の値",
-    title:
+    tooltip:
       "処理したすべてのトークン: 入力、キャッシュ読み取り、キャッシュ書き込み、出力",
   },
   {
-    key: "weighted",
+    id: "weighted",
     label: "キャッシュ考慮",
-    title:
+    tooltip:
       "定価で重み付け: キャッシュ読み取りは安く、書き込みは高い。ヒット率と見積もり費用付き",
   },
 ];
-
-/**
- * A row of buttons of which one is chosen, with a radio group's keys
- * (`accessibility/roleKeys.ts`).
- */
-function Segmented<K extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: readonly { key: K; label: string; title?: string }[];
-  value: K;
-  onChange: (key: K) => void;
-}) {
-  return (
-    <div className="mac-segmented" role="radiogroup" aria-label={label}>
-      {options.map((one) => (
-        <button
-          key={one.key}
-          type="button"
-          className="mac-button"
-          role="radio"
-          aria-checked={value === one.key}
-          title={one.title}
-          onClick={() => {
-            onChange(one.key);
-          }}
-        >
-          {one.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** A value for `<input type="datetime-local">`, in local time. */
 function localInput(ms: number): string {
   const at = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
   return at.toISOString().slice(0, 16);
-}
-
-/** Minor units of a currency (cents for USD), as money. */
-function formatMinor(minor: number, currency: string | undefined): string {
-  const code = currency ?? "USD";
-  try {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: code,
-    }).format(minor / 100);
-  } catch {
-    return `${(minor / 100).toFixed(2)} ${code}`;
-  }
 }
 
 /**
@@ -160,7 +111,7 @@ function formatMinor(minor: number, currency: string | undefined): string {
  * the monthly spend limit. Anthropic's own figures, from the usage endpoint
  * the CLI reads (`GET /api/oauth/usage`, `extra_usage`): they count every
  * use of the plan, in DevHub or not. Not the Max plan's monthly API credits,
- * which DevHub's Agent SDK backend spends with the API key
+ * which DevHub's Agents spend with the API key
  * (`docs/claude-billing.md`).
  */
 export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
@@ -168,7 +119,7 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
   if (extra === undefined) return null;
   const remaining = extraUsageRemaining(extra);
   const money = (minor: number | undefined) =>
-    minor === undefined ? "—" : formatMinor(minor, extra.currency);
+    minor === undefined ? "—" : formatBilled(minor, extra.currency);
   return (
     <section className="tm-header tk-api" aria-label="今月の Extra usage">
       <div className="tm-header-top">
@@ -274,7 +225,7 @@ export function ApiMonth({ report }: { report: TokenReportWire }) {
         <Figure
           label="API での DevHub"
           value={tokenCount(devhub.total)}
-          title="今月、DevHub のエージェントが Agent SDK バックエンド（API キー）で使ったトークン"
+          title="今月、DevHub のエージェントが API キーで使ったトークン"
         />
       </dl>
     </section>
@@ -625,8 +576,8 @@ export function TokensView({
         <Segmented
           label="表示"
           options={VIEWS}
-          value={view}
-          onChange={chooseView}
+          chosen={view}
+          onChoose={chooseView}
         />
         <button
           type="button"
@@ -642,14 +593,14 @@ export function TokensView({
           <Segmented
             label="期間"
             options={RANGES}
-            value={range}
-            onChange={setRange}
+            chosen={range}
+            onChoose={setRange}
           />
           <Segmented
             label="グループ化"
             options={GROUPINGS}
-            value={by}
-            onChange={setBy}
+            chosen={by}
+            onChoose={setBy}
           />
           {range === "custom" ? (
             <div className="tk-custom">
@@ -720,7 +671,7 @@ export function TokensView({
           columns={
             <div role="row" className="tm-row tm-columns tk-row">
               <div role="columnheader" className="tm-name">
-                {GROUPINGS.find((one) => one.key === by)?.label}
+                {GROUPINGS.find((one) => one.id === by)?.label}
               </div>
               <div role="columnheader" className="tk-trend">
                 推移

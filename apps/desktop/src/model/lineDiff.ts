@@ -42,6 +42,7 @@ export function mergeDiff(oldText: string, newText: string): MergedLine[] {
   const middle = editScript(
     a.slice(head, a.length - tail),
     b.slice(head, b.length - tail),
+    MOST_EDITS_DRAWN,
   );
   let removed: MergedLine[] = [];
   let added: MergedLine[] = [];
@@ -110,8 +111,11 @@ export interface LineChange {
   readonly was: readonly string[];
 }
 
-/** Lines added and removed past this many are one change, not a script of them: it is worked out as the person types. */
+/** The most lines added and removed that are looked for one by one (`editScript`) as the person types. */
 const MOST_EDITS = 1_000;
+
+/** The same for a diff drawn once: the search takes memory by the square of it, 36 MB here. */
+const MOST_EDITS_DRAWN = 3_000;
 
 /** Where the lines `b` differ from the lines `a`, in order. */
 export function lineChanges(
@@ -127,12 +131,6 @@ export function lineChanges(
     count,
     was: old,
   });
-  // One side has none of it: no script to look for.
-  const script =
-    was.length === 0 || now.length === 0
-      ? undefined
-      : editScript(was, now, MOST_EDITS);
-  if (script === undefined) return [change(head, now.length, was)];
   const out: LineChange[] = [];
   let at = head;
   let count = 0;
@@ -143,7 +141,7 @@ export function lineChanges(
     count = 0;
     old = [];
   };
-  for (const op of script) {
+  for (const op of editScript(was, now, MOST_EDITS)) {
     if (op.kind === "same") {
       flush();
       at += 1;
@@ -160,29 +158,29 @@ type Op =
   | { readonly kind: "added"; readonly b: number };
 
 /**
- * Myers' O((N+M)D) shortest edit script from `a` to `b`, in order;
- * nothing: it takes more than `most` lines added and removed.
+ * Myers' O((N+M)D) shortest edit script from `a` to `b`, in order. One that
+ * takes more than `most` lines added and removed is all of `a` removed and all
+ * of `b` added, as it is where either has no lines.
  */
-function editScript(a: readonly string[], b: readonly string[]): Op[];
 function editScript(
   a: readonly string[],
   b: readonly string[],
   most: number,
-): Op[] | undefined;
-function editScript(
-  a: readonly string[],
-  b: readonly string[],
-  most = Infinity,
-): Op[] | undefined {
+): Op[] {
   const n = a.length;
   const m = b.length;
+  const whole = (): Op[] => [
+    ...a.map((_, at) => ({ kind: "removed" as const, a: at })),
+    ...b.map((_, at) => ({ kind: "added" as const, b: at })),
+  ];
+  if (n === 0 || m === 0) return whole();
   const max = n + m;
   const offset = max + 1;
   const v = new Int32Array(2 * max + 3);
   const trace: Int32Array[] = [];
-  let found = n === 0 && m === 0;
+  let found = false;
   for (let d = 0; d <= max && !found; d += 1) {
-    if (d > most) return undefined;
+    if (d > most) return whole();
     // What this round can read of the ones before: `k` from -d-1 to d+1.
     trace.push(v.slice(offset - d - 1, offset + d + 2));
     for (let k = -d; k <= d; k += 2) {
@@ -233,9 +231,16 @@ function editScript(
 /** How many unchanged lines stand around a change in a hunk, as `git diff`'s default. */
 export const HUNK_CONTEXT = 3;
 
+/** One place two texts differ, as a unified diff says it. */
+export interface DiffHunk {
+  /** Where it is in both texts: `@@ -3,7 +3,8 @@`. */
+  readonly header: string;
+  /** Its body: ` ` unchanged, `-` removed, `+` added. */
+  readonly lines: readonly string[];
+}
+
 /**
- * The hunks of a diff from `oldText` to `newText`, each as unified-diff body
- * lines (` ` unchanged, `-` removed, `+` added): every change with up to
+ * The hunks of a diff from `oldText` to `newText`: every change with up to
  * `context` unchanged lines either side, two changes closer than twice that
  * in one hunk. Two equal texts have none.
  */
@@ -243,12 +248,12 @@ export function diffHunks(
   oldText: string,
   newText: string,
   context: number = HUNK_CONTEXT,
-): string[][] {
+): DiffHunk[] {
   const lines = mergeDiff(oldText, newText);
   const changed = lines.flatMap((line, at) =>
     line.kind === "same" ? [] : [at],
   );
-  const hunks: string[][] = [];
+  const hunks: DiffHunk[] = [];
   let at = 0;
   while (at < changed.length) {
     const from = Math.max(0, changed[at]! - context);
@@ -258,15 +263,28 @@ export function diffHunks(
       last = changed[at]!;
     }
     const to = Math.min(lines.length, last + context + 1);
-    hunks.push(
-      lines
-        .slice(from, to)
-        .map(
-          (line) =>
-            `${line.kind === "same" ? " " : line.kind === "removed" ? "-" : "+"}${line.text}`,
-        ),
-    );
+    const before = lines.slice(0, from);
+    const hunk = lines.slice(from, to);
+    hunks.push({
+      header: `@@ -${span(before, hunk, "added")} +${span(before, hunk, "removed")} @@`,
+      lines: hunk.map(
+        (line) =>
+          `${line.kind === "same" ? " " : line.kind === "removed" ? "-" : "+"}${line.text}`,
+      ),
+    });
     at += 1;
   }
   return hunks;
+}
+
+/** Where `hunk` is on the side that has no `absent` lines: its first line and how many, the line before it when none. */
+function span(
+  before: readonly MergedLine[],
+  hunk: readonly MergedLine[],
+  absent: MergedKind,
+): string {
+  const count = (lines: readonly MergedLine[]) =>
+    lines.filter((line) => line.kind !== absent).length;
+  const many = count(hunk);
+  return `${String(count(before) + (many === 0 ? 0 : 1))},${String(many)}`;
 }

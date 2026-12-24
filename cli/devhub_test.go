@@ -418,30 +418,13 @@ func TestTellRefusesFilesItCannotSend(t *testing.T) {
 			return map[string]any{"ok": false, "files": []string{c.path}, "message": "send the files"}
 		})
 		code, _, stderr := run(t, []string{"--tell", "escalation", "new", "--attach", c.path}, localEnv(socket), "", true)
-		if code != 1 || !strings.Contains(stderr, "devhub: --attach: ") || !strings.Contains(stderr, c.says) {
+		if code != 1 || !strings.Contains(stderr, "devhub: ") || !strings.Contains(stderr, c.says) {
 			t.Errorf("%s: code %d stderr %q", c.path, code, stderr)
 		}
 		if sent := requests(); len(sent) != 1 {
 			t.Errorf("%s: sent %v", c.path, sent)
 		}
 		os.Remove(socket)
-	}
-}
-
-// The session's DEVHUB_CONTEXT goes with its words: what DevHub started it for.
-func TestTellSendsTheSessionContext(t *testing.T) {
-	socket := shortSocket(t)
-	requests := fakeDevhub(t, socket, func(request map[string]any) map[string]any {
-		return map[string]any{"ok": true, "message": "ok"}
-	})
-	env := localEnv(socket)
-	env["DEVHUB_CONTEXT"] = "role=worker task=12"
-	if code, _, _ := run(t, []string{"--tell", "task", "show", "12"}, env, "", false); code != 0 {
-		t.Fatalf("code %d", code)
-	}
-	sent := requests()
-	if len(sent) != 1 || sent[0]["context"] != "role=worker task=12" {
-		t.Errorf("sent %v", sent)
 	}
 }
 

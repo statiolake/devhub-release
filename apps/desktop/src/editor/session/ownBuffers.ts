@@ -13,8 +13,9 @@ import {
   type Session,
   type WindowId,
 } from "./model";
+import type { BufferKind } from "../../model/editorSessionFile";
 
-export type OwnKind = "files" | "lspTrace";
+export type OwnKind = Extract<BufferKind, "files" | "lspTrace">;
 
 /** The session's one buffer of `kind`, if it has made it. */
 export function ownBuffer(

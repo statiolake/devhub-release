@@ -37,6 +37,7 @@ import type { Condition } from "./condition.js";
 import type { TaskAgent } from "./taskAgents.js";
 import type { VerbCaller } from "./verbCards.js";
 import {
+  taskMark,
   type TaskId,
   escalationId,
   type EscalationId,
@@ -68,6 +69,7 @@ import {
   standsFor,
   withdrawEscalation,
   type Escalation,
+  type EscalationAnswer,
   type EscalationAnsweredBy,
   type EscalationScreener,
   type NewEscalation,
@@ -92,6 +94,35 @@ function escalationIn(file: TasksFile, id: EscalationId): Escalation {
       NOT_HELD_SHOWN.escalation,
     );
   return found;
+}
+
+/**
+ * The person's own answer to what DevHub raised on the CLI's prompt `marks`
+ * (`permissionMarks`), the latest: what alone lets another answer the prompt
+ * for them. One a leader's turn gave (`answer.by`) is none.
+ */
+export function promptAnswered(
+  escalations: readonly Escalation[],
+  marks: string,
+): Escalation | undefined {
+  return escalations
+    .filter(
+      (one) =>
+        escalationState(one) === "answered" &&
+        one.answer?.by === undefined &&
+        one.condition?.kind === "permission" &&
+        one.condition.marks === marks,
+    )
+    .sort((a, b) => (b.answer?.at ?? 0) - (a.answer?.at ?? 0))[0];
+}
+
+/** The one of the CLI's `choices` that `answer` is, by its button or its words; undefined: words to be read. */
+export function choiceAnswered<C extends { readonly label: string }>(
+  answer: EscalationAnswer | undefined,
+  choices: readonly C[],
+): C | undefined {
+  const said = answer?.option ?? answer?.markdown.trim();
+  return choices.find((one) => one.label === said);
 }
 
 /** `file` with escalation `next` in the place of the one of its number. */
@@ -133,12 +164,12 @@ export function raiseEscalation(
   if (task === undefined)
     refuse(
       options.finished?.(taskId) === true
-        ? `%${String(taskId)} は終わっています。エスカレーションは開いている作業について上げてください。`
-        : `%${String(taskId)} はありません。task show で番号を確かめてください。`,
+        ? `${taskMark(taskId)} は終わっています。エスカレーションは開いている作業について上げてください。`
+        : `${taskMark(taskId)} はありません。task show で番号を確かめてください。`,
     );
   if (task.done !== undefined)
     refuse(
-      `%${String(task.id)} は完了しています。エスカレーションは開いている作業について上げてください。`,
+      `${taskMark(task.id)} は完了しています。エスカレーションは開いている作業について上げてください。`,
     );
   const id = escalationId(given.nextEscalation);
   const made = onTheBoard(
@@ -278,7 +309,7 @@ export function reattachWords(
         : agents.find((agent) => agent.agentId === one.agentId);
     if (kept !== undefined) flags.push(`--agent ${kept.agentId}`);
     rules.push(
-      `%${String(one.taskId)} にはエージェントがいるので、リーダーが上げるときも --agent が要ります${kept === undefined ? ` (${agents.map((agent) => `${agent.agentId} (${agent.name})`).join("、")} のどれか)` : ` (前と同じ ${kept.agentId} (${kept.name}))`}`,
+      `${taskMark(one.taskId)} にはエージェントがいるので、リーダーが上げるときも --agent が要ります${kept === undefined ? ` (${agents.map((agent) => `${agent.agentId} (${agent.name})`).join("、")} のどれか)` : ` (前と同じ ${kept.agentId} (${kept.name}))`}`,
     );
   }
   const named =
@@ -335,17 +366,25 @@ function raised(
 
 /**
  * Why `by` may not take back `one`: it is its raiser's own to end, and the
- * leader's and the person's. Undefined: they may.
+ * leader's and the person's. DevHub's own stands on what it saw: only the
+ * person's answer, or that reading false, takes it down, never a command (a
+ * CLI's prompt answered around the person, `agent answer`). Undefined: they
+ * may.
  */
 export function withdrawRefusal(
   one: Escalation,
   by: Withdrawer,
   agents: readonly TaskAgent[],
 ): string | undefined {
-  if (by.who === "person" || by.who === "leader") return undefined;
-  // No Agent named says nothing of who asks: never its raiser.
-  if (by.agentId !== undefined && raised(one, by.agentId, agents))
-    return undefined;
+  const may =
+    by.who === "person" ||
+    by.who === "leader" ||
+    // No Agent named says nothing of who asks: never its raiser.
+    (by.agentId !== undefined && raised(one, by.agentId, agents));
+  if (may)
+    return one.condition === undefined && one.origin !== "devhub"
+      ? undefined
+      : `${escalationRef(one.id)} は DevHub が見たことから上げたもの (${one.condition?.kind ?? one.kind}) です。答えるのはマスターだけで、そうでなければ元のことが終わると消えます。それまでにすることをメンバーに伝えてください (agent send)。`;
   return `${escalationRef(one.id)} は ${raiserOf(one)} が上げたものなので、取り下げられるのは上げた本人とリーダー、マスターだけです。何もしていません。もう要らないと思うなら、そのわけを添えてリーダーに頼んでください。`;
 }
 
@@ -566,14 +605,14 @@ export function raiseByDevhub(
   const task = file.tasks.find((one) => one.id === taskId);
   if (task === undefined || task.done !== undefined)
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, which is not open.`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on ${taskMark(taskId)}, which is not open.`,
     );
   // A trouble standing there overrides it (`model/forMaster.ts`): the
   // caller holds it (`overridingTrouble`), its condition read again each pass.
   const trouble = overridingTrouble(file, taskId);
   if (trouble !== undefined)
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, where ${troubleRef(trouble.id)} stands: never both.`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on ${taskMark(taskId)}, where ${troubleRef(trouble.id)} stands: never both.`,
     );
   const kind = devhubKindOf(raise.condition);
   const options = raise.options ?? [];

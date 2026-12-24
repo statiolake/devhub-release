@@ -13,6 +13,7 @@
  * happens to be current.
  */
 
+import { systemTimer } from "../orchestrator/heldTimers.js";
 import {
 	machineIdOf,
 	type MachineId,
@@ -68,7 +69,11 @@ import {
 } from "../../ipc/appShell.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
-import { locationKey, workspaceLocation } from "../../model/location.js";
+import {
+	locationKey,
+	workspaceAt,
+	workspaceLocation,
+} from "../../model/location.js";
 import {
 	agentId as parseAgentId,
 	workspaceId as parseWorkspaceId,
@@ -128,7 +133,7 @@ import { OrchestratorFeed } from "./orchestratorFeed.js";
 import { OrchestratorHome } from "./orchestratorHome.js";
 import { EscalationFolders } from "./escalationFolders.js";
 import { RecentlyClosed } from "./recentlyClosed.js";
-import { SessionNames } from "./sessionNames.js";
+import { sessionListing } from "./sessionListing.js";
 import { WorktreeResume } from "./worktreeResume.js";
 import { ProfileUsability } from "./profileUsability.js";
 import { Projection } from "./projection.js";
@@ -161,11 +166,8 @@ import { customThemesOf } from "../../model/configTables/themes.js";
 import { themeSelectionOf, type Config } from "../../model/config.js";
 import type { TerminalGrant } from "../../model/grants.js";
 import { GrantStore } from "../../model/grantStore.js";
-import { heldAgentIds } from "../../model/snapshotKeys.js";
-import {
-	endedCleanly,
-	type PersistedAppState,
-} from "../../model/stateRecord.js";
+import { endedCleanly, type BesidesModel } from "../../model/stateRecord.js";
+import { StateFile } from "../storage/stateFile.js";
 import {
 	failureStack,
 	errorWireAt,
@@ -359,7 +361,6 @@ import {
 	settingsWindow,
 } from "./settingsWindow.js";
 import { changed } from "../pageStates.js";
-import { stripSlashes } from "../../model/pathNames.js";
 
 /** How long the shutdown waits for the effects under way to end. */
 const EFFECTS_AT_QUIT_MS = 1_000;
@@ -399,7 +400,7 @@ export class AppController {
 
 	/** What `state.json` holds, and its writing (`savedState.ts`). */
 	private readonly saved: SavedState;
-	private get state(): PersistedAppState {
+	private get state(): Readonly<BesidesModel> {
 		return this.saved.current;
 	}
 	/** What a question of the picker waits for (`pickerLookups.ts`). */
@@ -424,12 +425,10 @@ export class AppController {
 	private readonly gitTrusts: GitTrusts;
 	private readonly trustSheet = wireTrustSheet(this.questions, this.services);
 	/**
-	 * The metadata of the Agents that ran each CLI session, kept once they are
+	 * The name and metadata of the Agents that ran each CLI session, kept once they are
 	 * stopped or closed, beside `state.json`. See `model/sessionMeta.ts`.
 	 */
 	private readonly sessionMeta: SessionMetaKeeper;
-	/** The state file's Agents were told to `sessionMeta` as seen. */
-	private sessionMetaSeeded = false;
 	/** The first save's sweep has read the open agents' sessions (`sessionsRead`). */
 	private sessionsSwept = false;
 	private stopHearingReconnections: (() => void) | undefined;
@@ -642,7 +641,7 @@ export class AppController {
 		userDataPath: this.userDataPath,
 		config: () => this.config,
 		settings: this.settings,
-		state: () => this.state,
+		snapshotKeys: () => this.saved.snapshotKeys,
 		stateWhole: stateWhole(this.start),
 		launchEnvironment: childEnvironment,
 		model: () => this.coordinator.model,
@@ -712,8 +711,6 @@ export class AppController {
 	/** What is stopped, closed and removed once work is over (`finishedWork.ts`). */
 	private readonly finishedWork = new FinishedWork({
 		model: () => this.coordinator.model,
-		snapshot: () => this.projection.snapshot(),
-		board: () => this.lastBoard,
 		repositories: () => this.repositoryStatus.last,
 		orchestrator: () => this.services.orchestrator,
 		requireOrchestrator: () => this.services.orchestrator,
@@ -744,7 +741,8 @@ export class AppController {
 		homeOf: this.machineHomes.homeOf,
 		leaving: (agentId) => this.openSessions.leaving(agentId),
 		closing: (agent, session) => {
-			this.sessionNames.closed(agent, session);
+			// What the session is known by from now on: its name, its metadata.
+			this.sessionMeta.closed(agent, session);
 			// And the work it did, with the session to bring it back on.
 			if (session !== undefined)
 				this.coordinator.model.setAgentSession(agent.id, session);
@@ -795,15 +793,11 @@ export class AppController {
 		},
 	});
 
-	/** What a CLI's session is known by once its Agent is gone (`sessionNames.ts`). */
-	private readonly sessionNames = new SessionNames({
-		model: () => this.coordinator.model,
+	/** What a listing of a CLI's earlier sessions knows of them (`sessionListing.ts`). */
+	private readonly sessionListing = sessionListing({
 		saved: () => this.saved,
-		notices: this.notices,
 		sessionMeta: () => this.sessionMeta,
-		dispatch: (intent) => this.operations.dispatch(intent),
 		gitCommand: this.gitCommand,
-		agentCalled: (agentId) => this.agentCalled(agentId),
 	});
 
 	/** Which session of its CLI each open Agent is in (`openSessions.ts`). */
@@ -853,7 +847,7 @@ export class AppController {
 	private readonly pastSessions = new PastSessions({
 		model: () => this.coordinator.model,
 		profiles: this.agentProfiles,
-		names: this.sessionNames,
+		listing: this.sessionListing,
 	});
 
 	/**
@@ -881,7 +875,6 @@ export class AppController {
 		model: () => this.coordinator.model,
 		services: this.services,
 		usage: this.usage,
-		labels: () => this.projection.labels(),
 		sessionNow: (agentId) => this.openSessions.now(agentId),
 		recordOf: (cli, session) => this.sessionMeta.index.of(cli, session),
 		notices: this.notices,
@@ -924,7 +917,6 @@ export class AppController {
 
 	/** The short text steps DevHub asks for itself (`quickText.ts`). */
 	private readonly quickText = new QuickText({
-		config: () => this.config,
 		model: () => this.coordinator.model,
 		services: this.services,
 		moves: this.agentMoves,
@@ -1040,9 +1032,10 @@ export class AppController {
 			void this.services.agents.adapter.close(id);
 		},
 		mainWorktreeOf: (place) => {
-			const key = locationKey(workspaceLocation(place));
-			const clone = this.coordinator.model.workspaces.find(
-				(one) => one.key === key,
+			const clone = workspaceAt(
+				this.coordinator.model.workspaces,
+				machineIdOf(place),
+				place.path,
 			);
 			return clone === undefined
 				? undefined
@@ -1236,7 +1229,6 @@ export class AppController {
 		pagesShown: this.pagesShown,
 		notices: this.notices,
 		model: () => this.coordinator.model,
-		snapshot: () => this.projection.snapshot(),
 		keys: () => this.keys,
 		tasks: () => this.services.tasks,
 		orchestrator: () => this.services.orchestrator,
@@ -1334,7 +1326,7 @@ export class AppController {
 		config: () => this.config,
 		model: () => this.coordinator.model,
 		directOf: (agentId) => this.directOf(agentId),
-		orchestrator: () => this.services.orchestrator,
+		tasks: () => this.services.tasks,
 		notices: this.notices,
 		dispatchOwn: (intent) => {
 			this.operations.dispatchOwn(intent);
@@ -1499,28 +1491,15 @@ export class AppController {
 		private readonly roads: HostRoads,
 	) {
 		const { model } = start;
-		this.saved = new SavedState(start.state, {
-			store: this.start.store,
+		const stateFile = new StateFile(start.store, start.state);
+		this.saved = new SavedState(stateFile, {
 			model: () => this.coordinator.model,
 			snapshot: () => this.coordinator.snapshot(),
 			notices: this.notices,
 			accept: (event) => {
 				this.operations.accept(event);
 			},
-			beforeTaken: () => {
-				// The Agents DevHub started with were seen before anybody could
-				// start one on a named session: they are not given a name back.
-				this.sessionNames.seedSessionNames();
-				if (this.sessionMetaSeeded) return;
-				this.sessionMetaSeeded = true;
-				this.sessionMeta.seed(
-					this.state.workspaces.flatMap((workspace) =>
-						workspace.agents.map((agent) => agent.agent_id),
-					),
-				);
-			},
 			taken: () => {
-				this.sessionNames.sweepSessionNames();
 				this.sessionMeta.sweep();
 				// From this save on, a closed task record is judged (`holderOf`):
 				// whether an open agent goes on with its session is read now.
@@ -1837,7 +1816,7 @@ export class AppController {
 		this.kept = new KeptRecords({
 			stateFolder: dirname(start.store.path),
 			stateWhole: stateWhole(this.start),
-			state: () => this.state,
+			heldAgents: () => this.saved.snapshotKeys.held,
 			model: () => this.coordinator.model,
 			sessionOf: (agentId) => this.sessionMeta.cliSessionOf(agentId),
 			notices: this.notices,
@@ -1851,13 +1830,17 @@ export class AppController {
 			agentCalled: (agentId) => this.agentCalled(agentId),
 		});
 		this.sessionMeta = wireSessionMeta({
-			stateFolder: dirname(start.store.path),
+			file: start.sessionMeta,
 			model: () => this.coordinator.model,
 			openSessions: this.openSessions,
-			names: this.sessionNames,
 			profiles: this.agentProfiles,
 			notices: this.notices,
+			dispatch: (intent) => this.operations.dispatch(intent),
+			agentCalled: (agentId) => this.agentCalled(agentId),
 		});
+		// The Agents DevHub started with were there before anybody could start
+		// one on a session something is kept of: they are given none of it back.
+		this.sessionMeta.seed(stateFile.agentsAtStart);
 		// Before any conversation is opened, and after what says a resumed
 		// session's model.
 		this.agentProfiles.profileUnstarted();
@@ -1887,7 +1870,6 @@ export class AppController {
 				profiles: this.agentProfiles,
 				past: this.pastSessions,
 				meta: this.sessionMeta,
-				saved: this.saved,
 				goOn: this.worktreeResume,
 				folderOpens: this.folderOpens,
 				openedFolders: this.openedFolders,
@@ -1946,7 +1928,7 @@ export class AppController {
 		const accounted = () =>
 			sweepAccounting(
 				this.coordinator.model.workspaces,
-				heldAgentIds(this.state),
+				this.saved.snapshotKeys.held,
 				stateWhole(this.start),
 			);
 		const terminals = wireTerminals({
@@ -2037,7 +2019,7 @@ export class AppController {
 				this.secrets.desk.missing(ref);
 			},
 			launchEnvironment: childEnvironment,
-			userDataPath: this.userDataPath,
+			machineRuntime: runtimeById,
 			changed: () => {
 				this.projection.publish();
 			},
@@ -2054,13 +2036,14 @@ export class AppController {
 			carriedInto: (cli, session) =>
 				this.recentlyClosed.carriedInto(cli, session),
 			startsOnApi: (agentId, profile) => billing.startsOnApi(agentId, profile),
-			claudeBackend: (agentId) => billing.claudeBackend(agentId),
+			claudeBackend: (agentId, machine) =>
+				billing.claudeBackend(agentId, machine),
 			claudeAccountEnv: (agentId, profile) =>
 				billing.claudeAccountEnv(agentId, profile),
 			claudeStarted: (agentId) => billing.claudeStarted(agentId),
-			claudeMayWrite: (agentId, atRest) => billing.mayWrite(agentId, atRest),
-			claudeBeside: (agentId, profile) =>
-				billing.claudeBeside(agentId, profile),
+			claudeMayWrite: (agentId, runs) => billing.mayWrite(agentId, runs),
+			claudeBeside: (agentId, profile, machine) =>
+				billing.claudeBeside(agentId, profile, machine),
 			goalJudge: {
 				ready: async () => {
 					this.quickText.ready();
@@ -2114,8 +2097,7 @@ export class AppController {
 			settings: this.settings,
 			heldMessages: this.kept.heldMessages,
 			folderTrust: this.folderTrust,
-			listingContext: (runtime, root, kind) =>
-				this.sessionNames.listingContext(runtime, root, kind),
+			listingContext: this.sessionListing,
 			signInOf,
 			startChanged: (_agentId, machine) => {
 				void this.rounds.reconcile(machine);
@@ -2142,8 +2124,14 @@ export class AppController {
 				return profile.withCommand(resolved.value);
 			},
 		});
-		agents.conversations.registry.onFacts((agentId) => {
+		const { registry } = agents.conversations;
+		registry.onFacts((agentId) => {
 			this.agentMoves.moved(agentId);
+			const facts = registry.get(agentId)?.facts();
+			this.kept.drafts.asks(
+				agentId,
+				facts?.journalRead === true ? facts.asking : undefined,
+			);
 		});
 		const voice = wireVoice({
 			userDataPath: this.userDataPath,
@@ -2158,7 +2146,7 @@ export class AppController {
 				engine,
 				drafts: this.kept.drafts,
 				notices: this.notices,
-				sessionNames: this.sessionNames,
+				sessionMeta: this.sessionMeta,
 				closeQuestions: this.closeQuestions,
 				agentProfiles: this.agentProfiles,
 				worktreeResume: this.worktreeResume,
@@ -2193,7 +2181,8 @@ export class AppController {
 		);
 		// The session each GUI Agent's CLI names, when it names it.
 		engine.onSession((agentId, session) => {
-			this.sessionNames.sessionNamed(agentId, session);
+			const agent = this.coordinator.model.agent(agentId);
+			if (agent !== undefined) this.sessionMeta.sessionNamed(agent, session);
 		});
 		// Everything restored from the state file describes the previous run,
 		// and the sessions on the socket are what is left of it. Nothing has to
@@ -2695,6 +2684,7 @@ export class AppController {
 			conversations: this.services.agents.conversations,
 			engine: this.services.engine,
 			drafts: this.kept.drafts,
+			config: () => this.config,
 		});
 	}
 
@@ -2728,7 +2718,7 @@ export class AppController {
 		// is no view over it. See `windowAttention.ts`.
 		this.attention.observe(owedLook(this.coordinator.model, this.directOf));
 		// The title bar's Keep awake switch, onto the power save blocker.
-		this.keepAwake.observe(snapshot);
+		this.keepAwake.observe(this.coordinator.model.keepAwake);
 		this.systemNotifications.agentNotifier.observe();
 		this.notices.standing(
 			"agent-injections",
@@ -2762,22 +2752,34 @@ export class AppController {
 		this.rounds.follow();
 		this.machineReach.releaseIdle();
 		this.kept.follow();
-		this.tellWritten();
+		this.tellWrittenSoon();
 		this.services.billing.agentsChanged();
 		// An Agent gone idle, or a box ticked, is when an automatic action may
 		// be due.
 		this.agentActions.runDue();
 	}
 
-	/** Which Agents something is written to, told to the model as that changes. */
-	private tellWritten(): void {
-		const agentIds = this.kept.drafts.agentsWritten();
-		if (
-			this.coordinator.model.agents.some(
-				(agent) => agent.written !== agentIds.has(agent.id),
+	/** The Agents something is written to are read again (`tellWrittenSoon`). */
+	private writtenDue = false;
+
+	/**
+	 * Which Agents something is written to, told to the model as that changes:
+	 * once this turn of the loop is over, as a draft may be on its way from one
+	 * place to another when it says it changed (`Drafts.reopened`).
+	 */
+	private tellWrittenSoon(): void {
+		if (this.writtenDue) return;
+		this.writtenDue = true;
+		setImmediate(() => {
+			this.writtenDue = false;
+			const agentIds = this.kept.drafts.agentsWritten();
+			if (
+				this.coordinator.model.agents.some(
+					(agent) => agent.written !== agentIds.has(agent.id),
+				)
 			)
-		)
-			this.operations.dispatchOwn({ type: "agents_written", agentIds });
+				this.operations.dispatchOwn({ type: "agents_written", agentIds });
+		});
 	}
 
 	/**
@@ -2858,10 +2860,8 @@ export class AppController {
 	});
 
 	/** An Agent as the person knows it: its name, or its id once it has gone. */
-	private agentCalled(agentId: string): string {
-		return (
-			this.coordinator.model.agentLabelIfOpen(agentId as AgentId) ?? agentId
-		);
+	private agentCalled(agentId: AgentId): string {
+		return this.coordinator.model.agentCalled(agentId);
 	}
 
 	//#endregion
@@ -2969,13 +2969,10 @@ export class AppController {
 			},
 			// The model's Workspaces, read directly: no snapshot per lookup.
 			workspaceAt: (machine, folder) =>
-				this.coordinator.model.workspaces.find(
-					(one) =>
-						one.machine === machine &&
-						stripSlashes(one.root) === stripSlashes(folder),
-				)?.id,
+				workspaceAt(this.coordinator.model.workspaces, machine, folder)?.id,
 			answering: () => this.kept.drafts.answering(),
 			agents: () => this.coordinator.model.agents,
+			agent: (id) => this.coordinator.model.agent(id),
 			workspaceLabel: (id) => this.coordinator.model.workspaceLabel(id),
 			workspaceToken: (id) => this.orchestratorFeed.workspaceToken(id),
 			workspacePull: (id) => this.orchestratorFeed.workspacePull(id),
@@ -3019,8 +3016,7 @@ export class AppController {
 			...memberConversations({
 				services: this.services,
 				agentIds: () => openAgentIds(this.coordinator.model),
-				agentCalled: (agentId) => this.agentCalled(agentId),
-				notices: this.notices,
+				config: () => this.config,
 			}),
 			closeAgent: async (agentId) => {
 				await this.acts.closeAgent(agentId);
@@ -3060,7 +3056,7 @@ export class AppController {
 			}),
 			publish: (board) => {
 				changed(ORCHESTRATOR_BOARD_CALLS.onOrchestratorBoard);
-				this.systemNotifications.escalationNotifier.observe(board);
+				this.systemNotifications.escalationNotifier.observe();
 				// What is done may have moved: closed when safe, else 要整理.
 				this.lastBoard = board;
 				this.finishedWork.boardPublished();
@@ -3070,10 +3066,7 @@ export class AppController {
 				// An escalation gone from it may be all Back had left to go to.
 				changed(PROJECTION_CALLS.onSnapshot);
 			},
-			setTimer: (ms, run) => {
-				const timer = setTimeout(run, ms);
-				return { cancel: () => clearTimeout(timer) };
-			},
+			setTimer: systemTimer,
 			log: (line) => console.log(line),
 			attachmentCount: (id) => this.escalationFolders.fileCount(id),
 			...quickReadings(this.quickText),
@@ -3304,7 +3297,7 @@ export class AppController {
 		// Words written on for a task that has ended are said as they come.
 		this.kept.drafts.onChanged((of) => {
 			if (isBoardDraft(of)) this.sayLeftUnsent();
-			else this.tellWritten();
+			else this.tellWrittenSoon();
 		});
 		answerDraftCalls(ipc, {
 			drafts: this.kept.drafts,

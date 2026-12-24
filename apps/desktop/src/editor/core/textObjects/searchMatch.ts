@@ -23,13 +23,13 @@
 
 import { vimError } from "../../../model/vimErrors";
 import type { CommandContext, Pos, TypedRange } from "../context";
-import { ignorecase, smartcase, wrapscan } from "../options/search";
+import { wrapscan } from "../options/search";
 import { defineAction, defineTextObject } from "../registry";
 import {
   findMatch,
   moveChars,
   patternOf,
-  searchMatchCase,
+  matchCaseFor,
   type Match,
 } from "../search";
 import { comparePos, isVisual, range } from "../types";
@@ -47,11 +47,7 @@ export function matchAt(
     return undefined;
   }
   const { pattern } = last;
-  const matchCase = searchMatchCase(
-    last,
-    ctx.option(ignorecase),
-    ctx.option(smartcase),
-  );
+  const matchCase = matchCaseFor(ctx, last);
   const wrap = ctx.option(wrapscan);
   const notFound = () => {
     ctx.error(vimError.notFound(pattern));

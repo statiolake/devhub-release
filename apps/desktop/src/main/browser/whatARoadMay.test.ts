@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { BrowserGrant } from "../../model/grants.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { AgentBrowser } from "./agentBrowser.js";
-import type { AuditEntry, AuditLog } from "./audit.js";
+import type { AuditedAct, AuditLog } from "./audit.js";
 import { browserCommand } from "./browserCommand.testKit.js";
 import { hostFor } from "./browserHost.testKit.js";
 import { FULL_SESSION } from "../../model/browserContainer.js";
@@ -187,10 +187,10 @@ async function world(situation: keyof typeof SITUATIONS) {
 	impl.onTabClosed(() => done.push("a tab closed"));
 	for (const grant of grants) host.agents.setGrant("a1", grant, true);
 	if (locked === true) tab.mux.guard.lock([5]);
-	const log: AuditEntry[] = [];
+	const log: AuditedAct[] = [];
 	const record = audit.record.bind(audit);
 	vi.spyOn(audit, "record").mockImplementation((entry) => {
-		log.push({ at: 0, ...entry });
+		log.push(entry);
 		record(entry);
 	});
 	return {
@@ -445,7 +445,7 @@ const short = (said: string) =>
 		.replace(/(?<=。).*/u, "")
 		.slice(0, 100);
 
-const logged = (entry: AuditEntry) =>
+const logged = (entry: AuditedAct) =>
 	[
 		entry.road,
 		entry.action,
@@ -455,6 +455,7 @@ const logged = (entry: AuditEntry) =>
 			? []
 			: [`[${String(entry.textLength)}]`]),
 		`${entry.outcome}${entry.detail === undefined ? "" : `: ${short(entry.detail)}`}`,
+		...(entry.kept ? [] : ["(this run's only)"]),
 	].join(" ");
 
 async function answered(

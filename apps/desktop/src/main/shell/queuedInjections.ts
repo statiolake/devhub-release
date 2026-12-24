@@ -14,7 +14,7 @@ import {
 	type PendingMessage,
 	type InjectedOrigin,
 } from "../../model/conversation.js";
-import { agentId as parseAgentId } from "../../model/ids.js";
+import { agentIdWritten, type AgentId } from "../../model/ids.js";
 import type { AppModel } from "../../model/appModel.js";
 import { failureText } from "../../model/failure.js";
 import { turnReadable, unfollowedRefusal } from "../../model/turns.js";
@@ -41,7 +41,7 @@ interface QueuedInjection {
 
 const QUEUED: AgentRecordsKind<readonly QueuedInjection[]> = {
 	key: "injections",
-	lost: "DevHub がエージェントに伝えるために並べていた内容は消えました（本文は移したファイルにあります）",
+	lost: "DevHub がエージェントに伝えるために並べていた内容は伝えません（本文は元のファイルにあります）",
 	decode: (value, agentId) => {
 		if (!Array.isArray(value))
 			throw new RecordRefused(`the queue of ${agentId} is not a list`);
@@ -77,7 +77,7 @@ export interface QueuedInjectionsParts {
 	readonly model: () => AppModel;
 	readonly notices: Notices;
 	/** An Agent as the person knows it. */
-	readonly agentCalled: (agentId: string) => string;
+	readonly agentCalled: (agentId: AgentId) => string;
 }
 
 /** Before any conversation is opened. */
@@ -85,10 +85,12 @@ export function takeQueuedInjections(parts: QueuedInjectionsParts): void {
 	const { path, held, model, notices, agentCalled } = parts;
 	const { records, refused } = AgentRecords.load(path, QUEUED, parts.accounted);
 	notices.fileSaid(refused);
-	const unsendable: { readonly agentId: string; readonly text: string }[] = [];
-	for (const agentId of records.agents()) {
+	const unsendable: { readonly agentId: AgentId; readonly text: string }[] = [];
+	for (const key of records.agents()) {
+		const agentId = agentIdWritten(key);
+		if (agentId === undefined) continue;
 		const queued = records.get(agentId) ?? [];
-		const agent = model().agent(parseAgentId(agentId));
+		const agent = model().agent(agentId);
 		if (agent !== undefined && !turnReadable(agent)) {
 			unsendable.push(...queued.map(({ text }) => ({ agentId, text })));
 			continue;

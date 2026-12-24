@@ -52,7 +52,7 @@ afterEach(remove);
 
 function runtime(overrides: {
   home?: string;
-  tmux?: { path: string; basename: string };
+  tmux?: { path: string };
 
   tmuxArgs?: readonly string[];
   socket?: string;
@@ -78,7 +78,7 @@ function runtime(overrides: {
               "DevHub could not find 'tmux' on PATH (looked in: /usr/bin, /bin).",
             ),
           }
-        : { kind: "resolved", value: overrides.tmux },
+        : { kind: "resolved", environment: {}, ...overrides.tmux },
     shell: () => "",
     tmuxArgs: overrides.tmuxArgs ?? [],
     effectiveSocketName: overrides.socket ?? "devhub",
@@ -93,12 +93,12 @@ function runtime(overrides: {
 }
 
 /** A stand-in tmux that does exactly what the script says and nothing else. */
-function fakeTmux(script: string): { path: string; basename: string } {
+function fakeTmux(script: string): { path: string } {
   const directory = home();
   const path = join(directory, "tmux");
   writeFileSync(path, `#!/bin/sh\n${script}\n`);
   chmodSync(path, 0o755);
-  return { path, basename: "tmux" };
+  return { path };
 }
 
 /** A fake tmux's answer for a server that does not carry DevHub's mark. */
@@ -113,12 +113,12 @@ describe("configuration", () => {
     expect(isSafeTmuxArgument("-2")).toBe(true);
     expect(isSafeTmuxArgument("-L")).toBe(false);
     const disabled = runtime({
-      tmux: { path: "/usr/bin/tmux", basename: "tmux" },
+      tmux: { path: "/usr/bin/tmux" },
       tmuxArgs: ["-L", "evil"],
     });
     expect(disabled.adapterAvailable).toBe(false);
     const enabled = runtime({
-      tmux: { path: "/usr/bin/tmux", basename: "tmux" },
+      tmux: { path: "/usr/bin/tmux" },
       tmuxArgs: ["-u"],
     });
     expect(enabled.adapterAvailable).toBe(true);

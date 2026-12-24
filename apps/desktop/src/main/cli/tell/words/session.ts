@@ -2,6 +2,7 @@
  * A session of a CLI's in an answer, and how one is named.
  */
 
+import { named } from "../../../../model/idNames.js";
 import { agoWords } from "../../../../model/clockTime.js";
 import type { TellWorkspace } from "../ports.js";
 import { type PastSession } from "../../../agent/conversation/sessionReading.js";
@@ -37,7 +38,7 @@ export function sessionFolder(
 	return session.cwd === undefined ? undefined : stripSlashes(session.cwd);
 }
 
-/** The one session `id` (or a unique prefix of one) names; undefined for none. */
+/** The one session `id` names (`named`); undefined for none. */
 export function matchSession(
 	sessions: readonly {
 		readonly profile: string;
@@ -45,13 +46,7 @@ export function matchSession(
 	}[],
 	id: string,
 ): { readonly profile: string; readonly session: PastSession } | undefined {
-	const exact = sessions.filter(({ session }) => session.id === id);
-	const matches =
-		exact.length > 0
-			? exact
-			: sessions.filter(
-					({ session }) => id.length >= 4 && session.id.startsWith(id),
-				);
+	const matches = named(sessions, id, ({ session }) => session.id);
 	if (new Set(matches.map(({ session }) => session.id)).size > 1)
 		throw new Refusal(
 			`${JSON.stringify(id)} で始まるセッションの id が複数あります: ${matches.map(({ session }) => session.id).join(", ")}。もっと長く指定してください。`,

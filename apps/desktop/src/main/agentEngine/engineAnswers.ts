@@ -7,9 +7,10 @@
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import type { AsidePorts } from "../agent/conversation/aside.js";
 import type { MayWrite } from "../agent/conversation/conversation.js";
-import type {
-	ConversationHost,
-	ReplaceHost,
+import {
+	callOn,
+	type ConversationHost,
+	type ReplaceHost,
 } from "../agent/conversation/conversationHost.js";
 import type { HeldRecord } from "../agent/conversation/heldRecord.js";
 import type { GoalJudge } from "../agent/conversation/goalKeeper.js";
@@ -78,7 +79,7 @@ export async function answerQuestion(
 		return null;
 	}
 	if (question.kind === "may-write") {
-		return (await services.mayWrite(question.atRest)) ?? null;
+		return (await services.mayWrite(question.runs)) ?? null;
 	}
 	if (question.kind === "keep-held") {
 		held.keep(question.records, question.gone);
@@ -101,9 +102,7 @@ export async function answerQuestion(
 	if (question.kind === "exec") {
 		return await execFor((await services.journal()).runtime, question);
 	}
-	const to = host();
-	const call = to[question.method] as (...given: unknown[]) => Promise<unknown>;
-	return await call.apply(to, [...question.args]);
+	return await callOn(host(), question.method, question.args);
 }
 
 /** A command on an Agent's machine, for the engine, answered as data. */

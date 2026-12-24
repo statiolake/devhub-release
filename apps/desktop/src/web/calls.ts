@@ -18,7 +18,13 @@
  */
 
 import { Listeners } from "../model/listeners";
-import { noAnswerIn, LINK_CUT, NOT_REACHED, RESTARTED } from "./linkWords";
+import {
+  noAnswerBut,
+  noAnswerIn,
+  LINK_CUT,
+  NOT_REACHED,
+  RESTARTED,
+} from "./linkWords";
 import {
   NOT_SIGNED_IN,
   NO_STREAM,
@@ -32,6 +38,7 @@ import {
   wireStringify,
 } from "../ipc/webWire";
 import type { SignatureOf } from "../ipc/calls";
+import type { PhoneAsk } from "../ipc/modals";
 import type { PhoneCall } from "../ipc/phone";
 import type { AppErrorWire } from "../ipc/failure";
 import {
@@ -127,6 +134,8 @@ export interface CallsOptions {
     | "onReopened"
   >;
   readonly onSignedOut: (message: string) => void;
+  /** What DevHub has to ask the person before it goes on with a call. */
+  readonly onAsked: (request: PhoneAsk) => void;
   readonly fetch?: Fetch;
 }
 
@@ -251,6 +260,7 @@ export class Calls implements Transport {
       }
       if (tried.kind === "answered") {
         const { answer } = tried;
+        for (const request of answer.asks ?? []) this.#options.onAsked(request);
         if ("value" in answer) return answer.value;
         if (answer.state === "nothing") return undefined;
         // That DevHub answers this says nothing of an answer that is lost
@@ -430,7 +440,7 @@ export class Calls implements Transport {
     // while DevHub restarts), or an answer cut short.
     return {
       kind: "silent",
-      reason: `DevHub が応答しませんでした（HTTP ${String(status)}）。`,
+      reason: noAnswerBut(status),
       cut: false,
     };
   }

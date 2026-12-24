@@ -5,6 +5,7 @@
  * back is answered by its turn's end all the same.
  */
 
+import { turnEndEntry } from "./entryIds.js";
 import type { TurnSteerParams } from "./protocol/v2/TurnSteerParams.js";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
 import { imageAt } from "./items.js";
@@ -104,7 +105,7 @@ export class CodexSentMessages {
 		const sent = this.sending.get(call);
 		if (sent === undefined) return;
 		sent.turn = turn;
-		if (this.writer.entry(entryId(`${sent.thread}/turn/${turn}`)) !== undefined)
+		if (this.writer.entry(turnEndEntry(sent.thread, turn)) !== undefined)
 			this.answerSent(sent.thread, turn);
 	}
 
@@ -192,7 +193,7 @@ export class CodexSentMessages {
 		if (answered) this.tellSending();
 		// Its turn ended already (`turn/completed` came before the answer to
 		// the call that wrote it): that end answered it too.
-		const ended = this.writer.entry(entryId(`${threadId}/turn/${turn}`));
+		const ended = this.writer.entry(turnEndEntry(threadId, turn));
 		if (ended?.kind === "turn-end" && late.length > 0) {
 			this.turnSends.delete(turn);
 			this.writer.emit({

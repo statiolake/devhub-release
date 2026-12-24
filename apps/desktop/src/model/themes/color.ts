@@ -241,6 +241,15 @@ export function distance(a: string, b: string): number {
   return Math.hypot(x.l - y.l, x.a - y.a, x.b - y.b);
 }
 
+/** WCAG's AA for text: what is read as words reaches this much against its ground. */
+export const TEXT_CONTRAST = 4.5;
+
+/** The colours of a terminal's palette: eight, and the bright one of each. */
+export const ANSI_COLOURS = 16;
+
+/** The six of the eight that are hues: neither black nor white. */
+export const HUE_SLOTS = [1, 2, 3, 4, 5, 6] as const;
+
 /** Whether the ground is a dark one: its OKLab lightness below the middle. */
 export function isDark(background: string): boolean {
   return oklchOf(background).l < 0.6;
@@ -259,7 +268,7 @@ export function withContrast(
 ): string {
   if (contrast(color, background) >= ratio) return color;
   const lch = oklchOf(color);
-  const lighter = oklchOf(background).l < 0.6;
+  const lighter = isDark(background);
   let best = color;
   for (let step = 1; step <= 50; step += 1) {
     const l = lighter

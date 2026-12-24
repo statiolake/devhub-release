@@ -41,6 +41,34 @@ describe("the router waiting on its background work", () => {
 		expect(run.service.troubles.all().filter(troubleOpen)).toEqual([]);
 	});
 
+	it("is not told twice over a restart: the second time is the 困りごと", () => {
+		const before = world();
+		before.status(ORCH, "background");
+		before.pass(61_000);
+		const run = world({ store: readBack(before), start: before.clock.now });
+		const told = () => run.sent.filter((one) => one.includes("待たずに"));
+		// The world starts with its leader read as idle; a launch has not read
+		// it yet, and finds the row as the file has it.
+		run.status(ORCH, "unknown");
+		const kept = readBack(before)
+			.rows()
+			.filter((one) => one.kind === "illegal_wait");
+		expect(kept).toHaveLength(1);
+		run.store.setRows(
+			(one) => one.kind === "illegal_wait",
+			() => kept,
+		);
+		run.pass(1_000);
+		run.status(ORCH, "background");
+		run.pass(61_000);
+		expect(told()).toEqual([]);
+		expect(run.service.troubles.all()).toEqual([
+			expect.objectContaining({
+				condition: expect.objectContaining({ kind: "leader_wait" }),
+			}),
+		]);
+	});
+
 	it("is left alone while it works in the foreground", () => {
 		const run = world();
 		run.status(ORCH, "working");

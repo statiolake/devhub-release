@@ -17,6 +17,7 @@
  * rows as any tree is walked (`TreeTable`), and Escape closes the window.
  */
 
+import { Segmented } from "../shell/components/Segmented";
 import { useCallback, useMemo, useState } from "react";
 import type {
   RunningProcess,
@@ -371,22 +372,15 @@ function TaskManagerPage({
   return (
     <>
       <OwnWindowBar title="Task Manager">
-        <div className="mac-segmented" role="radiogroup" aria-label="並べ替え">
-          {(["memory", "resident", "cpu"] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              className="mac-button"
-              role="radio"
-              aria-checked={sort === key}
-              onClick={() => {
-                setSort(key);
-              }}
-            >
-              {SORT_LABEL[key]}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="並べ替え"
+          options={(["memory", "resident", "cpu"] as const).map((id) => ({
+            id,
+            label: SORT_LABEL[id],
+          }))}
+          chosen={sort}
+          onChoose={setSort}
+        />
         <button
           type="button"
           className="mac-button tm-copy"

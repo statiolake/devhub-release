@@ -15,8 +15,8 @@
  * every delivery carries the subjects that need action then (`standing`).
  * **The plan** (`model/plan.ts`) is read here too: a task's 待機 is derived
  * from it, a gate is met when DevHub sees its condition hold (an item's
- * state, a command's exit, a time) and a task it frees is said
- * (`task.runnable`); its nudges — behind, a scope conflict, the deepest
+ * state, a command's exit, a time) and a task it frees goes on, or its
+ * leader is asked for a member (`start_member`); its nudges — behind, a scope conflict, the deepest
  * stalled gate — are changes (`plan.*`, `gate_overdue`), and one timer is
  * armed for the next moment any of it can change by time alone (a
  * deadline's crossing, a stall, a time gate). A deadline that passes is an
@@ -33,6 +33,9 @@
  * reading here goes by the status the agent had before it (`workStatus`).
  */
 
+import { type UsageOver } from "../../model/usageClis.js";
+import { pullKeysOf } from "../../model/cardTree.js";
+import type { KnownItem } from "../../model/github.js";
 import { type OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { Workspace } from "../../model/workspace.js";
 import type { Agent } from "../../model/agent.js";
@@ -44,13 +47,12 @@ import {
 	type CredentialQuestionRef,
 	sameCondition,
 } from "../../model/condition.js";
-import { linkKey, type KnownItem } from "../../model/github.js";
 import type { CredentialQuestion } from "../secrets/credentials.js";
 import type { BrowserAskOf } from "../browser/browserAgents.js";
 import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
 import type { RequestAnswer } from "../../model/conversation.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
-import { HeldTimers } from "./heldTimers.js";
+import { type DuePart, HeldTimers, type SetTimer } from "./heldTimers.js";
 import type { TurnWords } from "../../model/turns.js";
 import { spokenBy, leaderTo, MASTER, systemNotice } from "./memberMessages.js";
 import { type Closed } from "../../model/archive.js";
@@ -59,7 +61,7 @@ import { timed } from "./perfProbe.js";
 import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
 import type { PictureUpload } from "../../ipc/orchestrator.js";
 import { isPending } from "../../model/escalations.js";
-import { type TaskWords, type TaskWorktree } from "../../model/tasks.js";
+import type { Leftover, TaskWords, TaskWorktree } from "../../model/tasks.js";
 import { holderOpen, recordOf, holderOf } from "../../model/taskPresence.js";
 import type { OpenTasks } from "./taskStates.js";
 import {
@@ -85,11 +87,7 @@ import type { PictureSubject } from "./personPictures.js";
 import { InvariantWatch } from "./invariantWatch.js";
 import { readInvariant } from "./invariant.js";
 import { OrchestratorTimers } from "./timers.js";
-import {
-	OrchestratorModeControl,
-	type ModeChange,
-	type UsageOver,
-} from "./mode.js";
+import { OrchestratorModeControl, type ModeChange } from "./mode.js";
 import type { ForkPorts, RouterOrigin } from "./forks.js";
 import type { LeaderTurn } from "./leaderWords.js";
 import type { CommandRun } from "../../model/gateTerms.js";
@@ -130,6 +128,7 @@ import { PlanReview } from "./planReview.js";
 import { Gates } from "./gates.js";
 import { TaskEndings } from "./taskEndings.js";
 import { Troubles } from "./troubles.js";
+import { DoneWork } from "./doneWork.js";
 import { BoardWire } from "./boardWire.js";
 import type { MachineId } from "../../model/machineId.js";
 
@@ -186,6 +185,8 @@ export interface OrchestratorServicePorts {
 	/** The escalations the person has an unsent answer for (`Drafts.answering`). */
 	readonly answering: () => ReadonlySet<EscalationId>;
 	readonly agents: () => readonly Agent[];
+	/** The open agent `id`; undefined: it is not open. One is asked for here: the whole roster is made at each `agents()`. */
+	readonly agent: (id: AgentId) => Agent | undefined;
 	/** What the Workspace `id` is called (`WorkspaceSnapshot.label`). */
 	readonly workspaceLabel: (id: WorkspaceId) => string;
 	/** The Workspace `id` as `ws=` names it (`workspaceToken`; Scratch: `scratch`). */
@@ -269,8 +270,8 @@ export interface OrchestratorServicePorts {
 	) => readonly string[];
 	/**
 	 * Let go of the subjects' folders that hold nothing any more
-	 * (`personPictures.releaseFolders`): `held` says which are still
-	 * there.
+	 * (`personPictures.releaseFolders`): `held` says which are not known
+	 * to be over.
 	 */
 	readonly releaseFolders: (held: (subject: PictureSubject) => boolean) => void;
 	/** The board moved: push it. */
@@ -369,7 +370,7 @@ export interface OrchestratorServicePorts {
 		branches: readonly string[],
 	) => Promise<Readonly<Record<string, string>>>;
 	readonly now: () => number;
-	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	readonly setTimer: SetTimer;
 	readonly log: (line: string) => void;
 	/**
 	 * DevHub's own failure on the アプリ内通知 (docs/orchestrator.md,
@@ -461,7 +462,7 @@ export interface OrchestratorServicePorts {
 	readonly taskWorktrees: (id: TaskId) => Promise<readonly TaskWorktree[]>;
 	/**
 	 * What is left in the task's worktrees now, read from git and nothing
-	 * done (the lines `finishTaskWork`'s `LeftoverWork` would carry): how a
+	 * done (what `finishTaskWork`'s `LeftoverWork` would carry): how a
 	 * cleanup held at leftovers is read again (`TaskEndings.#readHeld`), so the hold
 	 * stands while they are there and goes once they are not.
 	 */
@@ -469,14 +470,16 @@ export interface OrchestratorServicePorts {
 		readonly id: TaskId;
 		readonly agentIds: readonly AgentId[];
 		readonly worktrees: readonly TaskWorktree[];
-	}) => Promise<readonly string[]>;
+	}) => Promise<readonly Leftover[]>;
 	/**
-	 * A member stopped at a usage limit is the orchestrator's to resume
-	 * (docs/orchestrator.md, "Usage limits"): its conversation
-	 * leaves when it goes on to it (in place of the clock, `[agents]
-	 * resume_after_limit`), so the member goes on through `max_running`, once.
+	 * The open tasks' members, each pass: one stopped at a usage limit is the
+	 * orchestrator's to resume (docs/orchestrator.md, "Usage limits"), through
+	 * `max_running`, and its conversation leaves it to it for as long as it is
+	 * among them (in place of the clock, `[agents] resume_after_limit`).
 	 */
-	readonly limitResumeWhenTold: (agentId: AgentId) => void;
+	readonly membersAre: (ids: ReadonlySet<AgentId>) => void;
+	/** What an Agent is gone on with by once its usage limit is over (`[agents] resume_after_limit_message`). */
+	readonly limitResumeWords: () => string;
 	/** 「閉じて開き直す」: the agent stopped as its row's Stop does. */
 	readonly closeAgent: (agentId: AgentId) => Promise<void>;
 	/**
@@ -648,6 +651,9 @@ export class OrchestratorService {
 	/** The board as the pages get it. */
 	readonly board: BoardWire;
 
+	/** In which of its Workspaces the work is over. */
+	readonly doneWork: DoneWork;
+
 	/** What the service was handed, its timers held (`#held`). */
 	private readonly ports: OrchestratorServicePorts;
 	/** Every timer of the service's and its parts', for `dispose`. */
@@ -708,7 +714,7 @@ export class OrchestratorService {
 			// A send's words are read back once the agent's facts reach where
 			// they were written: its status says the rest.
 			written: (agent) => {
-				const one = this.ports.agents().find((each) => each.id === agent);
+				const one = this.ports.agent(agent);
 				return one === undefined
 					? undefined
 					: (one.reading.injection.written ?? 0);
@@ -762,7 +768,6 @@ export class OrchestratorService {
 			network: this.network,
 			members: this.members,
 			runs: this.#memberRuns,
-			modes: this.modes,
 			troubles: () => this.troubles,
 			telling: () => this.telling,
 			memberWords: () => this.memberWords,
@@ -851,6 +856,7 @@ export class OrchestratorService {
 			network: this.network,
 			leader: () => this.orchestratorAgentId,
 			forks: this.leaderTurns.forks,
+			ledger: () => this.ledger,
 			memory: this.memory,
 			troubles: () => this.troubles,
 		});
@@ -1193,6 +1199,7 @@ export class OrchestratorService {
 			leaderTurns: this.leaderTurns,
 			reviews: this.reviews,
 			ledger: this.ledger,
+			lines: this.lines,
 			memberWords: this.memberWords,
 			publish: () => {
 				this.board.publish();
@@ -1341,8 +1348,16 @@ export class OrchestratorService {
 			},
 			leader: () => this.orchestratorAgentId,
 			agents: () => this.#invariantAgents,
-			events: this.events,
 			observing: () => this.#observing,
+		});
+		this.doneWork = new DoneWork({
+			store: ports.store,
+			members: this.members,
+			runs: this.#memberRuns,
+			invariant: this.#invariant,
+			directTalk: this.directTalk,
+			board: this.board,
+			leader: () => this.orchestratorAgentId,
 		});
 		// A task linked, bound, parked or done changes what the invariant
 		// reads: read it again, not on the next tick — unless a pass is
@@ -1383,7 +1398,7 @@ export class OrchestratorService {
 
 	get orchestratorAgentId(): AgentId | undefined {
 		const id = this.#store().orchestratorAgentId;
-		return this.ports.agents().find((one) => one.id === id)?.id;
+		return id === undefined ? undefined : this.ports.agent(id)?.id;
 	}
 
 	/**
@@ -1416,7 +1431,6 @@ export class OrchestratorService {
 				`[devhub] orchestrator mode ${change.from} → ${change.to} (${change.by === "person" ? "chosen" : change.by === "clock" ? "auto_off: the nightly switch" : change.to === "saving" ? "usage over saving_threshold" : "usage back under"})`,
 			);
 		}
-		this.modes.armReset();
 		// The plan's next moment, the review's among it, armed again.
 		if (changes.length > 0) {
 			this.#memberRuns.settle();
@@ -1690,6 +1704,7 @@ export class OrchestratorService {
 		if (leader !== undefined && agents.some((one) => one.id === leader))
 			this.telling.sawLeader(leader);
 		this.conditions.raise(agents);
+		this.stops.sayMembers(agents);
 		this.stops.resumeAfterReset(agents);
 		return agents;
 	}
@@ -1769,7 +1784,7 @@ export class OrchestratorService {
 			store
 				.tasks()
 				.filter((task) => task.done === undefined)
-				.flatMap((task) => task.pulls.map(linkKey)),
+				.flatMap((task) => pullKeysOf(task)),
 		);
 		this.cardReads.keepPulls(holding);
 		const now = this.#now();
@@ -1953,45 +1968,31 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * One timer: for the plan's next moment or the review, whichever comes
-	 * first. Armed again on every projection, so a change to the graph
-	 * re-arms it.
+	 * The one timer of the passes: armed for the earliest moment any part
+	 * says it is next due at (`DuePart`), or the periodic sweep, whichever
+	 * comes first — so for never longer than a sweep, however far a part's
+	 * moment is. Armed again on every projection and every change of the
+	 * store, so none has to be told of. A moment already past is this pass's.
 	 */
 	#schedule(now: number): void {
 		this.#timer?.cancel();
-		this.#timer = undefined;
-		const plan = this.reviews.planNextAt(now);
-		const due = [
-			...(plan === undefined ? [] : [plan]),
-			...(this.reviews.nextReviewAt === undefined
-				? []
-				: [this.reviews.nextReviewAt]),
-			...(this.leaderWaits.nextAt() === undefined
-				? []
-				: [this.leaderWaits.nextAt()!]),
-			// Each failed act's next try (`TaskActs.actFailed`).
-			...this.#store()
-				.tasks()
-				.flatMap((task) =>
-					task.done === undefined
-						? (task.failedActs ?? []).map((one) => one.next)
-						: [],
-				),
-			// The periodic sweep: the loop looks again.
-			now + SWEEP_INTERVAL_MS,
-		]
-			.map((at) => at - now)
-			.filter((ms) => ms > 0);
-		if (due.length === 0) return;
-		// A timer waits at most ~24 days (setTimeout's limit): a later moment
-		// is armed for again from there.
-		this.#timer = this.ports.setTimer(
-			Math.min(...due, 2_000_000_000) + 50,
-			() => {
-				this.#timer = undefined;
-				this.observe();
-			},
-		);
+		const parts: readonly DuePart[] = [
+			this.reviews,
+			this.leaderWaits,
+			this.waitChecks,
+			this.modes,
+			this.acts,
+		];
+		const due = parts
+			.flatMap((part) => part.moments(now).flatMap((at) => at ?? []))
+			.filter((at) => at > now);
+		const at = Math.min(...due, now + SWEEP_INTERVAL_MS);
+		this.#timer = this.ports.setTimer(at - now + 50, () => {
+			this.#timer = undefined;
+			// Before the pass, never in one: a change of the mode runs its own.
+			this.modes.look();
+			this.observe();
+		});
 	}
 
 	/** The tasks' change still waiting to be written, written now: the person's act, DevHub quitting. */

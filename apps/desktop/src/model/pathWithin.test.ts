@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isWithin, nearestHolding, pathBelow } from "./pathWithin.js";
+import {
+  isWithin,
+  nearestHolding,
+  pathBelow,
+  pathMoved,
+} from "./pathWithin.js";
 
 describe("isWithin", () => {
   it.each([
@@ -35,6 +40,14 @@ describe("pathBelow", () => {
     expect(pathBelow("/a/b", "/")).toBe("a/b");
     expect(pathBelow("/a", "/a")).toBe("");
     expect(pathBelow("/ab", "/a")).toBeUndefined();
+  });
+});
+
+describe("pathMoved", () => {
+  it("is the folder's new path, and below it for what it holds", () => {
+    expect(pathMoved("/a/b", "/a/b", "/c")).toBe("/c");
+    expect(pathMoved("/a/b/x/y", "/a/b", "/c")).toBe("/c/x/y");
+    expect(pathMoved("/a/bc", "/a/b", "/c")).toBeUndefined();
   });
 });
 

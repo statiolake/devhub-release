@@ -162,7 +162,7 @@ describe("who a caller is taken for", () => {
 		).toEqual(tellCaller(`local\t${scratch}\t${AGENT}`, THIS_MACHINE));
 	});
 
-	it("is as it says when that is so, and keeps its session's context", () => {
+	it("is as it says when that is so", () => {
 		const claimed = tellCaller(`local\tw1\t${AGENT}`, THIS_MACHINE);
 		expect(settledCaller(claimed, inAgent, () => undefined)).toEqual(claimed);
 	});

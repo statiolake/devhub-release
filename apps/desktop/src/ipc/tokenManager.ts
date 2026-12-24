@@ -9,13 +9,15 @@
 import { call, family, nothing, type Bridge } from "./calls.js";
 import { finite, oneOf, optional, recordOf, takes } from "./takes.js";
 import {
-	TOKEN_GROUPINGS,
 	TOKEN_RANGE_KINDS,
-	TOKEN_VIEWS,
 	type TokenQueryWire,
 	type TokenReportWire,
-	type TokenView,
 } from "./tokenUsage.js";
+import {
+	TOKEN_GROUPINGS,
+	TOKEN_VIEWS,
+	type TokenView,
+} from "../model/tokenGroupings.js";
 
 const query = recordOf<TokenQueryWire>({
 	range: oneOf(...TOKEN_RANGE_KINDS),

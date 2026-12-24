@@ -1,7 +1,8 @@
 /**
  * The right-click menu of a link the conversation's renderer draws — a
  * `devhub:` chip, a file path, a URL, an attached picture — in a GUI Agent's
- * conversation and on the Orchestrator's board alike.
+ * conversation and on the Orchestrator's board alike — and what puts up every
+ * other menu of a page's own items: a drawing's, a row's (`openLinkMenu`).
  *
  * A native menu, put up by main (`showContextMenu`, the mechanism the
  * Sidebar's row menus and a diagram's menu use): only ids and labels cross;

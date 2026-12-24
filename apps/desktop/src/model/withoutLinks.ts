@@ -4,12 +4,19 @@
  * every layer cuts them by this one rule.
  */
 
-/** A link with its scheme, to the next space: more than the link, never less. */
+/**
+ * A link with its scheme, to the next space: more than the link, never less.
+ * Not `urlText.ts`'s rule, which finds what a click opens and stops short
+ * where in doubt: here a doubt is cut too.
+ */
 export const LINK = /https?:\/\/\S+/giu;
 
 /** A Tailscale link written without its scheme: `login.tailscale.com/a/…`. */
 const BARE_TAILSCALE_LINK =
   /(?<![\w/.:-])((?:[a-z0-9-]+\.)*tailscale\.com)\/\S+/giu;
+
+/** A match without the sentence's own full stop or closing bracket. */
+const linkOf = (match: string): string => match.replace(/[.,;:!?)\]]+$/u, "");
 
 /**
  * `text` with every link cut to its host: what a log line or a failure may
@@ -20,8 +27,7 @@ export function withoutLinks(
   options: { readonly bare?: boolean } = {},
 ): string {
   const cut = text.replace(LINK, (match) => {
-    // Not the sentence's own full stop or closing bracket.
-    const link = match.replace(/[.,;:!?)\]]+$/u, "");
+    const link = linkOf(match);
     const rest = match.slice(link.length);
     try {
       return `${new URL(link).origin}/…${rest}`;
@@ -34,6 +40,6 @@ export function withoutLinks(
     : cut.replace(
         BARE_TAILSCALE_LINK,
         (match, host: string) =>
-          `${host}/…${match.slice(match.replace(/[.,;:!?)\]]+$/u, "").length)}`,
+          `${host}/…${match.slice(linkOf(match).length)}`,
       );
 }

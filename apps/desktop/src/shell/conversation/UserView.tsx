@@ -11,6 +11,7 @@ import type {
   UserEntry,
 } from "../../model/conversation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { sendingEntryId } from "./chunkElements";
 import { Confirm } from "./Confirm";
 import { CopyButton } from "./CopyButton";
 import { REVEAL_EVENT } from "./findInTranscript";
@@ -285,7 +286,7 @@ export function SendingView({ message }: { readonly message: SendingMessage }) {
       className="conversation-entry"
       data-kind="user"
       data-sending=""
-      data-entry-id={`sending:${message.id}`}
+      data-entry-id={sendingEntryId(message.id)}
     >
       <div
         className="conversation-user"

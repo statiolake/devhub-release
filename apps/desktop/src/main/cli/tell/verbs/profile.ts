@@ -3,7 +3,8 @@
  */
 
 import { failureText } from "../../../../model/failure.js";
-import { memberProfileProblem, profileRowText } from "../words/profile.js";
+import { memberProfileProblem } from "../../../../model/startRules.js";
+import { memberProblemWords, profileRowText } from "../words/profile.js";
 import type { TellCall, VerbTable } from "../call.js";
 import type { TellAnswer, TellClock, TellPorts } from "../ports.js";
 
@@ -42,8 +43,12 @@ async function list(
 	);
 	const now = clock.now();
 	const listed = rows.map((row) => {
-		const problem = memberProfileProblem(row, now);
-		return { ...row, member: problem === undefined ? null : problem.words };
+		const problem = memberProfileProblem(row);
+		return {
+			...row,
+			member:
+				problem === undefined ? null : memberProblemWords(row, problem, now),
+		};
 	});
 	// To the Agent that asked, why in its words alone.
 	const data = listed.map(({ id, displayName, limited, ...row }) => ({

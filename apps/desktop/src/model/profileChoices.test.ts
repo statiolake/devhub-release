@@ -23,7 +23,7 @@ describe("what a profile's plan has left, in the page's words", () => {
         },
         now,
       ),
-    ).toBe("5 時間枠 残り 42%（14:05 にリセット）、週間枠 残り不明");
+    ).toBe("5 時間枠 残り 42%（14:05 にリセット）、週間枠 残り 不明");
   });
 
   it("says an API key has no limits, and why it cannot start now", () => {

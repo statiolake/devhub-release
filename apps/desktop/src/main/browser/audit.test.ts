@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
 import { AppendedFile } from "../storage/appendedFile.js";
 import { flushUnwrittenFiles } from "../storage/unwrittenFiles.js";
-import { type AuditEntry, AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
+import { type AuditedAct, AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
 
 describe("the audit log", () => {
 	it("keeps how long typed text was, never the text", () => {
@@ -23,7 +23,8 @@ describe("the audit log", () => {
 		const path = join(makeTempDir("audit-"), "browser-audit.jsonl");
 		const log = new AuditLog(new AppendedFile(path, "what was done"));
 		log.record({
-			agentId: "a",
+			kept: true,
+			by: { kind: "agent", agentId: "a" },
 			road: "cli",
 			action: "type",
 			target: "Password",
@@ -31,7 +32,8 @@ describe("the audit log", () => {
 			outcome: "ok",
 		});
 		log.record({
-			agentId: "a",
+			kept: true,
+			by: { kind: "agent", agentId: "a" },
 			road: "cdp",
 			action: "Input.insertText",
 			textLength: 7,
@@ -55,7 +57,8 @@ describe("the audit log", () => {
 		const log = new AuditLog(new AppendedFile(path, "what was done"));
 		const click = (target: string) => {
 			log.record({
-				agentId: "a",
+				kept: true,
+				by: { kind: "agent", agentId: "a" },
 				road: "cli",
 				action: "click",
 				target,
@@ -81,9 +84,19 @@ describe("the audit log", () => {
 		const path = join(makeTempDir("audit-"), "log.jsonl");
 		const file = new AppendedFile(path, "what was done");
 		const log = new AuditLog(file);
-		const line = { agentId: "a", action: "click", outcome: "ok" } as const;
-		log.record({ ...line, road: "cli" });
-		log.record({ ...line, road: "ssh", action: "ssh-sign", outcome: "held" });
+		const line = {
+			by: { kind: "agent", agentId: "a" },
+			action: "click",
+			outcome: "ok",
+		} as const;
+		log.record({ kept: true, ...line, road: "cli" });
+		log.record({
+			kept: true,
+			...line,
+			road: "ssh",
+			action: "ssh-sign",
+			outcome: "held",
+		});
 		expect(log.history().unread).toBeUndefined();
 		file.append(JSON.stringify({ at: 1, ...line, road: "telnet" }));
 		file.append('{"at": 1, "agen');
@@ -92,6 +105,49 @@ describe("the audit log", () => {
 		expect(unread).toContain(path);
 		expect(unread).toContain("2 行");
 		expect(unread).toContain("telnet");
+	});
+
+	it("writes nothing of a page nothing is kept of, and tells it while DevHub runs", () => {
+		const path = join(makeTempDir("devhub-audit-"), "browser-audit.jsonl");
+		const log = new AuditLog(new AppendedFile(path, "the log"), () => 1);
+		const read = {
+			by: { kind: "agent", agentId: "a1" },
+			road: "cli",
+			action: "snapshot",
+		} as const;
+		for (const [kept, url] of [
+			[true, "https://example.com/kept"],
+			[false, "https://example.com/private"],
+		] as const)
+			log.record({ ...read, tab: 1, url, kept, outcome: "ok" });
+		log.record({
+			...read,
+			action: "click",
+			tab: 1,
+			url: "https://example.com/private",
+			kept: false,
+			outcome: "refused",
+		});
+		expect(log.lines("a1").map((one) => one.url)).toEqual([
+			"https://example.com/kept",
+			"https://example.com/private",
+			"https://example.com/private",
+		]);
+		const file = readFileSync(path, "utf8");
+		expect(file).toContain("/kept");
+		expect(file).not.toContain("/private");
+	});
+
+	it("reads a line that names who it is of by a text as it stands", () => {
+		const path = join(makeTempDir("audit-"), "log.jsonl");
+		const line = { at: 1, road: "ssh", action: "ssh-sign", outcome: "ok" };
+		const words = "(エージェントでないターミナル)";
+		const file = new AppendedFile(path, "what was done");
+		const log = new AuditLog(file);
+		file.append(JSON.stringify({ ...line, agentId: words }));
+		expect(log.history()).toEqual({
+			entries: [{ ...line, by: { kind: "said", agentId: words } }],
+		});
 	});
 
 	it("folds a burst of reads into one line, and drops lines older than it keeps", () => {
@@ -109,14 +165,16 @@ describe("the audit log", () => {
 		for (let index = 0; index < 5; index += 1) {
 			now += 100;
 			log.record({
-				agentId: "a",
+				kept: true,
+				by: { kind: "agent", agentId: "a" },
 				road: "cdp",
 				action: "Runtime.evaluate",
 				outcome: "ok",
 			});
 		}
 		log.record({
-			agentId: "a",
+			kept: true,
+			by: { kind: "agent", agentId: "a" },
 			road: "cdp",
 			action: "Input.dispatchMouseEvent",
 			outcome: "ok",
@@ -133,7 +191,8 @@ describe("the audit log", () => {
 		const log = new AuditLog(new AppendedFile(path, "what was done"));
 		for (let index = 0; index < 2; index += 1)
 			log.record({
-				agentId: "a",
+				kept: true,
+				by: { kind: "agent", agentId: "a" },
 				road: "cdp",
 				action: "Runtime.evaluate",
 				outcome: "failed",
@@ -151,10 +210,11 @@ describe("the audit log", () => {
 		let now = 1_000_000;
 		const log = new AuditLog(undefined, () => now);
 		const GONE = "Cannot find context";
-		const say = (over: Partial<AuditEntry> = {}) => {
+		const say = (over: Partial<AuditedAct> = {}) => {
 			now += 100;
 			log.record({
-				agentId: "a",
+				kept: true,
+				by: { kind: "agent", agentId: "a" },
 				road: "cdp",
 				tab: 1,
 				url: "https://example.com/",

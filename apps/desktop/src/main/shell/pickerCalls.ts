@@ -6,7 +6,6 @@
 
 import { PICKER_CALLS } from "../../ipc/picker.js";
 
-
 import { type PageIpc, answerCalls } from "../pageIpc.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import type { BrowserImport } from "./browserImport.js";

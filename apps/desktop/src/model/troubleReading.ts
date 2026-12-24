@@ -11,6 +11,7 @@
  * Pure: the question, the answer as kept, the section the report gets.
  */
 
+import { cutTo } from "./cutText.js";
 import { scrubSecrets } from "./secretShapes.js";
 import { injected } from "./injectedTexts.js";
 import { type Trouble, troubleText } from "./troubles.js";
@@ -34,10 +35,7 @@ export function troubleReadingPrompt(
   report: Pick<Trouble, "title" | "markdown" | "reason">,
 ): string {
   const text = `# ${report.title}\n\n${troubleText(report)}`;
-  const cut =
-    text.length > READING_REPORT_CHARS
-      ? `${text.slice(0, READING_REPORT_CHARS)}…`
-      : text;
+  const cut = cutTo(text, READING_REPORT_CHARS);
   return scrubSecrets(injected("trouble_reading", { REPORT: cut }));
 }
 
@@ -49,11 +47,7 @@ export function troubleReadingPrompt(
 export function troubleReadingOf(reply: string): string | undefined {
   const said = reply.trim();
   if (said === "") return undefined;
-  const cut =
-    said.length > READING_REPLY_CHARS
-      ? `${said.slice(0, READING_REPLY_CHARS)}…`
-      : said;
-  return scrubSecrets(cut);
+  return scrubSecrets(cutTo(said, READING_REPLY_CHARS));
 }
 
 /**

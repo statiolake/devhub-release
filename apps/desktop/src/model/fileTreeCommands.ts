@@ -20,6 +20,8 @@ import { baseName, parentPath } from "./pathNames.js";
  */
 export interface FileTreeCommand {
   readonly id: FileTreeCommandId;
+  /** Its group in the menu, a line between two. */
+  readonly group: number;
   readonly title: string;
   readonly english: string;
   /**
@@ -41,9 +43,9 @@ export const FILE_TREE_COMMAND_IDS = [
   "trash",
   "copyPath",
   "copyRelativePath",
+  "setRoot",
   "revealInFinder",
   "openInTerminal",
-  "setRoot",
 ] as const;
 export type FileTreeCommandId = (typeof FILE_TREE_COMMAND_IDS)[number];
 
@@ -65,56 +67,79 @@ const mac = (keys: string): DefaultKeys => ({
  * and `<F2>` (VS Code's) rename.
  */
 export const FILE_TREE_COMMANDS: readonly FileTreeCommand[] = [
-  { id: "newFile", title: "新しいファイル", english: "New File", keys: ["a"] },
+  {
+    id: "newFile",
+    group: 1,
+    title: "新しいファイル",
+    english: "New File",
+    keys: ["a"],
+  },
   {
     id: "newFolder",
+    group: 1,
     title: "新しいフォルダ",
     english: "New Folder",
     keys: ["A"],
   },
-  { id: "cut", title: "切り取り", english: "Cut", keys: [mac("<D-x>"), "x"] },
-  { id: "copy", title: "コピー", english: "Copy", keys: [mac("<D-c>"), "c"] },
+  {
+    id: "cut",
+    group: 2,
+    title: "切り取り",
+    english: "Cut",
+    keys: [mac("<D-x>"), "x"],
+  },
+  {
+    id: "copy",
+    group: 2,
+    title: "コピー",
+    english: "Copy",
+    keys: [mac("<D-c>"), "c"],
+  },
   {
     id: "paste",
+    group: 2,
     title: "貼り付け",
     english: "Paste",
     keys: [mac("<D-v>"), "p"],
   },
   {
     id: "duplicate",
+    group: 2,
     title: "複製",
     english: "Duplicate",
     keys: [mac("<D-d>")],
   },
-  { id: "rename", title: "名前を変更", english: "Rename", keys: ["r", "<F2>"] },
+  {
+    id: "rename",
+    group: 3,
+    title: "名前を変更",
+    english: "Rename",
+    keys: ["r", "<F2>"],
+  },
   {
     id: "trash",
+    group: 3,
     title: "ゴミ箱に入れる",
     english: "Move to Trash",
     keys: ["d", mac("<D-BS>"), { keys: "<Del>", in: ["files"], on: OFF_MAC }],
   },
-  { id: "copyPath", title: "パスをコピー", english: "Copy Path", keys: ["gy"] },
+  {
+    id: "copyPath",
+    group: 4,
+    title: "パスをコピー",
+    english: "Copy Path",
+    keys: ["gy"],
+  },
   {
     id: "copyRelativePath",
+    group: 4,
     title: "相対パスをコピー",
     english: "Copy Relative Path",
     keys: ["Y"],
   },
   {
-    id: "revealInFinder",
-    title: fileManager("で表示"),
-    english:
-      hostPlatform() === "mac" ? "Reveal in Finder" : "Reveal in File Manager",
-    keys: [],
-  },
-  {
-    id: "openInTerminal",
-    title: "ターミナルで開く",
-    english: "Open in Terminal",
-    keys: [],
-  },
-  {
     id: "setRoot",
+    group: 5,
     title: "ルートにする",
     english: "Set as Root",
     // nvim-tree's `;` (DevHub's `+` too), and the platform's chord on Return.
@@ -124,6 +149,21 @@ export const FILE_TREE_COMMANDS: readonly FileTreeCommand[] = [
       { keys: "<D-CR>", in: ["files"], on: ["mac"] },
       { keys: "<C-CR>", in: ["files"], on: OFF_MAC },
     ],
+  },
+  {
+    id: "revealInFinder",
+    group: 5,
+    title: fileManager("で表示"),
+    english:
+      hostPlatform() === "mac" ? "Reveal in Finder" : "Reveal in File Manager",
+    keys: [],
+  },
+  {
+    id: "openInTerminal",
+    group: 5,
+    title: "ターミナルで開く",
+    english: "Open in Terminal",
+    keys: [],
   },
 ];
 

@@ -1,4 +1,9 @@
-import { gateId, taskId, escalationId } from "./orchestrationIds.js";
+import {
+  gateId,
+  taskId,
+  escalationId,
+  parseTaskId,
+} from "./orchestrationIds.js";
 import { EMPTY_TASKS, type TasksFile } from "./tasksFile.js";
 import { sessionId } from "./ids.js";
 import { anAgentId } from "./ids.testKit.js";
@@ -22,7 +27,6 @@ import {
   checkEstimate,
   checkScopes,
 } from "./tasks.js";
-import { parseTaskId } from "./plan.js";
 import {
   tasksFromJson,
   tasksJson,

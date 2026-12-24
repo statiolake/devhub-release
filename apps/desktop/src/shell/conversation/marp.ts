@@ -22,6 +22,7 @@
 import type { SvgSize } from "./diagramSvg";
 import { errorLine } from "./diagramSvg";
 import { KeptDrawings } from "./kept";
+import { Library } from "./library";
 
 /** A deck past this many characters is drawn as its source, with why. */
 export const MAX_MARP_SOURCE = 200_000;
@@ -48,20 +49,7 @@ export const MARP_OPTIONS = {
   inlineSVG: true,
 } as const;
 
-type MarpModule = typeof import("@marp-team/marp-core");
-
-let library: Promise<MarpModule> | undefined;
-
-function loadMarp(): Promise<MarpModule> {
-  if (library === undefined) {
-    library = import("@marp-team/marp-core");
-    // A chunk that would not load is not kept: the next deck tries again.
-    library.catch(() => {
-      library = undefined;
-    });
-  }
-  return library;
-}
+const library = new Library(() => import("@marp-team/marp-core"));
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
@@ -150,7 +138,7 @@ async function draw(source: string): Promise<MarpResult> {
       error: `スライドが大きすぎて描画できません（${source.length} 文字）。`,
     };
   }
-  const { Marp } = await loadMarp();
+  const { Marp } = await library.get();
   try {
     const { html, css } = new Marp(MARP_OPTIONS).render(source);
     return deckOf(html, css);
@@ -171,7 +159,7 @@ export function renderMarp(source: string): Promise<MarpResult> {
         }),
       ),
     // A library that would not load is tried again for the next deck.
-    (result) => !result.ok && library === undefined,
+    (result) => !result.ok && library.unloaded,
   );
 }
 

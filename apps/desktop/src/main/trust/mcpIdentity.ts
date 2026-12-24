@@ -31,14 +31,22 @@
  * (`unresolved`, with why) and is part of the identity, so it shows on the
  * question and changes the identity once it can be told.
  *
- * Secrets: every header value, and each env value or argument that looks
- * like a secret (by its name or its shape), is kept only as a salted hash
- * (`HiddenValueWire`): never in the identity's words, the trust file, or a
- * log. A `${VAR}` reference is not a secret and is kept as written.
+ * Secrets: what may be shown of a value is `secretShapes.ts`'s to say
+ * (`shownOf`), and the rest is kept only as a salted hash
+ * (`HiddenValueWire`), as every header value is: never in the identity's
+ * words, the trust file, or a log (`masked`). The key is made of what each
+ * value is, never of how much of it is shown (`identityKey`), so a change of
+ * what counts as a secret asks nobody about a server again.
  */
 
 import type { MachineId } from "../../model/machineId.js";
-import { shapedAsSecret } from "../../model/secretShapes.js";
+import {
+	isReference,
+	namesSecret,
+	shapedAsSecret,
+	shownOf,
+	shownText,
+} from "../../model/secretShapes.js";
 import { createHash, createHmac } from "node:crypto";
 import { posix } from "node:path";
 import type {
@@ -48,6 +56,7 @@ import type {
 	McpResolutionWire,
 } from "../../ipc/trust.js";
 import { failureText } from "../../model/failure.js";
+import { wordsLine } from "../../model/mcpIdentityWords.js";
 import type { McpServerConfig } from "./mcpServers.js";
 import {
 	expandHome,
@@ -81,66 +90,92 @@ export interface McpProbe {
 	dockerImage(image: string): Promise<string | undefined>;
 }
 
-/** Names whose values are secrets. */
-const SECRET_NAME =
-	/key|token|secret|passw|pwd|auth|credential|cookie|session|private|bearer|signature/iu;
-/** A reference to a variable, which is not itself a secret. */
-const REFERENCE =
-	/^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}$|^\$[A-Za-z_][A-Za-z0-9_]*$/u;
+type Value = string | HiddenValueWire;
 
-export function looksSecret(name: string, value: string): boolean {
-	if (REFERENCE.test(value)) return false;
-	return SECRET_NAME.test(name) || shapedAsSecret(value);
+/** What a value is known by where it is not shown: keyed by this file's salt, so nobody without it can try values. */
+function digestOf(salt: string, value: Value): string {
+	return typeof value === "string"
+		? createHmac("sha256", salt).update(value).digest("hex").slice(0, 32)
+		: value.hash;
 }
 
-function hidden(salt: string, value: string): HiddenValueWire {
-	return {
-		hidden: true,
-		hash: createHmac("sha256", salt).update(value).digest("hex").slice(0, 32),
-	};
-}
-
-/** Arguments with the secret-looking ones hidden: a value after `--token`, or one shaped like a key. */
-function maskedArgs(
+/** `value` as far as it may be shown (`shown`, undefined: nothing of it), with what it is known by where that is not all. */
+function shownAs(
 	salt: string,
-	args: readonly string[],
-): (string | HiddenValueWire)[] {
-	return args.map((arg, index) => {
-		const flag = /^(--?[A-Za-z0-9-_]+)=(.*)$/u.exec(arg);
-		if (flag !== null && looksSecret(flag[1]!, flag[2]!))
-			return hidden(salt, arg);
-		const before = args[index - 1];
-		if (
-			before !== undefined &&
-			/^--?[A-Za-z]/u.test(before) &&
-			!before.includes("=") &&
-			SECRET_NAME.test(before) &&
-			!REFERENCE.test(arg)
-		)
-			return hidden(salt, arg);
-		// `-e API_KEY=…` (docker), `--header "Authorization: Bearer …"`.
-		const pair = /^([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]\s*(.+)$/su.exec(arg);
-		if (pair !== null && looksSecret(pair[1]!, pair[2]!))
-			return hidden(salt, arg);
-		if (shapedAsSecret(arg) && !arg.includes("/")) return hidden(salt, arg);
-		return arg;
-	});
+	value: string,
+	shown: string | undefined,
+): Value {
+	return shown === value
+		? value
+		: {
+				hidden: true,
+				hash: digestOf(salt, value),
+				...(shown === undefined ? {} : { shown }),
+			};
 }
 
-/** A field DevHub does not know, as it stands; hidden whole when a secret is in it. */
-function alsoValue(
-	salt: string,
-	field: string,
-	value: unknown,
-): string | HiddenValueWire {
-	const text = typeof value === "string" ? value : JSON.stringify(value);
+/** `value`, which `name` is given; one hidden already stays so. */
+function maskedValue(salt: string, name: string, value: Value): Value {
+	return typeof value === "string"
+		? shownAs(salt, value, shownOf(name, value))
+		: value;
+}
+
+/** Words that say what runs or where it connects: read whole, but for the secrets in them. */
+function maskedWords(salt: string, words: Value): Value {
+	return typeof words === "string"
+		? shownAs(salt, words, shownText(words))
+		: words;
+}
+
+/** What may be shown of one argument, by the one before it and by its own shape. */
+function shownArg(before: Value | undefined, arg: string): string | undefined {
+	if (isReference(arg)) return arg;
+	// `--token abc`.
+	if (
+		typeof before === "string" &&
+		/^--?[A-Za-z]/u.test(before) &&
+		!before.includes("=") &&
+		namesSecret(before)
+	)
+		return undefined;
+	// `--token=abc`, `-e API_KEY=…` (docker), `--header "Authorization: Bearer …"`.
+	const pair =
+		/^(--?[A-Za-z0-9-_]+)=(.*)$/su.exec(arg) ??
+		/^([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]\s*(.+)$/su.exec(arg);
+	if (pair !== null && shownOf(pair[1]!, pair[2]!) === undefined)
+		return undefined;
+	// A long path is a path.
+	if (shapedAsSecret(arg) && !arg.includes("/")) return undefined;
+	return shownText(arg);
+}
+
+function maskedArgs(salt: string, args: readonly Value[]): Value[] {
+	return args.map((arg, index) =>
+		typeof arg === "string"
+			? shownAs(salt, arg, shownArg(args[index - 1], arg))
+			: arg,
+	);
+}
+
+/** A field DevHub does not know, as it stands; hidden whole when a secret is in what it holds. */
+function maskedField(salt: string, field: string, value: Value): Value {
+	if (typeof value !== "string") return value;
 	const secret = (name: string, each: unknown): boolean =>
 		typeof each === "string"
-			? looksSecret(name, each)
+			? shownOf(name, each) !== each
 			: typeof each === "object" &&
 				each !== null &&
 				Object.entries(each).some(([key, one]) => secret(key, one));
-	return secret(field, value) ? hidden(salt, text) : text;
+	let held: unknown;
+	try {
+		held = JSON.parse(value);
+	} catch {
+		// Words, not a table.
+	}
+	return typeof held === "object" && held !== null
+		? shownAs(salt, value, secret(field, held) ? undefined : value)
+		: maskedValue(salt, field, value);
 }
 
 /** A launcher's package, as the arguments name it. */
@@ -536,7 +571,7 @@ export async function mcpIdentity(
 			url: server.url ?? "",
 			headers: server.headers.map(([name, value]) => ({
 				name,
-				value: hidden(salt, value),
+				value: { hidden: true, hash: digestOf(salt, value) },
 			})),
 		};
 	} else {
@@ -548,12 +583,9 @@ export async function mcpIdentity(
 		const base: McpIdentityWire = {
 			transport: "stdio",
 			command,
-			args: maskedArgs(salt, server.args),
+			args: [...server.args],
 			...(server.cwd === undefined ? {} : { cwd: server.cwd }),
-			env: server.env.map(([name, value]) => ({
-				name,
-				value: looksSecret(name, value) ? hidden(salt, value) : value,
-			})),
+			env: server.env.map(([name, value]) => ({ name, value })),
 		};
 		const pkg = launcherPackage(command, server.args);
 		if (pkg !== undefined) {
@@ -605,53 +637,132 @@ export async function mcpIdentity(
 			...identity,
 			also: server.also.map(([name, value]) => ({
 				name,
-				value: alsoValue(salt, name, value),
+				value: typeof value === "string" ? value : JSON.stringify(value),
 			})),
 			...(files.length === 0
 				? {}
 				: { files: [...(identity.files ?? []), ...files] }),
 		};
 	}
-	const key = createHash("sha256")
-		.update(JSON.stringify({ machine, identity: keyed(identity) }))
-		.digest("hex");
-	return { identity, key };
-}
-
-/**
- * The identity as it is keyed: what could not be told is keyed as that, not
- * by why, so a registry that fails in other words each time (a log file's
- * name in npm's last line) asks once, not at every start.
- */
-function keyed(identity: McpIdentityWire): McpIdentityWire {
-	const file = (each: McpFileWire): McpFileWire =>
-		each.kind === "unresolved" ? { ...each, reason: "" } : each;
-	const pkg = identity.package;
 	return {
-		...identity,
-		...(pkg === undefined || pkg.resolved.kind === "resolved"
-			? {}
-			: { package: { ...pkg, resolved: { kind: "unresolved", reason: "" } } }),
-		...(identity.binary === undefined ? {} : { binary: file(identity.binary) }),
-		...(identity.files === undefined
-			? {}
-			: { files: identity.files.map(file) }),
+		identity: masked(identity, salt),
+		key: identityKey(machine, identity, salt),
 	};
 }
 
-/** The identity in one line, for a sentence: never a hidden value. */
-export function identityLine(identity: McpIdentityWire): string {
-	if (identity.transport === "http") return identity.url ?? "";
-	return wordsLine([identity.command ?? "", ...(identity.args ?? [])]);
+/** `identity` as far as it may be shown and stored; one that is so already stays as it is. */
+export function masked(
+	identity: McpIdentityWire,
+	salt: string,
+): McpIdentityWire {
+	const { command, args, cwd, env, url, package: pkg, also } = identity;
+	const { binary, files } = identity;
+	const file = (each: McpFileWire): McpFileWire =>
+		each.kind === "hashed"
+			? { ...each, path: shownText(each.path) }
+			: {
+					...each,
+					path: shownText(each.path),
+					reason: shownText(each.reason),
+				};
+	return {
+		...identity,
+		...(command === undefined ? {} : { command: maskedWords(salt, command) }),
+		...(args === undefined ? {} : { args: maskedArgs(salt, args) }),
+		...(cwd === undefined ? {} : { cwd: maskedWords(salt, cwd) }),
+		...(env === undefined
+			? {}
+			: {
+					env: env.map(({ name, value }) => ({
+						name,
+						value: maskedValue(salt, name, value),
+					})),
+				}),
+		...(url === undefined ? {} : { url: maskedWords(salt, url) }),
+		...(pkg === undefined
+			? {}
+			: {
+					package: {
+						...pkg,
+						spec: shownText(pkg.spec),
+						name: shownText(pkg.name),
+						resolved:
+							pkg.resolved.kind === "resolved"
+								? { ...pkg.resolved, version: shownText(pkg.resolved.version) }
+								: { ...pkg.resolved, reason: shownText(pkg.resolved.reason) },
+					},
+				}),
+		...(binary === undefined ? {} : { binary: file(binary) }),
+		...(files === undefined ? {} : { files: files.map(file) }),
+		...(also === undefined
+			? {}
+			: {
+					also: also.map(({ name, value }) => ({
+						name,
+						value: maskedField(salt, name, value),
+					})),
+				}),
+	};
 }
 
-function wordsLine(words: readonly (string | HiddenValueWire)[]): string {
-	return words
-		.map((word) => (typeof word === "string" ? word : "‹hidden›"))
-		.join(" ");
+/**
+ * What `identity` is remembered by on `machine`: each value by its hash,
+ * whether it is shown or not. What could not be told is keyed as that, not
+ * by why, so a registry that fails in other words each time (a log file's
+ * name in npm's last line) asks once, not at every start. `identity` is one
+ * whose texts are whole but where a value is hidden: never one `masked` has
+ * cut a package's or a file's name in.
+ */
+export function identityKey(
+	machine: MachineId,
+	identity: McpIdentityWire,
+	salt: string,
+): string {
+	const value = (each: Value | undefined) =>
+		each === undefined ? null : digestOf(salt, each);
+	const named = (
+		each: readonly { readonly name: string; readonly value: Value }[] = [],
+	) => each.map((one) => [one.name, value(one.value)]);
+	const file = (each: McpFileWire) =>
+		each.kind === "hashed" ? [each.path, each.sha256] : [each.path];
+	const { package: pkg, binary } = identity;
+	return createHash("sha256")
+		.update(
+			JSON.stringify({
+				machine,
+				transport: identity.transport,
+				command: value(identity.command),
+				args: (identity.args ?? []).map(value),
+				cwd: value(identity.cwd),
+				env: named(identity.env),
+				url: value(identity.url),
+				headers: named(identity.headers),
+				package:
+					pkg === undefined
+						? null
+						: [
+								pkg.launcher,
+								pkg.ecosystem,
+								pkg.spec,
+								pkg.name,
+								pkg.pinned,
+								pkg.resolved.kind === "resolved"
+									? [
+											pkg.resolved.version,
+											pkg.resolved.digest,
+											pkg.resolved.from,
+										]
+									: null,
+							],
+				binary: binary === undefined ? null : file(binary),
+				files: (identity.files ?? []).map(file),
+				also: named(identity.also),
+			}),
+		)
+		.digest("hex");
 }
 
-/** A command in one line, for a sentence: never an argument that looks like a secret. */
+/** A command in one line, for a sentence: never a secret in it. */
 export function maskedCommandLine(words: readonly string[]): string {
-	return wordsLine(maskedArgs("", words));
+	return shownText(wordsLine(maskedArgs("", words)));
 }

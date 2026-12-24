@@ -556,6 +556,7 @@ export class CdpSession {
 					typeof params["url"] === "string" ? params["url"] : "about:blank";
 				const tab = await this.browser.openTab(url, {
 					disposition: "foreground",
+					unkept: doing.unkept,
 				});
 				doing.on(tab);
 				// The tab's arrival attached it (`onTabAdded`) when auto-attach is on.
@@ -655,10 +656,6 @@ export class CdpSession {
 		const sessionId = randomUUID().replaceAll("-", "").toUpperCase();
 		this.attached.set(tab.id, sessionId);
 		const client = tab.mux.open((method, params, child) => {
-			if (child === undefined) {
-				this.out({ method, params, sessionId });
-				return;
-			}
 			if (method === "Target.attachedToTarget") {
 				const childId = params["sessionId"];
 				const info = params["targetInfo"] as { type?: string } | undefined;
@@ -685,10 +682,10 @@ export class CdpSession {
 				const childId = params["sessionId"];
 				if (typeof childId === "string") this.sessions.delete(childId);
 			}
-			// A child's own events carry the child's id, which is the id the
-			// client knows it by (it learned it from the parent's
-			// `attachedToTarget`).
-			this.out({ method, params, sessionId: child });
+			// The page's own events carry the session made here; a child's (an
+			// iframe of another site, a worker) the debugger's id, which the
+			// client learned from its parent's `attachedToTarget`.
+			this.out({ method, params, sessionId: child ?? sessionId });
 		});
 		this.sessions.set(sessionId, { tab, client });
 		const targetInfo = await this.info(tab);

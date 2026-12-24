@@ -23,7 +23,7 @@
  *
  * - the API key (`viaApi`: `[claude] api_switch`, a key readable and the
  *   hard monthly limit allowing it): windows and limit stops do not make it
- *   unusable, the session runs on the Agent SDK backend
+ *   unusable, the session runs on the API key
  *   (`main/agent/claudeBilling.ts`);
  * - extra usage (`extraUsageRemains`: enabled and under its monthly limit, as
  *   the usage endpoint last said): a full window does not make it unusable,
@@ -37,7 +37,11 @@
 
 import type { Unusable } from "./orchestratorPurposes.js";
 import { reasonIn, type Reason } from "./refusal.js";
-import { usageWindowWords, type UsageWindow } from "./usage.js";
+import {
+  usageShareWords,
+  usageWindowWords,
+  type UsageWindow,
+} from "./usage.js";
 
 export interface UsabilityFacts {
   readonly provider: string;
@@ -137,7 +141,7 @@ export function unusableFrom(
         provider,
         reason: reasonIn(
           { message: window.window, shown: usageWindowWords(window.window) },
-          (name) => `${name} ${String(Math.round(window.usedPercent!))}%`,
+          (name) => `${name} ${usageShareWords(window.usedPercent)}`,
         ),
         ...(window.resetsAt === undefined ? {} : { until: window.resetsAt }),
       };

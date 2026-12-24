@@ -6,19 +6,20 @@
  */
 
 import type { RemovedWorktreeRecord } from "../../model/removedWorktrees.js";
-import { taskId } from "../../model/orchestrationIds.js";
+import { taskId, type TaskId } from "../../model/orchestrationIds.js";
+import { DoneWork } from "../orchestrator/doneWork.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-	EMPTY_BOARD,
-	type OrchestratorBoardWire,
-} from "../../ipc/orchestratorBoard.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { AgentProfile } from "../../model/agentProfile.js";
-import { agentId, agentProfileId, workspaceId } from "../../model/ids.js";
+import {
+	agentId,
+	agentProfileId,
+	workspaceId,
+	type WorkspaceId,
+} from "../../model/ids.js";
 import { makeTempDir } from "../../model/temp.testKit.js";
-import { snapshotWire } from "../../model/wire.js";
 import {
 	localWorkspace,
 	scratchModel,
@@ -91,7 +92,10 @@ function world(
 		readonly agents?: boolean;
 		/** True: the worktree's Workspace has closed. */
 		readonly closed?: boolean;
-		readonly board?: () => OrchestratorBoardWire;
+		/** False: the invariant has not been read yet, so nothing is known to be done. */
+		readonly read?: boolean;
+		/** The Workspaces a start that waits is prepared in. */
+		readonly startsIn?: () => ReadonlyMap<WorkspaceId, TaskId>;
 		/** The row the person picks. */
 		readonly picks?: string;
 		/** True: the tasks file did not read in this run. */
@@ -100,6 +104,10 @@ function world(
 		readonly ranThere?: boolean;
 		/** What the worktree's Editor holds unsaved. */
 		readonly unsaved?: () => readonly string[];
+		/** The folder each of the task's Agents ran in, as recorded. */
+		readonly ranIn?: string;
+		/** Another open task's Agent ran in the worktree. */
+		readonly otherTask?: () => boolean;
 		/** The Agent that opened each terminal, by the terminal's id. */
 		readonly openers?: Readonly<Record<string, string>>;
 	} = {},
@@ -120,7 +128,14 @@ function world(
 	}
 	const task = {
 		...TASK,
-		agents: [INSIDE, OUTSIDE].map((id) => ({ agentId: String(id) })),
+		agents: [INSIDE, OUTSIDE].map((id) => ({
+			agentId: String(id),
+			...(options.ranIn === undefined ? {} : { folder: options.ranIn }),
+		})),
+	};
+	const other = {
+		id: taskId(13),
+		agents: [{ agentId: String(STRANGER), folder: worktree }],
 	};
 	const service = fakeOf<OrchestratorService>("OrchestratorService", {
 		endings: {
@@ -130,6 +145,15 @@ function world(
 			},
 		},
 		board: { setTidy: () => undefined },
+		doneWork: new DoneWork({
+			store: { tasks: () => [] },
+			members: { agentsOf: () => [], taskOf: () => undefined },
+			runs: { startsIn: () => options.startsIn?.() ?? new Map() },
+			invariant: { agent: () => undefined, read: options.read !== false },
+			directTalk: { isDirectTalk: () => false },
+			board: { adoptionFailure: () => undefined },
+			leader: () => undefined,
+		}),
 		modes: { noteLine: (type: string) => did.push(type) },
 	});
 	const { questions, drawn } = questionsFor((question) =>
@@ -139,15 +163,6 @@ function world(
 	);
 	const work = new FinishedWork({
 		model: () => model,
-		snapshot: () =>
-			snapshotWire(
-				model.snapshot(),
-				"ready",
-				() => undefined,
-				() => undefined,
-				() => false,
-			),
-		board: () => options.board?.(),
 		repositories: () => ({
 			workspaces: [
 				{
@@ -168,7 +183,7 @@ function world(
 		tasks: () =>
 			fakeOf<ReturnType<FinishedWorkPorts["tasks"]>>("TaskStore", {
 				task: (id: number) => (id === TASK.id ? task : undefined),
-				tasks: () => [task],
+				tasks: () => (options.otherTask?.() === true ? [task, other] : [task]),
 				agentRanIn: (machine: MachineId, folder: string) =>
 					options.ranThere !== false &&
 					isThisMachine(machine) &&
@@ -260,10 +275,10 @@ describe("a task's clean-up", () => {
 			.catch((error: unknown) => error);
 		expect(refused).toBeInstanceOf(LeftoverWork);
 		expect((refused as LeftoverWork).leftovers).toEqual([
-			`${worktree}: ?? notes.md`,
+			{ root: worktree, reason: "?? notes.md" },
 		]);
 		expect(await work.readTaskLeftovers({ id: TASK.id, worktrees })).toEqual([
-			`${worktree}: ?? notes.md`,
+			{ root: worktree, reason: "?? notes.md" },
 		]);
 		expect(did).toEqual([]);
 	});
@@ -290,7 +305,10 @@ describe("a task's clean-up", () => {
 			.catch((error: unknown) => error);
 		// Only what the word to discard does not cover.
 		expect((refused as LeftoverWork).leftovers).toEqual([
-			expect.stringContaining(`git -C ${worktree} branch`),
+			{
+				root: worktree,
+				reason: expect.stringContaining(`git -C ${worktree} branch`),
+			},
 		]);
 		expect(did).toEqual([]);
 		expect(existsSync(join(worktree, "notes.md"))).toBe(true);
@@ -320,7 +338,10 @@ describe("a task's clean-up", () => {
 			.finishTaskWork(told(1))
 			.catch((error: unknown) => error);
 		expect((refused as LeftoverWork).leftovers).toEqual([
-			expect.stringContaining("どのブランチにもないコミット 2 件"),
+			{
+				root: worktree,
+				reason: expect.stringContaining("どのブランチにもないコミット 2 件"),
+			},
 		]);
 		expect(did).toEqual([]);
 
@@ -345,6 +366,43 @@ describe("a task's clean-up", () => {
 		expect(did).toEqual([`stop_agent ${INSIDE}`, `stop_agent ${OUTSIDE}`]);
 		expect(existsSync(worktree)).toBe(true);
 		expect(steps.join("\n")).toContain("ほかのエージェントもいる");
+	});
+
+	/**
+	 * Whose it came to be, decided before it was so and decided after: a
+	 * cleanup never removes it.
+	 */
+	it("keeps a worktree that is another task's or the person's too, whenever that came to be so", async () => {
+		for (const [becomes, why] of [
+			["other", "ほかのタスク %13 でも使っている"],
+			["pinned", "マスターのサイドバーにある"],
+			["persons", "マスターのワークスペース"],
+		] as const) {
+			const at = { theirs: false };
+			const { did, model, work } = world({
+				ranIn: worktree,
+				otherTask: () => at.theirs && becomes === "other",
+			});
+			const decided = await work.cleanupWorktrees(TASK.id);
+			expect(decided).toHaveLength(1);
+			at.theirs = true;
+			if (becomes === "pinned") model.workspace(TREE)?.setPinned(true);
+			if (becomes === "persons") model.setWorkspaceManaged(TREE, false);
+			expect(await work.cleanupWorktrees(TASK.id), why).toEqual([]);
+			expect(await work.taskWorktreeRoots(TASK.id), why).toEqual([]);
+			const steps = await work.finishTaskWork({
+				id: TASK.id,
+				worktrees: decided,
+			});
+			expect(did, why).toEqual([
+				`stop_agent ${INSIDE}`,
+				`stop_agent ${OUTSIDE}`,
+			]);
+			expect(steps.filter((one) => one.includes(why))).toHaveLength(
+				becomes === "persons" ? 2 : 1,
+			);
+			expect(existsSync(worktree)).toBe(true);
+		}
 	});
 
 	it("run again after its Workspace closed, removes the folder by itself, once", async () => {
@@ -387,6 +445,19 @@ describe("a task's clean-up", () => {
 });
 
 describe("a task the person deletes", () => {
+	it("offers one whose Workspace closed, unless another task's Agent ran there", async () => {
+		const at = { theirs: false };
+		const { work } = world({
+			closed: true,
+			ranIn: worktree,
+			otherTask: () => at.theirs,
+		});
+		expect(await work.taskWorktreeRoots(TASK.id)).toEqual([worktree]);
+		expect(await work.cleanupWorktrees(TASK.id)).toEqual([]);
+		at.theirs = true;
+		expect(await work.taskWorktreeRoots(TASK.id)).toEqual([]);
+	});
+
 	it("offers the worktrees its clean-up would remove", async () => {
 		const { work } = world();
 		expect(await work.taskWorktreeRoots(taskId(TASK.id))).toEqual([worktree]);
@@ -448,7 +519,7 @@ describe("a Workspace left behind", () => {
 		);
 
 	it("that is the orchestrator's done one is closed once, its worktree removed", async () => {
-		const { did, work } = world({ agents: false, board: () => EMPTY_BOARD });
+		const { did, work } = world({ agents: false });
 		work.boardPublished();
 		work.sweepWorkspacesSoon();
 		work.sweepWorkspacesSoon();
@@ -460,7 +531,6 @@ describe("a Workspace left behind", () => {
 		const at: { unsaved: readonly string[] } = { unsaved: ["notes.md"] };
 		const { did, work } = world({
 			agents: false,
-			board: () => EMPTY_BOARD,
 			unsaved: () => at.unsaved,
 		});
 		work.boardPublished();
@@ -476,7 +546,6 @@ describe("a Workspace left behind", () => {
 	it("that is done is not closed while a program runs in the person's terminal, and is at its prompt or with an Agent's running", async () => {
 		const { did, work, model } = world({
 			agents: false,
-			board: () => EMPTY_BOARD,
 			openers: { theirs: "agent-1" },
 		});
 		const sees = (program?: string) => {
@@ -524,7 +593,7 @@ describe("a Workspace left behind", () => {
 			["worktree", "lock", "--reason", WORKTREE_LOCK_REASON, worktree],
 		])
 			await runGit(git, args, { cwd: repository });
-		const made = world({ agents: false, board: () => EMPTY_BOARD });
+		const made = world({ agents: false });
 		made.work.boardPublished();
 		made.work.sweepWorkspacesSoon();
 		await vi.advanceTimersByTimeAsync(61_000);
@@ -534,7 +603,6 @@ describe("a Workspace left behind", () => {
 	it("that is done and had no Agent of a task in it keeps its folder, said", async () => {
 		const made = world({
 			agents: false,
-			board: () => EMPTY_BOARD,
 			ranThere: false,
 		});
 		made.work.boardPublished();
@@ -546,7 +614,6 @@ describe("a Workspace left behind", () => {
 	it("whose task may have been lost with the tasks file keeps its folder", async () => {
 		const { did, work } = world({
 			agents: false,
-			board: () => EMPTY_BOARD,
 			tasksLost: true,
 		});
 		work.boardPublished();
@@ -555,8 +622,8 @@ describe("a Workspace left behind", () => {
 		expect(closes(did)).toEqual([`close ${TREE} worktree=keep`]);
 	});
 
-	it("with no board to say it is done is closed as one nothing holds, its folder kept", async () => {
-		const { did, work } = world({ agents: false });
+	it("before it is known what is done is closed as one nothing holds, its folder kept", async () => {
+		const { did, work } = world({ agents: false, read: false });
 		work.sweepWorkspacesSoon();
 		await vi.advanceTimersByTimeAsync(61_000);
 		expect(closes(did)).toEqual([`close ${TREE} worktree=keep`]);
@@ -566,6 +633,7 @@ describe("a Workspace left behind", () => {
 		const at: { unsaved: readonly string[] } = { unsaved: [] };
 		const { did, work, model } = world({
 			agents: false,
+			read: false,
 			unsaved: () => at.unsaved,
 		});
 		const sees = (more: { readonly program?: string }) => {
@@ -590,33 +658,31 @@ describe("a Workspace left behind", () => {
 	});
 
 	it("is not one prepared for a start that waits, until that start is given up", async () => {
-		const at: { board: OrchestratorBoardWire } = {
-			board: {
-				...EMPTY_BOARD,
-				startsIn: { [TREE]: TASK.id },
-			},
-		};
-		const { did, work } = world({ agents: false, board: () => at.board });
+		const at = { startsIn: new Map([[TREE, TASK.id]]) };
+		const { did, work } = world({
+			agents: false,
+			startsIn: () => at.startsIn,
+		});
 		work.boardPublished();
 		work.sweepWorkspacesSoon();
 		await vi.advanceTimersByTimeAsync(61_000);
 		expect(closes(did)).toEqual([]);
-		at.board = EMPTY_BOARD;
+		at.startsIn = new Map();
 		work.boardPublished();
 		await vi.advanceTimersByTimeAsync(61_000);
 		await closedOnce(did);
 	});
 
 	it("is not one that is still being opened", async () => {
-		const { did, model, work } = world({ agents: false });
+		const { did, model, work } = world({ agents: false, read: false });
 		model.workspace(TREE)?.openingAt();
 		work.sweepWorkspacesSoon();
 		await vi.advanceTimersByTimeAsync(61_000);
 		expect(closes(did)).toEqual([]);
 	});
 
-	it("with an Agent at rest in it is held while no board says it is done", async () => {
-		const { did, model, work } = world();
+	it("with an Agent at rest in it is held while it is not known what is done", async () => {
+		const { did, model, work } = world({ read: false });
 		model.setAgentStatus(INSIDE, "idle");
 		work.sweepWorkspacesSoon();
 		await vi.advanceTimersByTimeAsync(61_000);
@@ -624,7 +690,7 @@ describe("a Workspace left behind", () => {
 	});
 
 	it("is not done while its Agent works, and is once it rests", async () => {
-		const { did, model, work } = world({ board: () => EMPTY_BOARD });
+		const { did, model, work } = world();
 		model.setAgentStatus(INSIDE, "working");
 		work.sweepWorkspacesSoon();
 		await vi.advanceTimersByTimeAsync(61_000);

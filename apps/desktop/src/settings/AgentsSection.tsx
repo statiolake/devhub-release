@@ -5,11 +5,10 @@
 import type { SettingsRuntimeWire } from "../ipc/settings";
 import { PROFILE_COMMAND_MISSING } from "../model/runtimeMissing";
 import type { Config } from "../model/config";
-import type { AgentProfileKind } from "../model/agentProfile";
+import { kindTakes, type AgentProfileKind } from "../model/agentProfile";
 import {
   AGENT_PROFILES,
   asKind,
-  kindTakes,
   withCommand,
   withProgram,
   type ConfiguredAgentProfile,

@@ -3,6 +3,7 @@
  * Agent profile's, the same wherever it is said.
  */
 
+import { programOf } from "./agentProfile.js";
 import { machinePrefix, machineWhere } from "./machineName.js";
 import type { Reason } from "./refusal.js";
 import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
@@ -14,11 +15,11 @@ export const MAX_SEARCHED_DIRECTORIES = 12;
 /** An Agent profile whose command is not on this machine, in Settings' list of the profiles. */
 export const PROFILE_COMMAND_MISSING = "コマンドが見つからない";
 
-/** How the CLI of an Agent is installed, by its command, for those npm has. */
+/** How the CLI of an Agent is installed, by the program of its kind, for those npm has. */
 const AGENT_CLI_INSTALLS: ReadonlyMap<string, string> = new Map([
-  ["claude", "npm install -g @anthropic-ai/claude-code"],
-  ["codex", "npm install -g @openai/codex"],
-  ["opencode", "npm install -g opencode-ai"],
+  [programOf("claude"), "npm install -g @anthropic-ai/claude-code"],
+  [programOf("codex"), "npm install -g @openai/codex"],
+  [programOf("opencode"), "npm install -g opencode-ai"],
 ]);
 
 /** What the person can do about a profile's command that is not there. */

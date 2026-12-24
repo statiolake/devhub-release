@@ -307,13 +307,7 @@ def components() -> list[Component]:
 			note=(
 				f"`{NPM_PACKAGES_FILE}` names every package and version with the licence its "
 				"package.json states and each licence file it ships, generated when the app is "
-				"packaged. Among them, with licences other than open-source ones or worth naming: "
-				f"the Claude Agent SDK ({_sdk_version()}, `@anthropic-ai/claude-agent-sdk`) and "
-				"the Claude Code executable it ships for this platform "
-				"(`@anthropic-ai/claude-agent-sdk-<os>-<arch>`), which the Agent SDK backend runs "
-				"(docs/claude-billing.md): © Anthropic PBC, all rights reserved, use subject to "
-				"Anthropic's Legal Agreements (https://code.claude.com/docs/en/legal-and-compliance); "
-				"its LICENSE.md is reproduced in the file and ships beside it in node_modules. The "
+				"packaged. Among them, worth naming: the "
 				"Mermaid, Marp, Vega and Shiki packages and DOMPurify (MPL-2.0 OR Apache-2.0); "
 				"tldts with the public suffix list it embeds (MPL-2.0); KaTeX with its fonts; "
 				"monaco-editor with its ThirdPartyNotices.txt."
@@ -322,10 +316,6 @@ def components() -> list[Component]:
 		*HAND_WRITTEN,
 	]
 	return listed
-
-
-def _sdk_version() -> str:
-	return DESKTOP_MANIFEST["dependencies"]["@anthropic-ai/claude-agent-sdk"]
 
 
 # What no manifest states: written here once.

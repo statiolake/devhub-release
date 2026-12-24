@@ -27,10 +27,11 @@
  * here).
  */
 
-import type { MachineId } from "../../model/machineId.js";
+import type { AgentId, SessionId } from "../../model/ids.js";
+import { type MachineId, THIS_MACHINE } from "../../model/machineId.js";
 import type { Agent } from "../../model/agent.js";
+import { inClaudeConfigDir } from "./conversation/claude/sessionFiles.js";
 import type { RestartOptions } from "./conversation/handle.js";
-import type { SessionId } from "../../model/ids.js";
 import { limitOver } from "../../model/conversationReadings.js";
 import { clockTime } from "../../model/clockTime.js";
 import { failureText } from "../../model/failure.js";
@@ -49,12 +50,11 @@ import {
 	type AgentRecordsKind,
 } from "./conversation/agentRecords.js";
 import {
-	billedHere,
+	accountsHere,
 	windowsAtSwitch,
 	windowsBelowSwitch,
 	type ClaudeRound,
 } from "./claudeBilling.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
 
 /** The account an Agent was moved to, kept across a restart of DevHub (`claude-accounts.json`). */
 export interface AccountRecord {
@@ -94,7 +94,7 @@ export interface ClaudeAccount {
 
 /** The start of a Claude Agent's CLI, as far as its account goes. */
 export interface AccountStart {
-	readonly agentId: string;
+	readonly agentId: AgentId;
 	readonly machine: MachineId;
 	/** The profile it is started from. */
 	readonly profile: string;
@@ -134,7 +134,10 @@ export interface ClaudeAccountsOptions {
 	readonly records: AgentRecordStore<AccountRecord>;
 	readonly files: SessionFiles;
 	/** Restart the Agent's host on its session; the CLI starts with `launchEnv`'s answer. */
-	readonly restart: (agentId: string, options: RestartOptions) => Promise<void>;
+	readonly restart: (
+		agentId: AgentId,
+		options: RestartOptions,
+	) => Promise<void>;
 	readonly now: () => number;
 	readonly log: (line: string) => void;
 	/** One notice for the person, per switch. */
@@ -295,7 +298,7 @@ export class ClaudeAccounts {
 	manages(start: Omit<AccountStart, "agentId">): boolean {
 		return (
 			this.enabled &&
-			billedHere("claude", start.machine) &&
+			accountsHere("claude", start.machine) &&
 			this.#options.accounts().some((one) => one.id === start.profile)
 		);
 	}
@@ -305,14 +308,14 @@ export class ClaudeAccounts {
 	 * the account it was moved to before is forgotten, so it starts on that
 	 * profile's own account (`launchEnv` moves it on only if that one is out).
 	 */
-	forget(agentId: string): void {
+	forget(agentId: AgentId): void {
 		if (this.#options.records.get(agentId) === undefined) return;
 		this.#options.records.set(agentId, undefined);
 		this.#options.changed();
 	}
 
 	/** The account an Agent runs on now: the one it was moved to, else its own profile. */
-	accountOf(agentId: string, profile: string): string {
+	accountOf(agentId: AgentId, profile: string): string {
 		const record = this.#options.records.get(agentId);
 		const listed = this.#options.accounts();
 		if (record !== undefined && listed.some((one) => one.id === record.account))
@@ -321,7 +324,7 @@ export class ClaudeAccounts {
 	}
 
 	/** The account's name, when the Agent is on one other than its own profile (for its row). */
-	movedTo(agentId: string, profile: string): string | undefined {
+	movedTo(agentId: AgentId, profile: string): string | undefined {
 		if (!this.enabled) return undefined;
 		const account = this.accountOf(agentId, profile);
 		if (account === profile) return undefined;
@@ -384,7 +387,7 @@ export class ClaudeAccounts {
 				options.changed();
 			}
 		}
-		return { CLAUDE_CONFIG_DIR: target.configDir };
+		return inClaudeConfigDir(target.configDir);
 	}
 
 	/**
@@ -401,7 +404,7 @@ export class ClaudeAccounts {
 		const account = this.#options.accounts().find((one) => one.id === current);
 		return account === undefined
 			? undefined
-			: { CLAUDE_CONFIG_DIR: account.configDir };
+			: inClaudeConfigDir(account.configDir);
 	}
 
 	/**
@@ -418,7 +421,7 @@ export class ClaudeAccounts {
 			this.#options.accounts().find((one) => one.id === profile);
 		return target === undefined
 			? undefined
-			: { CLAUDE_CONFIG_DIR: target.configDir };
+			: inClaudeConfigDir(target.configDir);
 	}
 
 	/**
@@ -491,10 +494,9 @@ export class ClaudeAccounts {
 	observe({ agent, machine, status, stopped, unasked }: ClaudeRound): boolean {
 		const profile = agent.profile.id;
 		if (!this.manages({ machine, profile })) return true;
-		const now = this.#options.now();
 		const account = this.accountOf(agent.id, profile);
 		const stop = stopped?.kind === "limit" ? stopped : undefined;
-		const standing = stop !== undefined && !limitOver(stop.resetsAt, now);
+		const standing = stop !== undefined && !stop.over;
 		if (standing)
 			this.#markOut(account, stop.resetsAt, "使用量の上限で停止しました");
 		if (unasked) return true;

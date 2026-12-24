@@ -46,6 +46,9 @@
  */
 
 import {
+  OWNER_PATTERN,
+  REPOSITORY_PATTERN,
+  isRepositorySpelled,
   gitHubItemUrl,
   parseGitHubItemUrl,
   type GitHubItemKind,
@@ -63,18 +66,13 @@ import {
 export const LINK_WORD =
   /[^\s"'`<>()[\]{},;|=*?\u2010-\u2bff\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/gu;
 
-/** GitHub's spelling of a login: letters, digits, single hyphens. */
-const OWNER = "[A-Za-z0-9](?:-?[A-Za-z0-9])*";
-/** GitHub's spelling of a repository's name; none starts with a hyphen here (`-x#3` is an option's). */
-const NAME = "(?!-)[\\w.-]+";
+/** A repository's name in prose: none starts with a hyphen here (`-x#3` is an option's). */
+const NAME = `(?!-)${REPOSITORY_PATTERN}`;
 
 const REFERENCE = new RegExp(
-  `(?<![\\w./#&@-])(?:(?:(?<owner>${OWNER})/)?(?<repository>${NAME}))?#(?<number>[1-9]\\d{0,9})(?!\\w)`,
+  `(?<![\\w./#&@-])(?:(?:(?<owner>${OWNER_PATTERN})/)?(?<repository>${NAME}))?#(?<number>[1-9]\\d{0,9})(?!\\w)`,
   "gu",
 );
-
-const STRICT_OWNER = new RegExp(`^${OWNER}$`, "u");
-const STRICT_NAME = new RegExp(`^${NAME}$`, "u");
 
 /** A repository as a text names one: whole, by its name alone, or not at all. */
 export type WrittenRepository =
@@ -303,9 +301,7 @@ export function spelledAsGitHub(
   number: number,
 ) {
   return (
-    STRICT_OWNER.test(repository.owner) &&
-    STRICT_NAME.test(repository.repository) &&
-    !/^\.+$/u.test(repository.repository) &&
+    isRepositorySpelled(repository) &&
     Number.isSafeInteger(number) &&
     number >= 1
   );

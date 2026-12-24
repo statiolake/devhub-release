@@ -93,8 +93,8 @@ refused to an Agent (`service.ts:1977-1982`).
 as `SecretLocation`s — where each one is — and a few lines of shell read
 them just before the program starts (`main/secrets/secretLaunch.ts:1-16`,
 `56-93`; the terminal launch script at `main/terminal/launchScripts.ts`).
-The SDK backend is told `--devhub-key keychain <service>` and reads the key
-itself (`main/agent/conversation/claude/sdkBridgeMain.ts:8`, `93-110`). On a
+A Claude CLI on the API key gets its key the same way, through the reader
+lines in front of it (`main/agent/conversation/claude/apiKeyStart.ts`). On a
 remote host, main reads the value and writes it into a 0600 file there over
 the connection's stdin (`placeSecret`, `secretLaunch.ts:137-213`).
 
@@ -245,8 +245,8 @@ one guard): the delivery to a program, the browser's fill, the extension
 broker's `secrets.get`.
 
 **One resolver** (`main/secrets/resolver.ts`): `resolve(ref, why) →
-SecretValue`, in main, at the moment of use: an Agent's launch, an SDK
-bridge's start, a fill, a command's start, an extension's `secrets.get`.
+SecretValue`, in main, at the moment of use: an Agent's launch, a Claude
+CLI's start on the API key, a fill, a command's start, an extension's `secrets.get`.
 Each source is an adapter behind it (`devhub`, `op`). Every value it
 returns is added to the one redaction set (below) before it is returned.
 
@@ -265,16 +265,15 @@ reasons the code shows:
 
 **Delivery to a program** keeps the reader lines and their refusals
 (`secretReaderLines`), with one new place a value can be: a pipe. Where
-DevHub spawns the program itself (the GUI Agent's host, the SDK bridge, an
+DevHub spawns the program itself (the GUI Agent's host, an
 MCP sign-in, a usage reader, a command run for an Agent), the values go on
 an inherited descriptor, each length-prefixed as `placeSecret` already
 sends one on stdin, and the reader lines read them from it before
 `exec`; nothing touches a disk or an argv. Where DevHub cannot hand a
 descriptor over (a tmux launch; a remote host), the value goes through
 `placeSecret` as today, into a file of DevHub's own directory, removed when
-the program's Agent ends and swept at DevHub's start. The SDK bridge's
-`--devhub-key` takes `pipe <fd>` and `file <path>`; `keychain` goes, and
-`env` with `api_key_env` if open question 1 removes it.
+the program's Agent ends and swept at DevHub's start. A Claude CLI on the
+API key takes its key through the same reader lines (`withSecretReader`).
 
 **Approval and remembering, per source.** A _source_ is a prefix:
 `devhub://<namespace>` or `op://<vault>`. `[secrets] remember_until_quit`
@@ -300,9 +299,9 @@ stays for `devhub://` (the item's attributes: no prompt, no value). An
 `op://` reference cannot be probed without 1Password's authorization, so
 it counts as readable until a resolution in this run fails; a failure
 takes it out of the pool as a refusal for credit does now (with the
-reason, one notice), and the bridge's existing fallback to the CLI
-(`docs/claude-billing.md`, "Where the key is") covers a resolution that
-fails at the bridge's start. With `op://` in `remember_until_quit`, the
+reason, one notice), and a resolution that fails at a Claude CLI's start
+puts that start on the subscription (`docs/claude-billing.md`, "Where the
+key is"). With `op://` in `remember_until_quit`, the
 person is asked once, at the first use.
 
 #### Logins in the browser
@@ -426,8 +425,8 @@ Without it, `logins` and `fill-login` are still there and say so:
 
 **One redaction set in main** (`main/secrets/handedOut.ts`), the
 broker's `Redactions` (`callLog.ts:141-157`) moved there and made the only
-one: every value the resolver returns and every password filled is
-added, with its forms below; the extension broker's log uses it too.
+one: every value the resolver returns, every password filled and every
+secret the person types, pipes in or imports is added, with its forms below; the extension broker's log uses it too.
 
 **What it applies to — every road a value can reach an Agent through
 DevHub:**
@@ -659,7 +658,7 @@ step 1 and grows with each.
    `resolver.ts`, `redactions.ts` (the broker's moved in);
    `secretLaunch.ts` (the pipe location, delivery from the resolver);
    `main/agent/apiKeyPool.ts`, `apiKeySource.ts`,
-   `claudeBilling.ts`, `sdkBridgeMain.ts`; `main/extensions/secrets.ts`,
+   `claudeBilling.ts`, `conversation/claude/apiKeyStart.ts`; `main/extensions/secrets.ts`,
    `ipc/extensionBroker.ts`, `main/extensions/checks.ts`; the CLI's
    `secrets` verbs (`command.ts`, `request.ts`, `service.ts`) with `refs`
    and `migrate` (below: the old keys are refused from this step, so the
@@ -903,8 +902,7 @@ and every value it takes is a reference.
 
 **`api_key_env` goes (answer 1).** The field is refused with a message that
 says to store the key (`devhub --tell secrets set devhub://local/<name>`,
-value on stdin) and list it in `api_keys`. The SDK bridge's `--devhub-key
-env` goes with it; `pipe <fd>` and `file <path>` remain.
+value on stdin) and list it in `api_keys`.
 
 **A delivery file lives only until it is read (answer 3).** Record 1 kept
 it for the Agent's life. Now the reader lines read it and delete it before
@@ -1065,8 +1063,8 @@ agent holds is gated by DevHub's grant, which is no change from today.
   key or login and, where known, the host; remembered per
   `remember_until_quit` for the same Agent, item and host. Every use is in
   `credentials-audit.jsonl`.
-- The values pass DevHub's masking as all values do; an SSH password typed
-  through the askpass never reaches the Agent's output on DevHub's roads.
+- The values pass DevHub's masking as all values do, one typed among them;
+  an SSH password typed through the askpass never reaches the Agent's output on DevHub's roads.
 
 **1Password's own SSH agent** is the alternative for keys: 1Password holds
 SSH Key items and serves them through its own agent with its own approval.

@@ -25,10 +25,10 @@ import type {
 import type { JsonValue } from "../../model/jsonValue.js";
 import type { RpcPeer } from "../../ipc/extensionHost.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import { read, refused, type Caller, type Service } from "./access.js";
+import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import { read, type Service } from "./access.js";
 import type { PartFiles } from "./partFiles.js";
 import type { Subscriptions } from "./subscriptions.js";
-import { workspaceIn } from "./services.js";
 
 /** How long the Editor page may take to answer. */
 const PAGE_TIMEOUT_MS = 30_000;
@@ -37,7 +37,6 @@ const PAGE_TIMEOUT_MS = 30_000;
 export interface EditorBroker
   extends Pick<Subscriptions, "publish" | "subscriptionsOf"> {
   serve(member: ApiMemberName, service: Service): void;
-  authorize(caller: Caller, member: ApiMemberName): void;
   /** The Workspace's Editor page, when one is attached. */
   page(workspace: string): RpcPeer | undefined;
   readonly files: PartFiles;
@@ -86,10 +85,7 @@ export class BrokerEditor {
     broker.serve("workspace.editor.edit", (caller, args) =>
       this.#edit(caller, args),
     );
-    broker.serve("workspace.editor.onDidChange", (caller, args) => {
-      workspaceIn(broker, caller, "workspace.editor.onDidChange", args);
-      return null;
-    });
+    broker.serve("workspace.editor.onDidChange", () => null);
     broker.serve("decorations.set", (caller, args) =>
       this.#marks(caller, "decorations", args),
     );
@@ -168,7 +164,7 @@ export class BrokerEditor {
 
   async #open(caller: Caller, args: readonly JsonValue[]): Promise<JsonValue> {
     const member = "workspace.editor.open";
-    const workspace = workspaceIn(this.#broker, caller, member, args);
+    const workspace = read.text(args[0], "the Workspace's id");
     const file = await this.#broker.files.inward(
       caller,
       workspace,
@@ -185,12 +181,7 @@ export class BrokerEditor {
     caller: Caller,
     args: readonly JsonValue[],
   ): Promise<JsonValue> {
-    const workspace = workspaceIn(
-      this.#broker,
-      caller,
-      "workspace.editor.documents",
-      args,
-    );
+    const workspace = read.text(args[0], "the Workspace's id");
     const page = this.#broker.page(workspace);
     if (page === undefined) return [];
     const { documents } = await page.request(
@@ -212,12 +203,7 @@ export class BrokerEditor {
   }
 
   async #read(caller: Caller, args: readonly JsonValue[]): Promise<JsonValue> {
-    const workspace = workspaceIn(
-      this.#broker,
-      caller,
-      "workspace.editor.read",
-      args,
-    );
+    const workspace = read.text(args[0], "the Workspace's id");
     const file = await this.#broker.files.inward(
       caller,
       workspace,
@@ -237,12 +223,7 @@ export class BrokerEditor {
   }
 
   async #edit(caller: Caller, args: readonly JsonValue[]): Promise<JsonValue> {
-    const workspace = workspaceIn(
-      this.#broker,
-      caller,
-      "workspace.editor.edit",
-      args,
-    );
+    const workspace = read.text(args[0], "the Workspace's id");
     const asked = read.text(args[1], "the file");
     const file = await this.#broker.files.inward(caller, workspace, asked);
     const edits = read.items("workspace.editor.edit", "edits", args);
@@ -269,8 +250,7 @@ export class BrokerEditor {
     kind: "decorations" | "diagnostics",
     args: readonly JsonValue[],
   ): Promise<JsonValue> {
-    const member = `${kind}.set` as const;
-    const workspace = workspaceIn(this.#broker, caller, member, args);
+    const workspace = read.text(args[0], "the Workspace's id");
     const name = read.text(
       args[1],
       kind === "decorations" ? "the namespace" : "the source",
@@ -314,12 +294,7 @@ export class BrokerEditor {
     caller: Caller,
     args: readonly JsonValue[],
   ): Promise<JsonValue> {
-    const workspace = workspaceIn(
-      this.#broker,
-      caller,
-      "workspace.editor.listBuffer",
-      args,
-    );
+    const workspace = read.text(args[0], "the Workspace's id");
     const title = read.text(args[1], "the title");
     const body = read.text(args[2], "the text");
     const o = read.options(args[3]);

@@ -6,13 +6,33 @@
 /** The loop's turn that screens one member's escalation (`events.ts`). */
 export const SCREENING_KIND = "devhub.screening";
 
+/** What the line that asks the leader to check a trouble begins with (`Troubles.#askScreening`). */
+export const TROUBLE_SCREENING_TAG = "trouble_screening";
+
 export const EVENT_PLACEHOLDER = "{EVENT}";
 /** The same events as JSON: an array of `{ "type": …, …fields }`. */
 export const EVENT_JSON_PLACEHOLDER = "{EVENT_JSON}";
 
-/** `tick`, `review-sweep`: letters, digits, `-` and `_`, at most 40. */
+const TIMER_NAME_LENGTH = 40;
+
+/** What a timer's name is, as the settings' refusal says it: `tick`, `review-sweep`. */
+export const TIMER_NAME = `英数字で始まる、英数字と - と _ の ${String(TIMER_NAME_LENGTH)} 文字までのタイマーの名前`;
+
+/** Whether `name` is `TIMER_NAME`. */
 export function isTimerName(name: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/u.test(name);
+  return (
+    name.length <= TIMER_NAME_LENGTH &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(name)
+  );
+}
+
+/** An event pattern without the `!` that takes out what it names, and whether it was there. */
+export function readEventPattern(pattern: string): {
+  readonly body: string;
+  readonly negated: boolean;
+} {
+  const negated = pattern.startsWith("!");
+  return { body: negated ? pattern.slice(1) : pattern, negated };
 }
 
 /**
@@ -20,7 +40,7 @@ export function isTimerName(name: string): boolean {
  * any of them after `!` to take them out again.
  */
 export function eventPatternProblem(pattern: string): boolean {
-  const body = pattern.startsWith("!") ? pattern.slice(1) : pattern;
+  const { body } = readEventPattern(pattern);
   return !/^(\*|[a-z][a-z0-9_]*(\.([a-z0-9_-]+|\*))*)$/u.test(body);
 }
 
@@ -37,8 +57,7 @@ export function eventAllowed(
   if (type.startsWith("devhub.")) return true;
   let allowed = false;
   for (const pattern of patterns) {
-    const negated = pattern.startsWith("!");
-    const body = negated ? pattern.slice(1) : pattern;
+    const { body, negated } = readEventPattern(pattern);
     if (patternMatches(body, type)) allowed = !negated;
   }
   return allowed;

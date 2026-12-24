@@ -26,18 +26,16 @@ import {
 	OWNED,
 	type PageKind,
 	type PageLook,
+	holdsPage,
 	pageHeld,
+	pageOfKind,
+	pageOfRef,
 	type PageRef,
 	VIEWS,
 } from "../../model/pageKinds.js";
 import { mintPageId, type PageId } from "../../model/pageId.js";
 import type { AdoptedTab } from "../pty/ptyServer.js";
-import {
-	type EndingPage,
-	ownedBy,
-	pageKindKey,
-	type PageKinds,
-} from "./pageKinds.js";
+import { type EndingPage, ownedBy, type PageKinds } from "./pageKinds.js";
 import { panesOf, type PagesRead } from "./panesRead.js";
 import type { PageEntry, Pane } from "./ports.js";
 import type { TreeLayoutHost } from "./treeLayout.js";
@@ -188,9 +186,7 @@ export class PageAgreement {
 		}
 		this.#read.add(workspaceId);
 		const inTree = new Set(
-			layout === undefined
-				? []
-				: held(layout).map((one) => pageKindKey(one.of, pageHeld(one))),
+			layout === undefined ? [] : held(layout).map(pageOfRef),
 		);
 		for (const [of, pages] of reading) {
 			if (!OWNED[of] || this.#kinds.modelLays(of)) continue;
@@ -198,7 +194,7 @@ export class PageAgreement {
 				layout,
 				of,
 				[...pages.values()].filter(
-					(one) => !inTree.has(pageKindKey(of, one.id)),
+					(one) => !inTree.has(pageOfKind(of, one.id)),
 				),
 			);
 		}
@@ -310,9 +306,7 @@ export class PageAgreement {
 		for (const workspaceId of workspaceIds) {
 			const layout = this.#host.layout(workspaceId);
 			if (layout === undefined) continue;
-			const panes = allPanes(layout).filter(
-				(one) => one.of === of && pageHeld(one) === page,
-			);
+			const panes = allPanes(layout).filter((one) => holdsPage(one, of, page));
 			if (panes.length === 0) continue;
 			const next = new Map(this.#labels.get(workspaceId));
 			for (const one of panes) next.set(one.id, label);

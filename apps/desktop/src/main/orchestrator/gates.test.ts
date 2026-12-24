@@ -76,7 +76,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 				by: { kind: "party", name: "upstream maintainer" },
 				before: [],
 			}),
-		).toThrow(/ゲートには止めるものを付けてください/u);
+		).toThrow(/--before <task> を付けてください/u);
 		// A time alone is the clock's.
 		const timed = run.service.gates.newGate({
 			conditions: [{ kind: "time", at: run.clock.now + H }],

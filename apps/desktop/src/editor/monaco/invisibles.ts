@@ -8,6 +8,8 @@
  * keeps a model's marks (`InvisibleMarks`).
  */
 
+import type { EditorSettingKey } from "../../model/editorSettings";
+import type { OptionValue } from "../core/context";
 import { monaco } from "./load";
 
 /** What a mark looks like. */
@@ -34,6 +36,14 @@ export interface InvisibleMark {
 
 /** How much is marked: `off`, the default set, or `editor.show_whitespace` (also U+3000). */
 export type InvisibleMode = "off" | "on" | "list";
+
+/** How much a window marks, by its settings read with `get`. */
+export function invisibleMode(
+  get: (key: EditorSettingKey) => OptionValue,
+): InvisibleMode {
+  if (get("editor.show_whitespace") === true) return "list";
+  return get("editor.mark_invisibles") === true ? "on" : "off";
+}
 
 const SPACES = new Set<number>([
   0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008,
@@ -85,7 +95,12 @@ export function codeLabel(cp: number): string {
 }
 
 /** A text of more than this is not scanned (Monaco's large-file mode is far past it). */
-export const SCAN_MAX_LINES = 100_000;
+const SCAN_MAX_LINES = 100_000;
+
+/** Whether `model` is too long for its characters to be marked: the status bar says so (`pageChrome.ts`). */
+export function unscanned(model: monaco.editor.ITextModel): boolean {
+  return model.getLineCount() > SCAN_MAX_LINES;
+}
 
 function decoration(
   line: number,
@@ -138,11 +153,7 @@ export class InvisibleMarks {
   /** The decorations now. */
   refresh(): void {
     const model = this.editor.getModel();
-    if (
-      this.mode === "off" ||
-      !model ||
-      model.getLineCount() > SCAN_MAX_LINES
-    ) {
+    if (this.mode === "off" || !model || unscanned(model)) {
       this.collection.clear();
       return;
     }

@@ -46,14 +46,14 @@ function Workbench() {
           },
   );
 
-  // `index.html` says that DevHub is starting until the snapshot is drawn.
+  // `index.html` shows DevHub starting until the snapshot is drawn.
   const started = view !== undefined;
   useLayoutEffect(() => {
     if (started) document.getElementById("starting")?.remove();
   }, [started]);
 
   if (view === undefined) {
-    // The ground alone, under those words (`styles/start.css`).
+    // The ground alone, under it (`styles/start.css`).
     return <main className="app-shell" aria-busy="true" />;
   }
 

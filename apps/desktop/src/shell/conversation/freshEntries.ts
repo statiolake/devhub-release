@@ -27,7 +27,7 @@
  */
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
-import { isChunk, UNFILLED } from "./chunkElements";
+import { isChunk, isSendingEntryId, UNFILLED } from "./chunkElements";
 
 /** More new entries than this at once is a load, not output arriving. */
 export const FRESH_LIMIT = 4;
@@ -115,7 +115,7 @@ export function useFreshEntries(
       }
       if (arrived.length === 0 || arrived.length > FRESH_LIMIT) return;
       const echoed = [...removed.keys()].some(
-        (id) => id.startsWith("sending:") && !added.has(id),
+        (id) => isSendingEntryId(id) && !added.has(id),
       );
       let marked = false;
       for (const child of arrived) {

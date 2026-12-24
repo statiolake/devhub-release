@@ -19,7 +19,7 @@
  */
 
 import { ACT_KEYS, ESCAPE_KEYS, isPlainChar } from "./keys";
-import { graphemes } from "./text";
+import { graphemes, wordStartBefore } from "./text";
 import type { Key } from "./types";
 
 /** What a line typed on the command line is for: `:` and the searches. */
@@ -110,27 +110,6 @@ export function cmdlineTyped(
 ): CmdlineState {
   const walk = state.walk && state.walk.shown === text ? state.walk : undefined;
   return { ...state, text, caret, ...(walk ? { walk } : { walk: undefined }) };
-}
-
-const WORD_CHAR = /[\p{L}\p{N}_]/u;
-const BLANK = /\s/u;
-
-/** Where `c_CTRL-W` starts deleting: blanks before the caret, then a run of word characters or of other non-blanks. */
-export function wordBeforeCaret(text: string, caret: number): number {
-  const chars = Array.from(text.slice(0, caret));
-  let i = chars.length;
-  while (i > 0 && BLANK.test(chars[i - 1])) i--;
-  if (i > 0) {
-    const word = WORD_CHAR.test(chars[i - 1]);
-    while (
-      i > 0 &&
-      !BLANK.test(chars[i - 1]) &&
-      WORD_CHAR.test(chars[i - 1]) === word
-    ) {
-      i--;
-    }
-  }
-  return chars.slice(0, i).join("").length;
 }
 
 /** A register's text as one line: without its last line break, the others as blanks. */
@@ -236,7 +215,7 @@ export function cmdlineKey(
       return {
         state: edit(
           state,
-          wordBeforeCaret(state.text, state.caret),
+          wordStartBefore(state.text, state.caret),
           state.caret,
           "",
         ),

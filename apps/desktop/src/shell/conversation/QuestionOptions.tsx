@@ -14,7 +14,9 @@ import { type ReactNode, useState } from "react";
  * A preview's Markdown with each line's leading spaces kept. Markdown drops
  * the indentation of a paragraph's lines, which would pull an ASCII mockup's
  * columns out of line; outside a fenced block the spaces become no-break
- * spaces, which it keeps. A fenced block keeps its lines as they are anyway.
+ * spaces, which it keeps. A fenced block keeps its lines as they are anyway;
+ * one in a list is indented as far as the list is, so a fence is looked for
+ * at any depth, not as `model/markdownCode.ts` has it for a text's own.
  */
 function keepIndentation(source: string): string {
   let fence: string | undefined;

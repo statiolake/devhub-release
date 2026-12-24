@@ -35,6 +35,11 @@ export interface EnginePagesOptions {
 	readonly attachWaitMs: number | undefined;
 }
 
+/** What is said to who asks for a conversation this engine does not have. */
+export function notOpen(agentId: AgentId): string {
+	return `the conversation of Agent ${agentId} is not open`;
+}
+
 export class EnginePages {
 	readonly #options: EnginePagesOptions;
 	readonly #pages = new Map<number, Page>();
@@ -75,7 +80,7 @@ export class EnginePages {
 						page.port.postMessage({
 							type: "attach-failed",
 							rid: message.rid,
-							message: `the conversation of Agent ${agentId} is not open`,
+							message: notOpen(agentId),
 						});
 						return;
 					}

@@ -7,7 +7,10 @@ import type { WorkspaceId, AgentId } from "../../model/ids.js";
 import type { Agent } from "../../model/agent.js";
 import { isClosing } from "../../model/close.js";
 import { isGateRef } from "../../model/plan.js";
-import { conditionSaid } from "../../model/condition.js";
+import {
+	conditionSaid,
+	readCredentialQuestionMarks,
+} from "../../model/condition.js";
 import type { WaitChecks } from "./waitChecks.js";
 import { ranOut } from "../../model/row.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
@@ -16,12 +19,13 @@ import {
 	gitHubItemKey,
 	type KnownItem,
 } from "../../model/github.js";
-import { workflowEntries } from "../../model/projectWorkflow.js";
+import { workflowCandidates } from "../../model/projectWorkflow.js";
 import { timed } from "./perfProbe.js";
 import { sent } from "../../ipc/sent.js";
 import {
 	CLEANUP_HOLD_FIELDS,
 	ESCALATION_FIELDS,
+	LEFTOVER_FIELDS,
 	ESCALATION_TOLD_FIELDS,
 	GATE_FIELDS,
 	TASK_AGENT_FIELDS,
@@ -30,6 +34,7 @@ import {
 	TASK_PLAN_FIELDS,
 	TASK_WORDS_FIELDS,
 	TROUBLE_FIELDS,
+	AUTO_SAVING_FIELDS,
 } from "../../ipc/orchestratorBoard.js";
 import type {
 	AgentOrchestrationWire,
@@ -45,33 +50,33 @@ import type {
 	TaskTold,
 	TaskWire,
 } from "../../ipc/orchestratorBoard.js";
-import {
-	escalationState,
-	isOpen,
-	isDraft,
-	type Escalation,
-} from "../../model/escalations.js";
+import { escalationState, type Escalation } from "../../model/escalations.js";
 import {
 	escalationsByTask,
 	type Task,
 	cleanupHeld,
 } from "../../model/tasks.js";
-import { primaryOf, type TaskAgent } from "../../model/taskAgents.js";
-import { openAgentOf, resumes } from "../../model/taskPresence.js";
+import { primaryOf } from "../../model/taskAgents.js";
+import { agentsOfTask } from "../../model/taskPresence.js";
 import type { TaskState } from "../../model/taskState.js";
 import { cardsHold, holdWords } from "../../model/wait.js";
 import {
 	Plan,
 	gateRef,
 	isTaskRef,
+	planRisk,
 	refId,
 	type Gate,
 	taskRef,
 	type NodeRef,
 } from "../../model/plan.js";
 import { needsNetwork, shownFailure } from "../../model/failedAct.js";
-import { troubleOpen, type Trouble } from "../../model/troubles.js";
-import { forMaster } from "../../model/forMaster.js";
+import type { Trouble } from "../../model/troubles.js";
+import {
+	escalationsShown,
+	forMaster,
+	openTroublesOn,
+} from "../../model/forMaster.js";
 import type { TaskStore } from "./taskStore.js";
 import type { NeedsActionKind } from "../../model/condition.js";
 import { STATE_KINDS, subjectOf, type StateEvent } from "./events.js";
@@ -110,9 +115,9 @@ import type { Members } from "./members.js";
 import type { MemberWords } from "./memberWords.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 import type { ModeSwitch } from "./modeSwitch.js";
+import { folderKey } from "../../model/location.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { DirectTalk } from "./directTalk.js";
-import type { EventDispatcher } from "./eventDispatcher.js";
 
 /** An agent of `status`: itself, and what the Orchestrator says of it. */
 export interface StatusAgent {
@@ -187,6 +192,7 @@ export interface BoardWirePorts {
 		| "gates"
 		| "lessonFailure"
 		| "lessons"
+		| "off"
 		| "planOrder"
 		| "task"
 		| "tasks"
@@ -216,7 +222,6 @@ export interface BoardWirePorts {
 	readonly leader: () => string | undefined;
 	/** The agents the invariant was last read with. */
 	readonly agents: () => readonly Agent[];
-	readonly events: EventDispatcher;
 	/** A pass is running: it sends the board itself, once, at its end. */
 	readonly observing: () => boolean;
 }
@@ -240,7 +245,7 @@ export class BoardWire {
 	 * for their rows (`agentStates`' `notManaged`) for as long as it fails,
 	 * gone once it is done or no longer tried.
 	 */
-	readonly #adoptFailures = new Map<string, string>();
+	readonly #adoptFailures = new Map<AgentId, string>();
 
 	/**
 	 * Putting `agentId` under management failed (`why`): kept for its row.
@@ -255,8 +260,13 @@ export class BoardWire {
 		return fresh;
 	}
 
+	/** Why `agentId` could not be put under management; undefined: nothing failed. */
+	adoptionFailure(agentId: AgentId): string | undefined {
+		return this.#adoptFailures.get(agentId);
+	}
+
 	/** The agents still a task's work and not managed (`tried`): a failure of any other goes. */
-	adoptionTried(tried: ReadonlySet<string>): void {
+	adoptionTried(tried: ReadonlySet<AgentId>): void {
 		let changed = false;
 		for (const agentId of [...this.#adoptFailures.keys()])
 			if (!tried.has(agentId)) {
@@ -429,7 +439,7 @@ export class BoardWire {
 				item,
 				tasks: item.tasks.flatMap((id) => {
 					const task = this.ports.store.task(id);
-					return task === undefined ? [] : [this.#taskRef(task)];
+					return task === undefined ? [] : [this.taskRef(task)];
 				}),
 			};
 		}
@@ -440,12 +450,18 @@ export class BoardWire {
 		return {
 			subject: "agent",
 			agent,
-			...(task === undefined ? {} : { task: this.#taskRef(task) }),
+			...(task === undefined ? {} : { task: this.taskRef(task) }),
 			...(needs === undefined ? {} : { needsAction: this.#needsAction(needs) }),
 		};
 	}
 
-	#taskRef(task: Task): StatusTaskRef {
+	/** One open trouble as a page and a command carry it. */
+	troubleWire(one: Trouble): TroubleWire {
+		return troubleWire(one, (id) => this.ports.members.agentNames().get(id));
+	}
+
+	/** A task by what it is called, and its state. */
+	taskRef(task: Task): StatusTaskRef {
 		return {
 			id: task.id,
 			title: task.title,
@@ -482,21 +498,16 @@ export class BoardWire {
 			moment.escalations(task.id),
 			this.ports.store.troubles(),
 		);
-		const taken = moment.loop.taken.get(task.id) ?? [];
-		const openOf = (record: TaskAgent) =>
-			openAgentOf(record, task, moment.loop.agents, taken);
-		const agents: TaskAgentWire[] = task.agents.map((agent) => {
-			const now = openOf(agent);
-			const workspaceId =
-				now?.workspaceId ??
-				(agent.machine === undefined || agent.folder === undefined
-					? undefined
-					: moment.workspaceAt(agent.machine, agent.folder));
+		const bound = agentsOfTask(
+			task,
+			moment.loop.agents,
+			moment.loop.taken.get(task.id) ?? [],
+			this.ports.members.resumeObstacles,
+			moment.workspaceAt,
+		);
+		const agents: TaskAgentWire[] = bound.map((one) => {
+			const { record: agent, open: now, workspaceId } = one;
 			const session = agent.sessions.at(-1);
-			// Closed, it goes on or it does not by its record; what is in the
-			// way of it is said beside (`obstacle`).
-			const goesOn = now === undefined && resumes(agent);
-			const obstacle = this.ports.members.resumeObstacle(agent.agentId);
 			// The record follows the session (`observedAgent`); a terminal's
 			// session says nothing, so only the model it was started on is known.
 			const runs =
@@ -504,9 +515,8 @@ export class BoardWire {
 				(agent.model === undefined ? undefined : { model: agent.model });
 			return {
 				...sent(agent, TASK_AGENT_FIELDS),
-				// Named as it is called now, by the id of the agent that is it: one
-				// going on with its session has another until the record takes it.
-				...(now === undefined ? {} : { agentId: now.id, name: now.name }),
+				agentId: one.id,
+				name: one.name,
 				live: now !== undefined,
 				...(now === undefined ? {} : { status: now.status }),
 				...(isClosing(now) ? { closing: true } : {}),
@@ -518,8 +528,8 @@ export class BoardWire {
 						}),
 				// One with something known in the way is not offered: it reads
 				// as stopped, and says what (`setResumeObstacles`).
-				resumable: goesOn && obstacle === undefined,
-				...(goesOn && obstacle !== undefined ? { obstacle } : {}),
+				resumable: one.resumable,
+				...(one.obstacle === undefined ? {} : { obstacle: one.obstacle }),
 				...(agent.stoppedAt === undefined || now !== undefined
 					? {}
 					: { stoppedAt: agent.stoppedAt }),
@@ -557,7 +567,8 @@ export class BoardWire {
 			...(picked === undefined
 				? {}
 				: {
-						primaryAgentId: openOf(picked.agent)?.id ?? picked.agent.agentId,
+						primaryAgentId: bound.find((one) => one.record === picked.agent)!
+							.id,
 					}),
 			...(waiting.length === 0
 				? {}
@@ -588,7 +599,12 @@ export class BoardWire {
 				hold === undefined
 					? {}
 					: {
-							cleanupHold: sent(hold, CLEANUP_HOLD_FIELDS),
+							cleanupHold: {
+								...sent(hold, CLEANUP_HOLD_FIELDS),
+								leftovers: hold.leftovers.map((one) =>
+									sent(one, LEFTOVER_FIELDS),
+								),
+							},
 						})(cleanupHeld(task)),
 			// Without a network it is not tried at its time: the task says that
 			// it waits for one (its state).
@@ -615,56 +631,31 @@ export class BoardWire {
 				if (workflow === undefined) return {};
 				const { project, reading } = workflow;
 				return {
-					workflow:
-						reading.kind === "matched"
-							? {
-									project,
-									status: reading.kind,
-									name: reading.state.name,
-									work: reading.state.work,
-									instruction: reading.state.instruction,
-									...(reading.state.done === undefined
-										? {}
-										: { done: reading.state.done }),
-								}
+					workflow: {
+						project,
+						reading,
+						...(reading.kind === "matched"
+							? {}
 							: {
-									project,
-									// The wire's word for a reading not decided for want of facts,
-									// with why, as the task's state says it (`CardReads.unreadWait`).
-									status: reading.kind === "notRead" ? "unread" : reading.kind,
-									...(reading.kind === "notRead"
-										? { unread: this.ports.cardReads.unreadWait(task) }
-										: {}),
-									candidates: (reading.kind === "ambiguous"
-										? reading.candidates
-										: workflowEntries(
-												workflow.states,
-												workflow.facts,
-												workflow.approved,
-											)
-									).map((one) => one.name),
-								},
+									candidates: workflowCandidates(workflow, reading).map(
+										(one) => one.name,
+									),
+								}),
+						...(reading.kind === "notRead"
+							? { unread: this.ports.cardReads.unreadWait(task) }
+							: {}),
+					},
 				};
 			})(),
 			// What stands on it for the master (`forMaster`): its one trouble
 			// report, else its escalations — never both; its escalations
 			// closed (its past), never a draft (not the person's yet).
 			...(() => {
-				const open = [
-					...stands.troubles,
-					// Before the master no more, still what stops the task.
-					...this.ports.store
-						.troublesOf(task.id)
-						.filter((one) => troubleOpen(one) && one.seen !== undefined),
-				];
+				const open = openTroublesOn(task.id, this.ports.store.troubles());
 				return open.length === 0
 					? {}
 					: {
-							troubles: open.map((one) =>
-								troubleWire(one, (id) =>
-									this.ports.members.agentNames().get(id),
-								),
-							),
+							troubles: open.map((one) => this.troubleWire(one)),
 						};
 			})(),
 			...(() => {
@@ -675,19 +666,15 @@ export class BoardWire {
 					);
 				return past.length === 0 ? {} : { pastTroubles: past };
 			})(),
-			escalations: moment
-				.escalations(task.id)
-				.filter(
-					(one) =>
-						!isDraft(one) && (!isOpen(one) || stands.escalations.includes(one)),
-				)
-				.map((one) => {
+			escalations: escalationsShown(moment.escalations(task.id), stands).map(
+				(one) => {
 					const moved = this.ports.cards.pullMoved(task, one);
 					return {
 						...escalationOf(one),
 						...(moved === undefined ? {} : { pullMoved: moved }),
 					};
-				}),
+				},
+			),
 			...(() => {
 				const pulls = this.ports.cards.pullsOf(task, moment.items());
 				return pulls.length === 0
@@ -742,20 +729,12 @@ export class BoardWire {
 		const ref = taskRef(task.id);
 		const now = this.ports.now();
 		const latest = moment.latest().get(ref);
-		const risks = new Set<string>();
-		const behind = this.ports.reviews.behindOf(task.id);
-		if (behind !== undefined) risks.add(behind);
-		if (moment.conflicted().has(task.id)) risks.add("scope_conflict");
-		if (
-			task.done === undefined &&
-			latest !== undefined &&
-			latest.at < now &&
-			!risks.has("overdue")
-		)
-			risks.add("overdue");
-		const risk = (
-			["overdue", "late", "behind", "scope_conflict"] as const
-		).find((one) => risks.has(one));
+		const risk = planRisk({
+			deadline: this.ports.reviews.behindOf(task.id),
+			finishPassed:
+				task.done === undefined && latest !== undefined && latest.at < now,
+			conflicted: moment.conflicted().has(task.id),
+		});
 		return {
 			...sent(task, TASK_PLAN_FIELDS),
 			after: plan.preds(ref).map((one) => this.#nodeWire(plan, one)),
@@ -783,7 +762,7 @@ export class BoardWire {
 				kind: "task",
 				satisfied: plan.satisfied(ref),
 				short: `#${String(refId(ref))} の後`,
-				words: `%${String(refId(ref))}`,
+				words: plan.words(ref),
 				...(task === undefined ? {} : { title: task.title }),
 			};
 		}
@@ -793,7 +772,7 @@ export class BoardWire {
 			kind: "gate",
 			satisfied: plan.satisfied(ref),
 			short: (gate?.conditions ?? []).map(termShort).join(" / "),
-			words: `gate=${String(refId(ref))} ${(gate?.conditions ?? []).map(termWords).join("; ")}`,
+			words: plan.words(ref),
 			...(gate === undefined ? {} : { by: satisfierWords(gate.by) }),
 			...(() => {
 				const urls = (gate?.conditions ?? []).flatMap((one) =>
@@ -821,7 +800,7 @@ export class BoardWire {
 			plan,
 			items: () => (items ??= this.#items()),
 			workspaceAt: (machine, folder) => {
-				const key = `${machine}\0${folder}`;
+				const key = folderKey(machine, folder);
 				if (!folders.has(key))
 					folders.set(key, this.ports.host.workspaceAt(machine, folder));
 				return folders.get(key);
@@ -858,8 +837,10 @@ export class BoardWire {
 			.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
 		const saving = this.ports.mode.auto;
 		const purposes = this.ports.host.purposesActive();
+		const { off } = this.ports.store;
 		return {
 			revision: this.#revision,
+			...(off === undefined ? {} : { off: off.shown }),
 			...(orchestrator === undefined
 				? {}
 				: { orchestratorAgentId: orchestrator }),
@@ -867,21 +848,11 @@ export class BoardWire {
 				root: settings.root,
 				...(settings.model === undefined ? {} : { model: settings.model }),
 			},
-			paused: this.ports.events.paused,
 			mode: this.ports.mode.mode,
 			memory: this.#memory(),
 			...(saving === undefined
 				? {}
-				: {
-						autoSaving: {
-							cli: saving.cli,
-							window: saving.window,
-							threshold: saving.threshold,
-							...(saving.resetsAt === undefined
-								? {}
-								: { resetsAt: saving.resetsAt }),
-						},
-					}),
+				: { autoSaving: sent(saving, AUTO_SAVING_FIELDS) }),
 			autoOff: this.ports.modes.autoOff,
 			needsAction: this.needsAction(),
 			agentStates: this.#agentStates(moment),
@@ -982,12 +953,17 @@ export function escalationTold(one: Escalation): EscalationTold {
 /** What main works out of an escalation, whoever reads it. */
 function escalationStands(
 	one: Escalation,
-): Pick<EscalationWire, "state" | "subject"> {
+): Pick<EscalationWire, "state" | "subject" | "credentialQuestion"> {
+	const asked =
+		one.kind === "credential_question" && one.condition !== undefined
+			? readCredentialQuestionMarks(one.condition.marks)
+			: undefined;
 	return {
 		state: escalationState(one),
 		...(one.condition === undefined
 			? {}
 			: { subject: conditionSaid(one.condition) }),
+		...(asked === undefined ? {} : { credentialQuestion: asked.question }),
 	};
 }
 

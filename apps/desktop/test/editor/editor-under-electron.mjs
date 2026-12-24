@@ -4601,10 +4601,10 @@ async function main() {
     const kept = async () =>
       (await probe("bufferPaths()")).find((one) => one.path === file);
     // Clean: :q, ZQ and a key the person bound to the window's quit
-    // (`action:quitThisWindow`; none by default) close its place; the
+    // (`action:closeThisWindow`; none by default) close its place; the
     // buffer stays, hidden.
     await bindKeys([
-      { keys: "<C-w>q", place: "normal", command: "action:quitThisWindow" },
+      { keys: "<C-w>q", place: "normal", command: "action:closeThisWindow" },
     ]);
     for (const how of ["ex:q", "ZQ", "<C-w>q"]) {
       await fresh();

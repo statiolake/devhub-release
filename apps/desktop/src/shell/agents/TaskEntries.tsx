@@ -3,6 +3,7 @@
  * offered, their buttons and their keys.
  */
 
+import { workspaceOfTask } from "../../model/taskPlaces";
 import { typesText } from "../typesText";
 import type { TaskCommandsWire } from "../../ipc/extensionCommands";
 import {
@@ -41,7 +42,10 @@ export function useTaskOffers(task: TaskWire): readonly TaskCommandOffer[] {
         ? []
         : taskCommandOffers(
             commands,
-            taskCommandContext(task, workspaces ?? []),
+            taskCommandContext(
+              task,
+              workspaceOfTask(task.agents, workspaces ?? []),
+            ),
           ),
     [commands, task, workspaces],
   );

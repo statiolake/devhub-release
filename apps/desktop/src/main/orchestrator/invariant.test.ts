@@ -129,7 +129,7 @@ describe("the invariant, about tasks", () => {
 			cardsOf: blocked(),
 		});
 		expect(reading.agents.get(AGENT)).toEqual({ task: 7 });
-		expect(reading.agents.get("zz-9")).toMatchObject({
+		expect(reading.agents.get(anAgentId("zz-9"))).toMatchObject({
 			needs: { type: "agent.untasked" },
 		});
 		expect(reading.leader.get(taskId(7))).toMatchObject({
@@ -208,9 +208,9 @@ describe("the invariant, about tasks", () => {
 			items: [],
 			agents: [agent({ id: anAgentId("zz-9") })],
 			tasks: [task()],
-			starting: new Map([["zz-9", 7]]),
+			starting: new Map([[anAgentId("zz-9"), taskId(7)]]),
 		});
-		expect(reading.agents.get("zz-9")).toEqual({ task: 7 });
+		expect(reading.agents.get(anAgentId("zz-9"))).toEqual({ task: 7 });
 	});
 
 	it("exempts agent.untasked while the agent is an open escalation's contact", () => {
@@ -290,7 +290,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 			row("mention", `${ISSUE_KEY}@2026-12-01T00:00:00Z`),
 			row("conflict", PR_KEY),
 			row("pr_closed", `${PR_KEY} closed`),
-			row("pr_under_closed_issue", "acme/app#9 acme/app#123"),
+			row("pr_under_closed_issue", `${PR_KEY} ${ISSUE_KEY}`),
 		])
 			expect(unread(one), one.kind).toBe(false);
 	});
@@ -305,7 +305,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 		expect(unread(row("ci_failing", `${PR_KEY}@abc1234`))).toBe(true);
 		expect(unread(row("conflict", PR_KEY))).toBe(true);
 		expect(unread(row("pr_closed", `${PR_KEY} closed`))).toBe(true);
-		expect(unread(row("pr_under_closed_issue", "acme/app#9 x"))).toBe(true);
+		expect(unread(row("pr_under_closed_issue", `${PR_KEY} x`))).toBe(true);
 		// The Issue read: its rows are read.
 		expect(unread(row("comment", ISSUE_KEY))).toBe(false);
 	});
@@ -325,7 +325,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 			agents: [],
 			tasks: [task({ pulls: [PR] })],
 		});
-		expect(unread(row("pr_under_closed_issue", "acme/app#9 x"))).toBe(true);
+		expect(unread(row("pr_under_closed_issue", `${PR_KEY} x`))).toBe(true);
 		expect(unread(row("ci_failing", `${PR_KEY}@abc1234`))).toBe(false);
 	});
 
@@ -485,7 +485,10 @@ describe("a task's observations: what its member must hear (its rows to the memb
 				}),
 		});
 		expect(observed(reading)).toEqual([
-			["task 7: pr_under_closed_issue acme/app#5 acme/app#123", undefined],
+			[
+				`task 7: pr_under_closed_issue https://github.com/acme/app/pull/5 ${URL}`,
+				undefined,
+			],
 		]);
 		expect(reading.observations.get(taskId(7))?.seen[0]?.text).toContain(
 			"acme/app#5",

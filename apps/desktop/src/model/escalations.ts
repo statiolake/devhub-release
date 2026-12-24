@@ -80,6 +80,7 @@
  * keeps them on disk, with their tasks, is `main/orchestrator/taskStore.ts`.
  */
 
+import { cutTo } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import { type Reported, unreleased } from "./screening.js";
 import { escalationRef } from "./raised.js";
@@ -146,12 +147,16 @@ export function isScreenerVerdict(value: string): value is ScreenerVerdict {
   return (SCREENER_VERDICTS as readonly string[]).includes(value);
 }
 
-export type EscalationState =
-  | "draft"
-  | "screening"
-  | "open"
-  | "answered"
-  | "withdrawn";
+/** Where one that has not ended stands: what `escalation list --state` takes. */
+export const PENDING_STATES = ["draft", "screening", "open"] as const;
+export type PendingState = (typeof PENDING_STATES)[number];
+
+const ESCALATION_STATES = [...PENDING_STATES, "answered", "withdrawn"] as const;
+export type EscalationState = (typeof ESCALATION_STATES)[number];
+
+export function isEscalationState(value: unknown): value is EscalationState {
+  return (ESCALATION_STATES as readonly unknown[]).includes(value);
+}
 
 /** What "yes" means: the recommendation, safe to carry out on its own. */
 export interface Recommendation {
@@ -436,10 +441,8 @@ function shortCause(words: string): string {
   const flat = words.replace(/\s+/gu, " ").trim();
   const end = flat.indexOf("。");
   const first = end === -1 ? flat : flat.slice(0, end);
-  const chars = [...first];
-  if (chars.length > CAUSE_WORDS_LIMIT)
-    return `${chars.slice(0, CAUSE_WORDS_LIMIT - 1).join("")}…`;
-  return first.length < flat.length ? `${first} …` : first;
+  const cut = cutTo(first, CAUSE_WORDS_LIMIT);
+  return cut === first && first.length < flat.length ? `${first} …` : cut;
 }
 
 /** `起票のきっかけ: …`, as a view and `escalation show` say it. */

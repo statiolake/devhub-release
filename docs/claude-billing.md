@@ -1,26 +1,27 @@
 # Claude billing: the subscription first, then the API key
 
-A Claude Agent in DevHub is one Agent with two backends:
+A Claude Agent in DevHub is one Agent on one CLI, billed one of two ways:
 
-| backend       | what runs                                                                                                                                   | billed to                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **CLI**       | the Claude CLI in stream-json `-p` mode, signed in to the plan                                                                              | the plan's subscription: its 5-hour and weekly windows, then its extra usage if on |
-| **Agent SDK** | the public [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)'s `query()`, with the API key its settings name | the linked Claude Console organization, as **Agent SDK usage**                     |
+| billing          | what runs                                                                                      | billed to                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **Subscription** | the person's Claude CLI in stream-json `-p` mode, signed in to the plan                        | the plan's subscription: its 5-hour and weekly windows, then its extra usage if on |
+| **API key**      | the same CLI, same argv and session, with the API key its settings name as `ANTHROPIC_API_KEY` | the linked Claude Console organization, as **Agent SDK usage**                     |
 
 Anthropic's help article on the plans' monthly API credits says they cover
 `claude -p` and the Agent SDK "when you run them yourself with an API key
 from your linked Claude Console organization, because that usage is billed
 as Agent SDK usage"; runs started by Anthropic's own GitHub Action, IDE
 extension or desktop app count as Claude Code. DevHub is a harness the
-person runs themselves, with their own key, through the SDK's public API
-only. It never sets Claude Code's internal variables or headers
-(`CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`, `x-app`, …) on any
-spawn; what the SDK sets for the Claude Code it starts is the SDK's own
-business (`main/agent/internalClaudeEnv.test.ts` holds DevHub to it).
+person runs themselves, with their own key, so the person's own `claude -p`
+is all it takes: DevHub ships no Claude Code of its own. It never sets
+Claude Code's internal variables or headers (`CLAUDE_CODE_ENTRYPOINT`,
+`CLAUDE_AGENT_SDK_VERSION`, `x-app`, …) on any spawn
+(`main/agent/internalClaudeEnv.test.ts` holds DevHub to it: those names
+appear nowhere in its runtime sources).
 
 The page shows the same Claude Agent either way — the same row, the same
 conversation, its history continuous — with a small **API** tag on its row
-and its conversation's page notice while it runs on the SDK (said as
+and its conversation's page notice while it runs on the key (said as
 DevHub's notice naming the Agent, a toast once and then in the notification
 history while it holds, `page-notices.md`; `apiBillingNotice` in
 `shell/agents/conversationNotices.ts`).
@@ -35,7 +36,7 @@ a stream's flag, so it stays between turns, while idle, and across a restart
 of DevHub. Two ways put a session there:
 
 - **`api_switch`** (`billingVia: "api_switch"`): DevHub put the Agent on the
-  Agent SDK backend while the subscription is out. The record is
+  API key while the subscription is out. The record is
   `claude-backend.json`, kept across a restart; it is written by the start
   that gives the Agent's CLI the key, and goes once one without the key has
   started ("Switching"). The notice reads
@@ -58,7 +59,7 @@ was started with) and a Codex signed in with an API key.
 ## Three settings
 
 - **`api_switch`** (off unless it is set): whether DevHub moves Claude Agents to
-  the SDK backend at all. Off, once the subscription is exhausted the
+  the API key at all. Off, once the subscription is exhausted the
   CLI spends extra usage if the plan has it, or stops at the limit
   (and `[agents] resume_after_limit` goes on after the reset). It is opt-in
   because it spends the Console organization's credits.
@@ -107,11 +108,21 @@ go first. Once Claude's 5-hour window is full, or the weekly one is at
 3. **The API key again**, as the last resort, once extra usage is off or used
    up, still only below the limit.
 
+### Why the API is not used
+
+What stands between Claude and its API is one ladder (`apiBar.ts`), and the
+first rung that holds is the reason everywhere: the switch is off; no key is
+named, or none is left; it is not known yet whether there is a key; the key is
+registered nowhere; it cannot be read; the limit below. Any of them keeps an
+Agent from starting on the API. One already on it is taken off only by those
+that end its use (`takesOff`): a key that cannot be read again just now, and a
+spend still being read, leave it where it is.
+
 ### The hard monthly limit
 
 `api_monthly_limit_usd` is a **hard limit** on **DevHub's tracked API spend**
 this month (`apiSpend.ts`, `apiAllowance`): the requests DevHub's own Claude
-Agents ran on the API (Agent SDK) backend, priced at list price
+Agents ran on the API key, priced at list price
 (`model/tokenPrices.ts`). It counts **only DevHub's own use of the key**:
 anything else using the same key or organization is not counted, so leave
 room for it in the limit.
@@ -138,17 +149,26 @@ the message stays held, neither lost nor written twice, the Agent is started
 again on the subscription if nothing of it runs, and the message goes there.
 While something of it runs, after a restart that failed, while the spend is
 still being read or where nobody can say, the message waits, asked again every
-5 seconds (`MAY_WRITE_AGAIN_MS`). A turn that is running is not
+5 seconds (`MAY_WRITE_AGAIN_MS`), and its line in the conversation says why and
+what the person can do (`Transcript.withheld`). A turn that is running is not
 stopped: the limit can be passed by what it still uses.
+
+**A background task does not hold a message for good.** The start on the
+subscription stops the tasks the Agent set going, so the message waits for them
+to end, for 30 minutes at the most (`TASKS_WAIT_MS`, counted while the message
+waits): then the Agent is started again all the same, with a notice. The line
+says that time, and what sends it sooner: stopping the task (the background
+tasks' list), or Restart session.
 
 **A question on the side counts as a turn does.** `/btw` is answered by a fork
 that keeps no session ([agent-gui.md](agent-gui.md), "A question on the side"),
 so it is in no transcript: what it used is read off the fork's own output and
 kept in `api-asides.json` (`apiAsides.ts`), and the spend is the sum of both
 (`ApiUse`). A fork stopped before its result counts what its answer said when
-it began, so its output is short; one that said nothing counts nothing. An
-answer the subscription gave, because the bridge could not read the key, is
-not counted.
+it began, so its output is short; one that said nothing counts nothing. A
+fork of an Agent on the API is given the key as the Agent's start is
+("Where the key is"), in a file of its own on the Agent's machine, removed
+once the fork ends (`dropSecrets`), whether its start read it or not.
 
 A fork runs on what its Agent is on now and moves nothing of the Agent's,
 whose own turn may be at work (`AgentBilling.claudeBeside`). So past the limit,
@@ -183,7 +203,7 @@ Its default is **0**: DevHub never runs Claude on the API, even with
 `api_switch` on and a key registered. Nothing is assumed: set it to what your
 plan's monthly API credits (a Max plan's $100, say) or your budget allow.
 
-The API backend is chosen (the weekly switch, a 5-hour stop on `auto`,
+The API key is chosen (the weekly switch, a 5-hour stop on `auto`,
 「API で続ける」 on `ask`, new sessions, and the Orchestrator's purpose choice and a member's `profile list` reading by
 `apiUsable`) only while `api_switch` is on, the API key can be read, the limit
 is above 0 and the tracked spend is **below** it (`billingChoice`,
@@ -261,7 +281,7 @@ redraws.
   account's own windows count, each when the plan has it — a plan without
   a 5-hour limit (Ultra) goes by its week alone; a per-model week (_7-day
   Opus_) full stops only that model, and is shown, not switched on. An idle
-  Claude Agent on this Mac is moved to the SDK before its next turn, and new
+  Claude Agent is moved to the API key before its next turn, and new
   Claude sessions start on it.
 - **Windows are an account's, not the CLI's** (`ClaudeBillingOptions.subscriptionOf`):
   an Agent goes by those of the config dir it runs on, and the accounts of
@@ -269,12 +289,14 @@ redraws.
   the reader has read one with room. What an Agent
   reports is taken as its account's (`AgentBilling.reported`), and into the
   usage readout only from one on the account the readout is of, the first
-  Claude profile's. An account nobody reads (a profile of another config dir,
+  Claude profile's. The accounts are folders of this Mac: what a CLI on an
+  SSH host is signed in to is taken as the readout's account, the same as
+  this Mac's. An account nobody reads (a profile of another config dir,
   not in the list) puts no idle Agent on the API; its stop at a limit does,
   until that stop's reset.
 - **A limit stop**, the CLI's word that a turn was cut short at the limit
   (`limitStop`: extra usage off, used up, or not covering the turn). That
-  Agent is moved to the SDK, and its conversation goes on from the stop
+  Agent is moved to the API key, and its conversation goes on from the stop
   ("Going on after a usage limit" in [agent-gui.md](agent-gui.md)) — at once when the week is out, and as
   `api_switch_five_hour` says for the 5-hour limit (asked, by default). A
   stop moves it whatever the tracked spend says: there is nothing else to
@@ -291,18 +313,23 @@ Every switch happens **between turns**, and is a restart of the Agent's host
 on its session — the same restart a rewind, Restart session or a wake from
 sleep is:
 
+- **Every start asks.** An Agent's CLI starts on the key when the window is
+  full as it starts, by the order above: the first start, a restart, and the
+  wake of one asleep or whose program ended (`AgentHosts`' one place,
+  `startsOnApi`). So the message it is woken for is not spent on a full plan.
+  One already on the key, or whose switch this start is, starts as that says.
 - **What it is on is written by the start, never by the wish.** The start that
   gives the CLI the key records the Agent as on the API
   (`claude-backend.json`, across DevHub's restarts) and opens its period
   before the CLI has the key (`keyGiven`). Only a start without the key that
-  has run, the bridge's own word that it runs the CLI, or the Agent's end
-  takes that back (`cliStarted`, `keyRefused`, `follow`). So a restart that
+  has run, or the Agent's end, takes that back (`cliStarted`, `follow`). So a restart that
   fails, at whichever step, never leaves a CLI on the key uncounted; it may
   leave one on the subscription counted, until the switch is tried again
   (`SWITCH_AGAIN_MS`, 5 minutes) or the person restarts the session. A switch
   back that failed is said in a notice.
-- **To the API.** Its host starts the SDK backend in its
-  CLI's place with the CLI's whole argv, `--resume <the session>` included.
+- **To the API.** Its host starts the same CLI with the CLI's whole argv,
+  `--resume <the session>` included, with the key as `ANTHROPIC_API_KEY`
+  ("Where the key is").
   A usage limit it stood
   stopped at is not the API's, which is all billing says; the conversation
   goes on by itself, and one whose words could not be written says so and
@@ -325,13 +352,10 @@ sleep is:
   each turn.
 - One notice and one log line (`[claude-billing] …`) per switch.
 
-Both backends are Claude Code on the same session file in
-`~/.claude/projects`, so the conversation goes on where it was. This is
-tested offline, for real (`sdkResume.realCli.test.ts`): the SDK's bundled
-Claude Code resumes a session file through `query({ resume })`, and Claude
-Code in `-p` stream-json mode then resumes the same file with what the SDK
-appended, each running a local command that needs no model. A model turn
-across the two needs a real key and has not been run in DevHub's tests.
+Both billings run the same Claude Code on the same session file in
+`~/.claude/projects` of the Agent's machine, with the same argv, so the
+conversation goes on where it was: a switch is a `--resume` of the session
+the CLI was running, as any restart is.
 
 **Purposes.** For `[orchestrator.purposes]` (DevHub's own launches) the
 order above runs across the purpose's profiles, subscriptions first: every
@@ -347,69 +371,36 @@ hard limit) or extra usage, in this order — the API first unless
 no alternative profile, keep the order above unchanged. No extra profile is
 needed.
 
-## The SDK backend
+## What the API key does not cover
 
-`main/agent/conversation/claude/sdkBridge.ts`, started by the host as
-`<DevHub's Electron, as Node> sdkBridgeMain.js --devhub-api-key <where> --devhub-cli <claude> --devhub-fallback <file> --
-<the CLI's argv>` (`sdkBackend.ts`). It drives one session through `query()`
-and speaks the very stream-json the Claude adapter reads, so the
-conversation, its journal, its replay after a restart of DevHub and its view
-are the CLI's:
+While an Agent is on the API key:
 
-- **Out**: every `SDKMessage` is printed as a line — they are the CLI's
-  stream-json messages, so turns, tool calls, `result` (the end of a turn),
-  usage and `rate_limit_event` are read as from the CLI.
-- **In**: DevHub's `user` lines are the streaming input; its control
-  requests are the query's methods — `initialize` →
-  `initializationResult()`, `interrupt` → `interrupt()`, `set_model` →
-  `setModel()`, `set_permission_mode` → `setPermissionMode()`, `stop_task` →
-  `stopTask()`, `background_tasks` → `backgroundTasks()`, the MCP panel's →
-  `mcpServerStatus()`, `reconnectMcpServer()`, `toggleMcpServer()`. Effort is
-  `/effort`, sent as a message, as on the CLI.
-- **Permissions**: `canUseTool` is asked as the CLI's `can_use_tool`, in
-  DevHub's permission UI, and the answer goes back as the SDK's
-  `PermissionResult`; MCP elicitations the same way (`onElicitation`).
-- **The argv** becomes the SDK's options (`sdkOptions.ts`): `resume`,
-  `resumeSessionAt` (rewind), `forkSession`, `model`, `effort`,
-  `permissionMode`, `additionalDirectories` (the `/devhub` skill's folder
-  among them), `settings`, `plugins`, Claude Code's own system prompt with
-  DevHub's instructions appended; the rest as `extraArgs`.
-- **The environment**: the Agent's own — `PATH` with the `devhub` command,
-  `DEVHUB_ORIGIN`, `DEVHUB_CONTEXT`, its shell — as the SDK's `env` option,
-  with the key as `ANTHROPIC_API_KEY`, and without any inherited Claude Code
-  identity or other credential (`NOT_PASSED_ON`).
+- **The CLI in a terminal** (「CLI をターミナルで開く」) is not given the key:
+  it runs on the subscription, which is out, and the notice that comes with
+  it says so.
 
-The executable is the SDK's own bundled Claude Code
-([bundled-binaries.md](bundled-binaries.md)).
-
-### What the SDK backend does not do
-
-While an Agent is on the SDK:
-
-- **The CLI in a terminal** (「CLI をターミナルで開く」) runs on the
-  subscription, which is out: the notice that comes with it says so.
-- **Agents on an SSH host** are never moved: the SDK backend runs DevHub's
-  Electron and the SDK's executable, which only this Mac has. They stay on
-  the subscription (extra usage, then a limit stop).
-- **A control request with no SDK method** is refused with "… is not
-  available while this Agent runs on the API key"; every one DevHub sends
-  today has one.
-- **The Claude Code version** is the SDK's, not the person's `claude`: a
-  feature newer than the SDK's bundled Claude Code waits for an SDK update.
+The Claude Code on the key is the person's own `claude`, the one the
+subscription runs, so every model and feature it has is there on the key
+too.
 
 ## Where the key is
 
 Never in `settings.toml`, the dotfiles, DevHub's state, a log, the IPC
 snapshot, an argv or the journal. `[claude] api_keys` names each key by a
-secret reference ([secrets.md](secrets.md)); main resolves the key at the SDK
-backend's start, writes it to a delivery file of its own (0600, in
-`~/.devhub/secrets/`, `placeSecret`), and the backend's argv says only that
-file's path (`--devhub-api-key file <path>`). The bridge reads the file once,
-deletes it, and puts the key in the SDK's `env` option only. DevHub does not
-read an API key from its own environment.
+secret reference ([secrets.md](secrets.md)); main resolves the key at each
+start of an Agent's CLI on it and places it in a delivery file of its own
+**on the Agent's machine** — this Mac or an SSH host — (0600, in
+`~/.devhub/secrets/<slot>.ANTHROPIC_API_KEY`, `placeSecret`). The start's
+argv says only that file's path: it is wrapped by the same reader lines a
+profile's `secret_env` is read with (`withSecretReader`,
+`secretReaderLines`; `main/agent/conversation/claude/apiKeyStart.ts`), which
+read the file into `ANTHROPIC_API_KEY`, delete it, and `exec` the CLI. The
+host starts whatever argv it is given at each start, so the key comes with
+the start that wants it and goes with it. DevHub does not read an API key
+from its own environment.
 
 **No key, no switch.** Main checks that the key can be read before it ever
-chooses the SDK backend (`KeyProbe` in `main/agent/apiKeySource.ts`): whether
+gives an Agent the key (`KeyProbe` in `main/agent/apiKeySource.ts`): whether
 the store holds the reference (on macOS the Keychain item's attributes,
 `security find-generic-password` without `-w`, so no prompt and no key;
 elsewhere the 0600 file); the answer is kept 30 s for each key and never holds
@@ -439,14 +430,13 @@ then one that could not be read, with 1Password's reason and what to do, until
 the person presses **再試行** or a secret or the settings change: DevHub does
 not ask 1Password again by itself (`docs/secrets.md`, "1Password").
 
-If main cannot read the key at the backend's start (a race, a Keychain
-prompt denied), the Agent starts on the CLI instead and the same one notice
-is raised, with the store's own reason. If the bridge still cannot read its
-file at its launch, it does not exit: it runs the Claude CLI in its place, on the same argv and so the
-same session (`--devhub-cli`), and writes an empty file
-(`--devhub-fallback`, `claude-backend-fallback/<agent>` in the user data)
-that main reads next round: the Agent's record goes, and the same one notice
-is raised. An Agent is never left exited by billing.
+If main cannot read the key at the start (a race, a Keychain prompt
+denied), the Agent starts on the subscription instead (`keyNotGiven`) and
+the same one notice is raised, with the store's own reason. If the start
+cannot read the file it was given, the CLI is not started: the start stops
+with the reader's own sentence (which file could not be read, and to start
+the Agent again from DevHub, which places the file anew), as a profile's
+`secret_env` start does ([secrets.md](secrets.md)).
 
 ```toml
 [claude]
@@ -506,14 +496,14 @@ is an estimate — the key may be used elsewhere too — so the fill is
 `~41%`. Its title and aria label say it counts only DevHub's own use of the
 key.
 
-| State                 | Under the bar                                                        |
-| --------------------- | -------------------------------------------------------------------- |
-| No API key registered | 「使用不可 · API キーが必要」, and **シークレットを登録…**           |
-| Key not readable      | 「使用不可 · API キーを読めない」, and **再試行**                    |
-| Limit $0              | 「上限に到達 · 月間上限 $0」 (bar full, solid red)                   |
-| No credit left        | 「クレジット切れ · API が拒否」 (bar full, solid red)                |
-| Tracked spend         | 「今月 ~$4.10 / $100（DevHub）」, and 「 · 上限に到達」 at the limit |
-| …with no price in it  | the same, and 「 · 価格のない <model> は最も高い価格で計算」         |
+| State                 | Under the bar                                                           |
+| --------------------- | ----------------------------------------------------------------------- |
+| No API key registered | 「使用不可 · API キーが必要」, and **シークレットを登録…**              |
+| Key not readable      | 「使用不可 · API キーを読めない」, and **再試行**                       |
+| Limit $0              | 「上限に到達 · 月間上限 $0」 (bar full, solid red)                      |
+| No credit left        | 「クレジット切れ · API が拒否」 (bar full, solid red)                   |
+| Tracked spend         | 「今月 ~$4.10 / $100.00（DevHub）」, and 「 · 上限に到達」 at the limit |
+| …with no price in it  | the same, and 「 · 価格のない <model> は最も高い価格で計算」            |
 
 **シークレットを登録…** opens the page the key is typed on, at the first of
 `api_keys` (or `devhub://local/anthropic-api-key` when there is none); a button

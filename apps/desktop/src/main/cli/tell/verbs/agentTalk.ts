@@ -3,8 +3,13 @@
  * and what it asks (`requests`, `answer`, `forward`).
  */
 
+import { taskMark } from "../../../../model/orchestrationIds.js";
+import {
+	choiceAnswered,
+	promptAnswered,
+} from "../../../../model/escalationRules.js";
+import { openAgent } from "../agents.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
-import { escalationState } from "../../../../model/escalations.js";
 import { escalationRef } from "../../../../model/raised.js";
 import type { Agent } from "../../../../model/agent.js";
 import { permissionMarks } from "../../../../model/condition.js";
@@ -35,7 +40,7 @@ import {
 } from "../words/request.js";
 import type { PendingRequest } from "../../../../model/conversation.js";
 import { grantToggleName } from "../../../../model/commands.js";
-import { askAgentsRefusal } from "../../../../model/grants.js";
+import { askAgentsRefusal, mayAskAside } from "../../../../model/grants.js";
 import { permitOver } from "../othersAgents.js";
 
 type Ports = Pick<
@@ -77,7 +82,7 @@ export function agentTalkVerbs(
 						command.full === true,
 					),
 		"agent-send": (command, call) =>
-			send(ports, call, command.agent, command.text, command),
+			send(ports, call, command.agent, command.text),
 		"agent-interrupt": (command, call) => interrupt(ports, call, command.agent),
 		"agent-ask": (command, call) =>
 			ask(ports, call, command.agent, command.text),
@@ -213,35 +218,23 @@ async function send(
 	call: TellCall,
 	name: string,
 	text: string,
-	command?: Extract<TellCommand, { verb: "agent-send" }>,
 ): Promise<TellAnswer> {
 	const agent = call.agent(name);
 	// Between two members of one group the floor goes by `group ask`.
 	const grouped = ports.group.sendRefusal(call.caller?.agentId, agent.id);
 	if (grouped !== undefined) throw new Refusal(grouped);
-	// The leader's words to a task's member are the task's instruction
-	// (`Task.instruction`): the loop sends them into its conversation,
-	// even while it works — one way for every word to the member.
-	// Only the member the task names (`%T`): words for another agent of
-	// it (a reviewer, a second member) go to that agent directly.
-	// A terminal a task holds takes nothing from the orchestrator's side:
-	// the same door refuses it, saying why (`instructMember`).
-	const held = ports.orchestrator.members.taskHeldBy(agent.id);
-	const task =
-		command === undefined || !call.callerIsOrchestratorSide()
-			? undefined
-			: held === undefined
-				? undefined
-				: { id: held.task };
-	if (task !== undefined) {
-		// Whether it goes now is the loop's to say (its reach of the
-		// member): the wire shows no stop of an agent listed open.
-		const reach = ports.orchestrator.memberWords.instructMember(task.id, text);
-		const kept = `%${String(task.id)} への指示として取っておきました (まだ何も送っていません)。`;
+	// The leader's words to a task's member are the task's instruction. Whether
+	// they go now is the loop's to say (its reach of the member).
+	const instructed = call.callerIsOrchestratorSide()
+		? ports.orchestrator.memberWords.instructAgent(agent.id, text)
+		: undefined;
+	if (instructed !== undefined) {
+		const { task, reach } = instructed;
+		const kept = `${taskMark(task)} への指示として取っておきました (まだ何も送っていません)。`;
 		return {
 			message:
 				reach === "live"
-					? `%${String(task.id)} のメンバー ${agent.name} に渡しました。DevHub が次の入力の区切りで (作業中でも) 会話に送ります。`
+					? `${taskMark(task)} のメンバー ${agent.name} に渡しました。DevHub が次の入力の区切りで (作業中でも) 会話に送ります。`
 					: reach === "resumable"
 						? `${kept}メンバーが開いていないので、DevHub がこの言葉でセッションを再開します。`
 						: reach === "unfollowed"
@@ -251,10 +244,9 @@ async function send(
 								: `${kept}タスクには DevHub が届けられる動いているエージェントがいません。いるようになるまで言葉はタスクで待ちます。`,
 			data: {
 				agentId: agent.id,
-				task: task.id,
+				task,
 				instruction: true,
-				// The wire's word (`--json`), kept.
-				reach: reach === "sessionsNotRead" ? "unread" : reach,
+				reach,
 			},
 		};
 	}
@@ -317,7 +309,7 @@ async function ask(
 	const conversation = await guiConversation(ports, agent);
 	const outcome = await conversation.aside(
 		question,
-		tellerName(call.caller, ports.workspaces()),
+		tellerName(call.caller, ports),
 	);
 	if (outcome.kind === "failed")
 		throw new Refusal(
@@ -338,15 +330,11 @@ async function ask(
 function mayAsk(ports: Ports, call: TellCall, other: Agent): void {
 	const caller = call.caller?.agentId;
 	if (caller === undefined) return;
-	const leads =
+	const led =
 		other.managed ||
 		ports.orchestrator.members.taskHeldBy(other.id) !== undefined;
-	if (leads && call.who() === "leader") return;
-	if (ports.browser.grants(caller).includes("ask_agents")) return;
-	const name = ports
-		.workspaces()
-		.flatMap((workspace) => workspace.agents)
-		.find((one) => one.id === caller)?.name;
+	if (mayAskAside(call.who(), led, ports.browser.grants(caller))) return;
+	const name = openAgent(ports, caller)?.name;
 	throw new Refusal(
 		askAgentsRefusal(name ?? caller, other.name, grantToggleName),
 	);
@@ -363,10 +351,10 @@ async function goal(
 	command: Extract<TellCommand, { verb: "agent-goal" }>,
 ): Promise<TellAnswer> {
 	const agent = call.agent(command.agent);
-	if (call.caller?.agentId !== undefined && call.caller.agentId === agent.id)
-		throw new Refusal(
-			"エージェントは自分の目標を変えられません。目標はマスターが入力欄の /goal で、またはリーダーが agent goal で決めます。変えてほしいなら、そう答えに書いて人に頼んでください。",
-		);
+	call.notSelf(
+		agent,
+		"エージェントは自分の目標を変えられません。目標はマスターが入力欄の /goal で、またはリーダーが agent goal で決めます。変えてほしいなら、そう答えに書いて人に頼んでください。",
+	);
 	const objective = command.text?.trim() ?? "";
 	if (command.action === "set" && objective === "")
 		throw new Refusal("--text に目標を付けてください。");
@@ -483,10 +471,10 @@ async function answer(
 ): Promise<TellAnswer> {
 	const { caller } = call;
 	const agent = call.agent(command.agent);
-	if (caller?.agentId !== undefined && caller.agentId === agent.id)
-		throw new Refusal(
-			`エージェントは自分の問いに答えられません。答えるのはマスターかほかのエージェントです。${openedTerminalNote(caller)}`,
-		);
+	call.notSelf(
+		agent,
+		`エージェントは自分の問いに答えられません。答えるのはマスターかほかのエージェントです。${caller === undefined ? "" : openedTerminalNote(caller)}`,
+	);
 	const conversation = await guiConversation(ports, agent);
 	const request = conversation
 		.requests()
@@ -500,10 +488,7 @@ async function answer(
 	// The orchestrator is the person's stand-in: its
 	// answer reads to the member as the person's own, with no "answered
 	// via devhub CLI by …" to tell them apart.
-	const note =
-		call.who() === "leader"
-			? undefined
-			: answeredBy(caller, ports.workspaces());
+	const note = call.who() === "leader" ? undefined : answeredBy(caller, ports);
 	const { questions } = request.subject;
 	const { answer, unanswered } = questionAnswer(
 		questions,
@@ -543,25 +528,16 @@ async function answerPermission(
 ): Promise<TellAnswer> {
 	if (request.subject.kind === "elicitation")
 		throw new Refusal(
-			`依頼 ${command.request} は ${requestKind(request)} で、マスターが DevHub で答えます。`,
+			`依頼 ${command.request} は ${requestKind(request.subject)} (${request.subject.server}) で、マスターが DevHub で答えます。`,
 		);
 	if (call.who() !== "leader")
 		throw new Refusal(
 			`依頼 ${command.request} は許可の確認です。ツールを実行してよいかはマスターが決めます。マスターが DevHub の上げたエスカレーションでボタンを押すと、DevHub がそのまま渡します。`,
 		);
-	const marks = permissionMarks(agent.id, request.id);
-	const answered = ports.orchestrator.escalations
-		.all()
-		.filter(
-			(one) =>
-				escalationState(one) === "answered" &&
-				// The person's own answer: one a turn gave for them
-				// (`escalation answer`) never passes a tool call.
-				one.answer?.by === undefined &&
-				one.condition?.kind === "permission" &&
-				one.condition.marks === marks,
-		)
-		.sort((a, b) => (b.answer?.at ?? 0) - (a.answer?.at ?? 0))[0];
+	const answered = promptAnswered(
+		ports.orchestrator.escalations.all(),
+		permissionMarks(agent.id, request.id),
+	);
 	if (answered === undefined)
 		throw new Refusal(
 			`${agent.name} の許可の確認 ${request.id} にマスターはまだ答えていません。そのままにしてください。待つ間 DevHub がマスターに上げます (メンバーのタスクで、その枠が埋まっていればそのための追跡タスクで)。マスターがボタンで答えれば DevHub がそのまま CLI に渡します。言葉で答えたときだけあなたに届くので、そのとき agent answer で渡してください。`,
@@ -575,14 +551,10 @@ async function answerPermission(
 		throw new Refusal(
 			`--option ${String(command.options[0])} は選択肢にありません: ${request.choices.map((one, index) => `${String(index + 1)}. ${one.label}`).join(", ")}。`,
 		);
-	const pressed = answered.answer?.option;
-	if (
-		pressed !== undefined &&
-		request.choices.some((one) => one.label === pressed) &&
-		choice.label !== pressed
-	)
+	const pressed = choiceAnswered(answered.answer, request.choices);
+	if (pressed !== undefined && choice !== pressed)
 		throw new Refusal(
-			`マスターは ${escalationRef(answered.id)} で「${pressed}」を選びました。「${choice.label}」ではなく、その選択 (--option ${String(request.choices.findIndex((one) => one.label === pressed) + 1)}) を渡してください。`,
+			`マスターは ${escalationRef(answered.id)} で「${pressed.label}」を選びました。「${choice.label}」ではなく、その選択 (--option ${String(request.choices.indexOf(pressed) + 1)}) を渡してください。`,
 		);
 	if (command.text !== undefined && !choice.takesText)
 		throw new Refusal(

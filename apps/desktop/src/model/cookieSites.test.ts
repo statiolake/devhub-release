@@ -5,39 +5,13 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  cookieSiteRows,
   importOffer,
   initiallyChecked,
   cookieRowKey,
   sensitiveKindOf,
-  siteOf,
 } from "./cookieSites.js";
-
-describe("the site a cookie belongs to", () => {
-  it("is the last two labels, without the leading dot", () => {
-    expect(siteOf(".github.com")).toBe("github.com");
-    expect(siteOf("api.GitHub.com")).toBe("github.com");
-    expect(siteOf("example.com")).toBe("example.com");
-  });
-
-  it("keeps three labels under a country's generic second level", () => {
-    expect(siteOf(".www.example.co.jp")).toBe("example.co.jp");
-    expect(siteOf("shop.example.com.au")).toBe("example.com.au");
-    // `io` is not generic: a two-letter label under it is a name.
-    expect(siteOf("app.ab.io")).toBe("ab.io");
-  });
-
-  it("keeps three labels under a host shared between people", () => {
-    expect(siteOf("someone.github.io")).toBe("someone.github.io");
-    expect(siteOf("a.b.vercel.app")).toBe("b.vercel.app");
-  });
-
-  it("leaves an address or a single label as it is", () => {
-    expect(siteOf("localhost")).toBe("localhost");
-    expect(siteOf("127.0.0.1")).toBe("127.0.0.1");
-    expect(siteOf("[::1]")).toBe("[::1]");
-  });
-});
+import { cookieSiteRows } from "./cookieSiteRows.js";
+import { siteOf } from "./site.js";
 
 describe("what starts unchecked", () => {
   it("names identity providers by the domain their session is on", () => {

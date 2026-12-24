@@ -111,7 +111,7 @@ import {
 	type KnownItem,
 } from "../../model/github.js";
 import { CARD_GONE_TYPES, CardGoneError } from "./cardGone.js";
-import { parseInterval } from "../../model/interval.js";
+import { settledInterval } from "../../model/interval.js";
 import { parseProjectRef } from "../../model/projectRef.js";
 import { clockTime } from "../../model/clockTime.js";
 import { type GraphQlError, saysRateLimit } from "../shell/githubGraphQl.js";
@@ -119,6 +119,7 @@ import type { RestAnswer } from "../shell/githubRest.js";
 import { GitHubFreshness, type FreshnessRound } from "./githubFreshness.js";
 import type { GitHubItemKeeper } from "../shell/githubItemKeeper.js";
 import type { PollPace } from "../shell/pollCadence.js";
+import type { SetTimer } from "./heldTimers.js";
 import type { WorkflowPlacementChange } from "../../model/projectWorkflow.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
 import {
@@ -139,6 +140,7 @@ import {
 import {
 	type GitHubAsk,
 	githubQuery,
+	linkedAlias,
 	reviewThreadsQuery,
 } from "./githubQuery.js";
 import { KnownItems } from "./knownItems.js";
@@ -202,7 +204,7 @@ export interface GitHubSourcePorts {
 	}>;
 	/** GraphQL's budget, as the last answer anybody's request got said it. */
 	readonly rate: () => GitHubRate | undefined;
-	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	readonly setTimer: SetTimer;
 	/**
 	 * GitHub's REST API, conditionally (`githubRest.ts`): with it, what moved
 	 * is found by REST (`githubFreshness.ts`) and read again at once, and a
@@ -806,7 +808,7 @@ export class GitHubItemSource {
 			// Definitive only when GitHub answered the card itself as nothing
 			// (null, not a node DevHub could not parse) with no error but "not
 			// found" or "forbidden"; anything else may pass.
-			const node = asRecord(answer.data)?.["l0"];
+			const node = asRecord(answer.data)?.[linkedAlias(0)];
 			const gone =
 				(node === null || node === undefined) &&
 				(answer.errors ?? []).every((one) =>
@@ -891,7 +893,7 @@ export class GitHubItemSource {
 	async tick(): Promise<void> {
 		if (this.#refreshing !== undefined) await this.#refreshing;
 		if (this.#mode !== "active" || this.#inFlight !== undefined) return;
-		const base = parseInterval(this.ports.settings().interval) ?? 90_000;
+		const base = settledInterval(this.ports.settings().interval);
 		// REST says nothing moved since the last pass began: the pass is not
 		// needed, until the floor says to read regardless.
 		const now = this.#now();

@@ -9,12 +9,13 @@ import {
 	OWNED,
 	type PageKind,
 	pageKindWords,
+	pageOfKind,
 	type PageRef,
 } from "../../model/pageKinds.js";
 import { laidAt, type PanePlace, pop } from "../../model/layoutTree.js";
 import { mintPageId } from "../../model/pageId.js";
 import { Refusal } from "../../model/refusal.js";
-import { pageKindKey, type PageKinds } from "./pageKinds.js";
+import type { PageKinds } from "./pageKinds.js";
 import { panesOf, type PagesRead } from "./panesRead.js";
 import type { FreshWhat, LaidOut, PaneWhat } from "./ports.js";
 import type { TreeLayoutHost } from "./treeLayout.js";
@@ -48,7 +49,7 @@ export class NewPages {
 
 	/** Whether the page is being made for a pane laid out already. */
 	beingMade(of: PageKind, page: string): boolean {
-		return this.#making.has(pageKindKey(of, page));
+		return this.#making.has(pageOfKind(of, page));
 	}
 
 	/**
@@ -56,13 +57,13 @@ export class NewPages {
 	 * here that nothing has drawn yet.
 	 */
 	async drawable(of: PageKind, page: string): Promise<boolean> {
-		await this.#making.get(pageKindKey(of, page));
-		return this.#madeHere.delete(pageKindKey(of, page));
+		await this.#making.get(pageOfKind(of, page));
+		return this.#madeHere.delete(pageOfKind(of, page));
 	}
 
 	/** The page ends: nothing draws it. */
 	ended(of: PageKind, page: string): void {
-		this.#madeHere.delete(pageKindKey(of, page));
+		this.#madeHere.delete(pageOfKind(of, page));
 	}
 
 	/**
@@ -180,7 +181,7 @@ export class NewPages {
 		// Before the pane is laid out: what draws it asks `made` at once.
 		let settle = (): void => undefined;
 		this.#making.set(
-			pageKindKey(what.of, id),
+			pageOfKind(what.of, id),
 			new Promise<void>((resolve) => {
 				settle = resolve;
 			}),
@@ -202,8 +203,8 @@ export class NewPages {
 			}
 			throw failure;
 		} finally {
-			this.#making.delete(pageKindKey(what.of, id));
-			if (there) this.#madeHere.add(pageKindKey(what.of, id));
+			this.#making.delete(pageOfKind(what.of, id));
+			if (there) this.#madeHere.add(pageOfKind(what.of, id));
 			settle();
 		}
 		return ref;

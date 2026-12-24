@@ -8,8 +8,11 @@
  * it.
  */
 
-import { isCanonicalUuid, type SessionId } from "../../../model/ids.js";
-import type { AgentProfile } from "../../../model/agentProfile.js";
+import { isCanonicalUuid } from "../../../model/ids.js";
+import {
+	type AgentProfile,
+	guiAgentKind,
+} from "../../../model/agentProfile.js";
 import { LIVE_DIRECTORY } from "../../runtime/machineHome.js";
 import { writeText } from "../../runtime/wholeText.js";
 import { writtenRecord } from "./hostLink.js";
@@ -22,14 +25,18 @@ import {
 	type SecretLocations,
 } from "../../secrets/secretLaunch.js";
 import { claudeStructuredCommand } from "./claude/argv.js";
-import { FORK_AT, isForkAt, markLine } from "./journalMarks.js";
-import { HOST_NAME, HOST_SCRIPT, SECRET_READER } from "./hostScript.js";
-import { PROCESS_START } from "../../terminal/processTree.js";
 import {
-	codexStructuredArgs,
-	OPENCODE_FORK_ARG,
-	withSession,
-} from "./sessionArgs.js";
+	HOST_FILE,
+	HOST_NAME,
+	HOST_SCRIPT,
+	SECRET_READER,
+} from "./hostScript.js";
+import { cursorAcpCommand } from "./acp/cursor.js";
+import { withCommandEnvironment } from "./codex/commandEnvironment.js";
+import { codexStructuredArgs } from "./codex/sessionArgs.js";
+import { opencodeAcpCommand } from "./opencode/launch.js";
+import { withSession } from "./sessionArgs.js";
+import { listsSessions } from "./sessionReading.js";
 
 /**
  * What an Agent id may look like to become a directory name.
@@ -127,8 +134,8 @@ export async function seedJournal(
 ): Promise<void> {
 	const now = Date.now();
 	const heads = {
-		out: lines.map((line) => `${line}\n`),
-		"in.log": own.map((line) => writtenRecord(line, 0, now)),
+		[HOST_FILE.out]: lines.map((line) => `${line}\n`),
+		[HOST_FILE.sent]: own.map((line) => writtenRecord(line, 0, now)),
 	};
 	for (const [name, head] of Object.entries(heads))
 		if (head.length > 0)
@@ -194,31 +201,27 @@ export function guiAgentCli(
 	const cli: AgentSessionCommand = {
 		file: profile.command,
 		args:
-			session === undefined ||
-			profile.kind === "cursor" ||
-			profile.kind === "acp"
+			session === undefined || !listsSessions(profile.kind)
 				? [...profile.args]
 				: withSession(profile.kind, profile.args, session),
 		env: { ...started.env },
 	};
-	switch (profile.kind) {
+	switch (guiAgentKind(profile.kind)) {
 		case "claude":
 			return claudeStructuredCommand(
 				cli,
 				profile.bare === true,
 				profile.devhubCli,
 			);
-		case "codex":
-			return { ...cli, args: codexStructuredArgs(cli.args).args };
+		case "codex": {
+			const codex = { ...cli, args: codexStructuredArgs(cli.args).args };
+			// A bare one is given nothing of DevHub's.
+			return profile.bare === true ? codex : withCommandEnvironment(codex);
+		}
 		case "opencode":
 			return opencodeAcpCommand(cli);
 		case "cursor":
-			// `cursor-agent [root options] acp`: the profile's arguments are
-			// the root command's (`-e`), so they come before `acp`. A key is
-			// not one of them: it is `CURSOR_API_KEY` from the profile's
-			// `secret_env`, read by the launch script, never an argument.
-			// A restart starts a new session: DevHub resumes none of Cursor's.
-			return { ...cli, args: [...cli.args, "acp"] };
+			return cursorAcpCommand(cli);
 		case "acp":
 			// Any other ACP agent: the profile's command and arguments are the
 			// whole of how it is started on stdio (`agy acp`), and DevHub adds
@@ -226,112 +229,5 @@ export function guiAgentCli(
 			// from the profile's `secret_env`, read by the launch script. The
 			// session is named in the handshake, never on the command line.
 			return cli;
-		default:
-			throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);
 	}
 }
-
-/**
- * `opencode acp` for a GUI Agent: the Agent Client Protocol on stdio, the
- * profile's own arguments after it, for `acp`'s options (`--pure`,
- * `--log-level`). `acp` takes no session: a launch's `--session` is taken
- * out here and named in the handshake by the adapter (`resumedSession`).
- *
- * A rewind's cut (`OPENCODE_FORK_ARG <session> <cut>`, `FORK_AT`) is
- * carried out first, by `OPENCODE_FORK_SCRIPT`, which then runs `acp`.
- */
-function opencodeAcpCommand(cli: AgentSessionCommand): AgentSessionCommand {
-	const at = cli.args.indexOf(OPENCODE_FORK_ARG);
-	const fork = at < 0 ? undefined : cli.args.slice(at + 1, at + 3);
-	const args = withSession("opencode", cli.args, []);
-	if (fork === undefined) return { ...cli, args: ["acp", ...args] };
-	const [session, message] = fork;
-	if (
-		session === undefined ||
-		message === undefined ||
-		!/^ses_[A-Za-z0-9]+$/u.test(session) ||
-		!isForkAt(message)
-	) {
-		throw new Error(
-			`${JSON.stringify(fork)} is not an OpenCode session and message to cut it at`,
-		);
-	}
-	return {
-		file: "/bin/sh",
-		args: [
-			"-c",
-			OPENCODE_FORK_SCRIPT,
-			"devhub-opencode-fork",
-			cli.file,
-			session,
-			message,
-			...args,
-		],
-		env: cli.env,
-	};
-}
-
-/**
- * The cut of an OpenCode rewind, before `opencode acp` starts: `$1` is the
- * CLI, `$2` the session, `$3` the message the conversation is cut before —
- * named itself or by a reply to it (`FORK_AT`), whose `parentID` is it. The
- * rest are `acp`'s own arguments.
- *
- * ACP has no request that takes turns back, so this asks OpenCode's own
- * server (`opencode serve`, documented, on loopback, with a password of its
- * own that is never in an argv) to fork the session at that message
- * (`POST /session/<id>/fork` with `messageID`: everything before it is
- * copied into a new session). It prints one line of DevHub's own — the new
- * session (`devhub_forked`), or why there is none (`devhub_fork_failed`) —
- * and runs `opencode acp`, which the adapter has go on with the new session,
- * or the old one when the cut failed. The session cut is not changed.
- */
-export const OPENCODE_FORK_SCRIPT = `oc=$1 session=$2 at=$3
-shift 3
-${PROCESS_START}
-reason= server= log= pw=
-command -v curl >/dev/null 2>&1 || reason="there is no curl on this machine to ask OpenCode's server with"
-if [ -z "$reason" ]; then
-	pw=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')
-	log=$(mktemp) || reason="mktemp failed"
-fi
-if [ -z "$reason" ]; then
-	OPENCODE_SERVER_PASSWORD=$pw "$oc" serve --port 0 --hostname 127.0.0.1 >"$log" 2>&1 </dev/null &
-	server=$!
-	ss=$(started "$server")
-	url= i=0
-	while [ "$i" -lt 300 ]; do
-		url=$(sed -n 's/.*listening on \\(http:[^ ]*\\).*/\\1/p' "$log" | head -n 1)
-		[ -n "$url" ] && break
-		same "$server" "$ss" || break
-		sleep 0.1
-		i=$((i + 1))
-	done
-	[ -n "$url" ] || reason="opencode serve did not start"
-fi
-ask() { printf 'user = "opencode:%s"\n' "$pw" | curl -fsS -K - "$@" 2>/dev/null; }
-if [ -z "$reason" ]; then
-	case $at in
-	${FORK_AT.user}*) message=\${at#${FORK_AT.user}} ;;
-	*)
-		message=$(ask "$url/session/$session/message/\${at#${FORK_AT.reply}}" | grep -o '"parentID":"msg_[A-Za-z0-9]*"' | head -n 1 | cut -d'"' -f4)
-		[ -n "$message" ] || reason="OpenCode did not say which message of the session the reply answered"
-		;;
-	esac
-fi
-if [ -z "$reason" ]; then
-	forked=$(ask -X POST -H 'content-type: application/json' -d "{\\"messageID\\":\\"$message\\"}" "$url/session/$session/fork" | grep -o '"id":"ses_[A-Za-z0-9]*"' | head -n 1 | cut -d'"' -f4)
-	[ -n "$forked" ] || reason="OpenCode did not fork the session"
-fi
-if [ -n "$server" ]; then
-	same "$server" "$ss" && kill "$server" 2>/dev/null
-	wait "$server" 2>/dev/null
-fi
-[ -n "$log" ] && rm -f "$log"
-if [ -n "$reason" ]; then
-	printf '${markLine({ type: "devhub_fork_failed", reason: "%s" })}\n' "$reason"
-else
-	printf '${markLine({ type: "devhub_forked", session: "%s" as SessionId })}\n' "$forked"
-fi
-exec "$oc" acp "$@"
-`;

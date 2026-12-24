@@ -6,7 +6,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { agentId, sessionId } from "../../model/ids.js";
 import {
@@ -14,6 +14,8 @@ import {
 	removeScratchDir,
 } from "../../model/scratch.testKit.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
+import type { UserIntent } from "../../model/intents.js";
+import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { toDomainProfile } from "./domainProfile.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
@@ -29,7 +31,9 @@ afterEach(() => {
 	removeScratchDir(stateFolder);
 });
 
-function world() {
+function world(
+	dispatch: (intent: UserIntent) => Promise<unknown> = async () => undefined,
+) {
 	const model = scratchModel();
 	const profile = {
 		id: "claude",
@@ -46,16 +50,16 @@ function world() {
 		toDomainProfile(profile),
 	);
 	const said: BoardNotice[] = [];
-	const restoreSessionMeta = vi.fn();
 	const keeper = wireSessionMeta({
-		stateFolder,
+		file: SessionMetaFile.load(join(stateFolder, "session-meta.json")),
 		model: () => model,
 		openSessions: { now: async () => sessionId("session-1") },
-		names: { restoreSessionMeta },
 		profiles: { configured: () => profile },
 		notices: noticesInto(said),
+		dispatch,
+		agentCalled: () => "Claude",
 	});
-	return { model, said, restoreSessionMeta, keeper };
+	return { model, said, keeper };
 }
 
 describe("the metadata of the sessions", () => {
@@ -78,5 +82,49 @@ describe("the metadata of the sessions", () => {
 		const { said, keeper } = world();
 		expect(keeper.index.records).toEqual([]);
 		expect(said).toHaveLength(1);
+	});
+});
+
+describe("what a session was known by", () => {
+	/** The Agent gone on with a session of all three; each intent as `answer` answers it. */
+	async function givenBack(answer: (intent: UserIntent) => Promise<unknown>) {
+		const tried: UserIntent[] = [];
+		const { model, said, keeper } = world((intent) => {
+			tried.push(intent);
+			return answer(intent);
+		});
+		keeper.index.remember(
+			"claude",
+			sessionId("session-1"),
+			{ role: "a" },
+			{ name: "review", named: true },
+			true,
+		);
+		keeper.resumedIn(model.agent(AGENT)!, sessionId("session-1"));
+		// After the save: each is an intent of its own.
+		expect(tried).toEqual([]);
+		await new Promise((settle) => setTimeout(settle, 0));
+		return { tried, said };
+	}
+
+	it("is given back to the Agent, each after the save", async () => {
+		const { tried, said } = await givenBack(async () => undefined);
+		expect(tried).toEqual([
+			{ type: "rename_agent", agentId: AGENT, name: "review" },
+			{ type: "set_agent_managed", agentId: AGENT, managed: true },
+			{ type: "set_agent_meta", agentId: AGENT, key: "role", value: "a" },
+		]);
+		expect(said).toEqual([]);
+	});
+
+	it("is said where it could not be, and the rest is given back all the same", async () => {
+		const { tried, said } = await givenBack(async (intent) => {
+			if (intent.type !== "set_agent_meta") throw new Error("refused");
+		});
+		expect(tried).toHaveLength(3);
+		expect(said.map((one) => [one.summary, one.technical])).toEqual([
+			[expect.stringContaining("セッション名 review を戻す処理"), "refused"],
+			[expect.stringContaining("Orchestrator の管理下に戻す処理"), "refused"],
+		]);
 	});
 });

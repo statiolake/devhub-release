@@ -18,8 +18,8 @@
  *   answered with a default.
  *
  * What the phone asks does what the desktop does (`ipc/phone.ts`). A call
- * whose effect is drawn on the desktop — a sheet, a native dialog, a file in
- * the Editor — runs there, and the page says so (`PhoneUi.say`); a
+ * whose effect is drawn on the desktop — a native dialog, a file in the
+ * Editor — runs there, and the page says so (`PhoneUi.say`); a
  * file a link names is shown first, with the choice to open it there.
  */
 
@@ -40,7 +40,12 @@ import {
 } from "../ipc/appShell";
 import { AGENT_ACTION_CALLS } from "../ipc/agentActions";
 import type { Bridge, Family, PhonePart } from "../ipc/calls";
-import { type AgentsBridge, type SidebarBridge } from "../ipc/contract";
+import type {
+  AgentsBridge,
+  PickerBridge,
+  ShellBridge,
+  SidebarBridge,
+} from "../ipc/contract";
 import {
   PHONE_CONVERSATION_CALLS,
   PHONE_EDIT_CALLS,
@@ -51,10 +56,14 @@ import { DRAFT_CALLS } from "../ipc/drafts";
 import { ESCALATION_EMBED_CALLS } from "../ipc/escalationEmbeds";
 import { LINK_CALLS } from "../ipc/links";
 import type { ContextMenu } from "../ipc/contextMenu";
-import { MODAL_CALLS } from "../ipc/modals";
 import { ORCHESTRATOR_CALLS } from "../ipc/orchestrator";
 import { ORCHESTRATOR_BOARD_CALLS } from "../ipc/orchestratorBoard";
 import { PAGE_CALLS } from "../ipc/page";
+import { PICKER_CALLS } from "../ipc/picker";
+import {
+  WORKSPACE_OPENING_CALLS,
+  type WorkspacePickerEvent,
+} from "../ipc/workspaceOpening";
 import type { PHONE_FAMILIES, PhoneCall } from "../ipc/phone";
 import { REPOSITORY_STATUS_CALLS } from "../ipc/repositoryStatus";
 import { ROW_CALLS } from "../ipc/rows";
@@ -70,13 +79,29 @@ import type { Transport } from "./calls";
 import { followConversations } from "./conversations";
 import { inTurn } from "../model/inTurn";
 import type { PushStream } from "./link";
+import { Listeners } from "../model/listeners";
+import type { PhoneModals } from "./phoneModals";
 import { routePath, type Route, type Router } from "./router";
 import { draftHere } from "../shell/draftBook";
 import { keptDrafts } from "./unsent";
 import { Refusal } from "../model/refusal";
 
 /** Everything the panes on the phone read. */
-export type WebBridge = SidebarBridge & AgentsBridge;
+export type WebBridge = SidebarBridge &
+  AgentsBridge &
+  Omit<
+    PickerBridge,
+    // Of sheets the phone never opens, or absent from those it does.
+    | "answerTrust"
+    | "answerCookieImport"
+    | "chooseWorkspaceFolder"
+    | "listWorkspaceFiles"
+    | "onWorkspaceFiles"
+    | "stopWorkspaceFiles"
+    | "previewColorTheme"
+  > &
+  // The document's Model hears it beside the sheets (`windowLayout`).
+  Pick<ShellBridge, "onWindowArrangement">;
 
 /** What the page draws for the bridge: its menus, and what it says about the desktop. */
 export interface PhoneUi {
@@ -133,8 +158,10 @@ export function createWebBridge(options: {
   /** A failure the page raised: drawn by the page's own failure area. */
   readonly raiseFailure: (error: AppErrorWire) => void;
   readonly ui: PhoneUi;
+  /** The sheets open on the page. */
+  readonly modals: PhoneModals;
 }): WebBridge {
-  const { transport, stream, router, ui } = options;
+  const { transport, stream, router, ui, modals } = options;
   /** A call whose effect is drawn on the desktop: run there, and said on the phone. */
   const onDesktop = async <T>(
     message: string,
@@ -204,11 +231,12 @@ export function createWebBridge(options: {
   const projection = ofDevHub(PROJECTION_CALLS);
   const intents = ofDevHub(PHONE_INTENT_CALLS);
   const links = ofDevHub(LINK_CALLS);
-  const modals = ofDevHub(MODAL_CALLS);
   const orchestrator = ofDevHub(ORCHESTRATOR_CALLS);
   const own = ofDevHub(PHONE_PAGE_CALLS);
   const repositories = ofDevHub(REPOSITORY_STATUS_CALLS);
   const rows = ofDevHub(ROW_CALLS);
+  const picker = ofDevHub(PICKER_CALLS);
+  const opening = ofDevHub(WORKSPACE_OPENING_CALLS);
   const slides = ofDevHub(SLIDE_CALLS);
 
   /** The newest snapshot, as DevHub said it: where the phone is stands beside it (`here.ts`). */
@@ -281,6 +309,22 @@ export function createWebBridge(options: {
     }
   };
 
+  /**
+   * What starts an Agent: the phone goes to it, as the window does. DevHub
+   * selects the one it started, so that is the one its answer selects.
+   */
+  const toItsAgent = async (
+    asked: Promise<AppOutcomeWire>,
+  ): Promise<AppOutcomeWire> => {
+    const outcome = await asked;
+    const { context } = outcome.snapshot.selection;
+    if (context.kind === "agent")
+      router.navigate({ kind: "agent", agentId: context.agentId });
+    return outcome;
+  };
+  /** Who hears of the workspace picker's search. */
+  const finding = new Listeners<(event: WorkspacePickerEvent) => void>();
+
   const asked = ofDevHub(PHONE_CONVERSATION_CALLS);
   const askedDrafts = ofDevHub(DRAFT_CALLS);
   /** The Agents whose field was given a draft: one, on a phone. */
@@ -334,7 +378,7 @@ export function createWebBridge(options: {
           ? agentById(last, of.agentId)
           : undefined;
       ui.say(
-        `${agent?.name ?? ("agentId" in of ? "エージェント" : "オーケストレーター")}への下書きはデスクトップで書き換えられていたので、そちらを残しました。ここで書いた文はこのスマートフォンの入力欄だけにあり、そのまま送れます。`,
+        `${agent?.name ?? ("agentId" in of ? "エージェント" : "Orchestrator ")}への下書きはデスクトップで書き換えられていたので、そちらを残しました。ここで書いた文はこのスマートフォンの入力欄だけにあり、そのまま送れます。`,
         only,
       );
     }
@@ -524,7 +568,10 @@ export function createWebBridge(options: {
     onSnapshot: projection.onSnapshot,
     onPromptCaches: never,
     dispatch: async (intent) => {
-      return select(intent) ?? (await intents.dispatch(intent));
+      const selected = select(intent);
+      if (selected !== undefined) return selected;
+      const answered = intents.dispatch(intent);
+      return intent.type === "create_agent" ? toItsAgent(answered) : answered;
     },
 
     ...ofDevHub(APPEARANCE_CALLS),
@@ -613,18 +660,37 @@ export function createWebBridge(options: {
     // A row's menu, drawn on the page (a long press opens it: `longPress.ts`).
     showContextMenu: (request) => ui.menu(request),
 
-    // Sheets and dialogs are the window's: shown on the desktop.
-    openModal: (request) =>
-      onDesktop(
-        "デスクトップの DevHub で開きました。",
-        modals.openModal(request),
-      ),
-    // A worktree with work in it is asked about on the desktop.
-    closeWorkspace: (workspaceId) =>
-      onDesktop(
-        "デスクトップの DevHub でワークスペースを閉じます: 失われる作業があれば、そちらで確認します。",
-        rows.closeWorkspace(workspaceId),
-      ),
+    // The sheets are the window's own, open on this page (`phoneModals.ts`);
+    // what DevHub has to ask first comes with its answer (`Calls.onAsked`).
+    openModal: (request) => Promise.resolve(modals.open(request)),
+    closeModal: (id) => Promise.resolve(modals.close(id)),
+    onModals: modals.listen,
+    onWindowArrangement: never,
+    closeWorkspace: rows.closeWorkspace,
+    ...picker,
+    resumeSessionElsewhere: (request) =>
+      toItsAgent(picker.resumeSessionElsewhere(request)),
+    ...opening,
+    selectWorkspacePicker: (...given) =>
+      toItsAgent(opening.selectWorkspacePicker(...given)),
+    openBranchWorkspace: (...given) =>
+      toItsAgent(opening.openBranchWorkspace(...given)),
+    createProject: (...given) => toItsAgent(opening.createProject(...given)),
+    cloneProject: (...given) => toItsAgent(opening.cloneProject(...given)),
+    openSshWorkspace: (...given) =>
+      toItsAgent(opening.openSshWorkspace(...given)),
+    assignIssue: (request) => toItsAgent(opening.assignIssue(request)),
+    // The whole of a search in one answer, said on as the window hears it.
+    startWorkspacePicker: async (query) => {
+      const events = await own.findWorkspaces(query);
+      for (const event of events) finding.tell(event);
+      return events[0]?.operationId ?? "";
+    },
+    // A search nobody waits for ends by itself, or with the next.
+    cancelWorkspacePicker: () => Promise.resolve(),
+    onWorkspacePicker: (listener) => finding.add(listener),
+    // They are of the desktop's selection, which is not where the phone is.
+    listSelectionBranches: () => Promise.resolve(undefined),
     openCliInTerminal: (agentId) =>
       onDesktop(
         "エージェントの CLI のターミナルはデスクトップの DevHub に開きます。",
@@ -635,13 +701,13 @@ export function createWebBridge(options: {
         "コンテナはデスクトップの DevHub で選びます。",
         rows.attachContainer(workspaceId),
       ),
-    // A press's command: only the phone's run (`model/phoneCommands.ts`);
-    // one drawn on the desktop says so.
+    // A press's command: only the phone's run (`model/phoneCommands.ts`); a
+    // sheet is this page's to open.
     runCommandLine: async (line) => {
-      const answer = await own.runCommandLine(line);
-      if (answer === null && phoneCommandOf(line)?.onDesktop === true)
-        ui.say("デスクトップの DevHub で開きました。");
-      return answer;
+      const opens = phoneCommandOf(line)?.opens;
+      if (opens === undefined) return own.runCommandLine(line);
+      modals.open({ kind: opens });
+      return null;
     },
     // The person's own words are asked about, in a dialog on the desktop.
     dropOrchestratorFork: (key) =>

@@ -121,6 +121,20 @@ export function canKeepOut(
 }
 
 /**
+ * Whether a Codex started from `profile` may open its thread on another
+ * sandbox than workspace-write: only one opened on that says what it gives.
+ */
+export function startsOffWorkspace(
+	profile: Pick<StartProfile, "kind" | "args" | "bare">,
+): boolean {
+	return (
+		profile.kind === "codex" &&
+		(profile.bare === true ||
+			overrideValue(profile.args, SANDBOX_MODE) !== "workspace-write")
+	);
+}
+
+/**
  * `args` starting Codex with `WORKSPACE_PROFILE`, `keepOut` read-only in it,
  * and on it from the first where they name the sandbox it stands for: Codex
  * takes a turn of its own (a goal's) before DevHub starts one.

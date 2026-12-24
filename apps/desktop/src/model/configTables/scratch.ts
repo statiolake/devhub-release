@@ -15,8 +15,7 @@ export const SCRATCH = {
           scratchDailyProblem(value) === undefined
             ? undefined
             : { code: "invalid_scratch_daily" },
-        means: "今日の Scratch のフォルダ。",
-        typeNote: "（パス。日付の印 YYYY MM DD 入り）",
+        means: "今日の Scratch のフォルダのパス。",
         example: "~/scratch/YYYY-MM-DD",
         machine: true,
         row: {

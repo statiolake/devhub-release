@@ -17,7 +17,7 @@ import {
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
 import { NOTIFICATION_DEBOUNCE_MS } from "./agentNotifications.js";
-import { EMPTY_BOARD } from "../../ipc/orchestratorBoard.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
 let supported = true;
 let shown: { readonly options: unknown; emit(event: string): boolean }[] = [];
@@ -67,7 +67,8 @@ function world() {
 			>,
 		model: () => model,
 		directOf: () => false,
-		orchestrator: () => ({ board: { wire: () => EMPTY_BOARD } }),
+		tasks: () =>
+			fakeOf<ReturnType<SystemNotificationsPorts["tasks"]>>("TaskStore", {}),
 		notices: quietNotices(),
 		dispatchOwn: () => went.push("dispatched"),
 		openDevhubUrl: async (url) => {

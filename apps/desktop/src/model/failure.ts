@@ -7,6 +7,7 @@
  * `docs/window-and-pages.md`, "Whose words a failure is".
  */
 
+import { cutTo } from "./cutText.js";
 import { scrubCredentials, scrubSecrets } from "./secretShapes.js";
 import type {
   AppErrorActionWire,
@@ -87,7 +88,7 @@ export function errorWireAt(
  * mends it at its end.
  */
 export function truncateDetail(detail: string): string {
-  return detail.length <= 4096 ? detail : `${detail.slice(0, 4096)}…`;
+  return cutTo(detail, 4096);
 }
 
 /**
@@ -402,18 +403,21 @@ export function plainReason(said: string): string {
   return FILE_SYSTEM_WORDS.find(([pattern]) => pattern.test(said))?.[1] ?? said;
 }
 
+const NOT_PERMITTED =
+  /EACCES|EPERM|Permission denied|Operation not permitted/iu;
+const NO_SPACE = /ENOSPC|No space left on device/iu;
+const READ_ONLY = /EROFS|Read-only file system/iu;
+const OVER_QUOTA = /EDQUOT|Disk quota exceeded/iu;
+
 const FILE_SYSTEM_WORDS: readonly (readonly [RegExp, string])[] = [
-  [
-    /EACCES|EPERM|Permission denied|Operation not permitted/u,
-    "権限がありません",
-  ],
-  [/ENOSPC|No space left on device/u, "ディスクに空きがありません"],
-  [/EROFS|Read-only file system/u, "読み取り専用のファイルシステムです"],
+  [NOT_PERMITTED, "権限がありません"],
+  [NO_SPACE, "ディスクに空きがありません"],
+  [READ_ONLY, "読み取り専用のファイルシステムです"],
   [/EISDIR|Is a directory/u, "フォルダです"],
   [/ENOTDIR|Not a directory/u, "途中のパスがフォルダではありません"],
   [/ENOENT|No such file or directory/u, "ファイルかフォルダがありません"],
   [/EEXIST|File exists/u, "すでにあります"],
-  [/EDQUOT|Disk quota exceeded/u, "使えるディスクの量（quota）を超えます"],
+  [OVER_QUOTA, "使えるディスクの量（quota）を超えます"],
   [/EFBIG|File too large/u, "この場所に置けるファイルの大きさを超えます"],
   [/ETXTBSY|Text file busy/u, "実行中のプログラムのファイルです"],
   [/ENOTEMPTY|Directory not empty/u, "フォルダが空ではありません"],
@@ -439,9 +443,9 @@ const FILE_SYSTEM_WORDS: readonly (readonly [RegExp, string])[] = [
  * file and its folder, as the sentence names them.
  */
 export function writeAdvice(said: string, where: string): string {
-  if (/ENOSPC|No space left|EDQUOT|quota exceeded/u.test(said))
+  if (NO_SPACE.test(said) || OVER_QUOTA.test(said))
     return "ディスクの空きを増やしてください。";
-  if (/EACCES|EPERM|EROFS|[Pp]ermission|not permitted|Read-only/u.test(said))
+  if (NOT_PERMITTED.test(said) || READ_ONLY.test(said))
     return `${where}に書き込めるようにしてください。`;
   return "";
 }

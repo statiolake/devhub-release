@@ -45,6 +45,7 @@ import type {
   TrustUnitWire,
   UntrustedFolderWire,
 } from "../ipc/trust";
+import { identityTarget } from "../model/mcpIdentityWords";
 import { coveringParents, unitPath } from "../model/trustUnits";
 import {
   FOLDER_TRUST_COVERS,
@@ -52,7 +53,6 @@ import {
 } from "../model/settingsProblems";
 import {
   identityFacts,
-  identityTarget,
   shortHash,
   unitFacts,
   unitKind,

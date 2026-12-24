@@ -14,9 +14,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LocalRuntime } from "../../runtime/local.js";
 import { charterFor } from "../../orchestrator/orchestratorCharter.js";
+import { devhubLine } from "./devhubLines.js";
 import {
 	ENDING_SCRIPT,
-	OVER_LINE,
 	OVER_SCRIPT,
 	STREAM_NAME,
 	STREAM_SCRIPT,
@@ -83,7 +83,7 @@ describe("the ending of a host", () => {
 
 describe("saying that a host is over", () => {
 	it.each([
-		["known", "gone", `${OVER_LINE}}\n`],
+		["known", "gone", `${devhubLine({ type: "devhub_over" })}\n`],
 		["running", "alive", '{"before":"it"}\n'],
 	])("reads its line when the answer is %s", (answer, host, journal) => {
 		const root = mkdtempSync(

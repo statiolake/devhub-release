@@ -22,7 +22,10 @@
  */
 
 import { programSaid } from "../../../../model/programSaid.js";
-import type { AsideOutcome } from "../../../../model/aside.js";
+import {
+	ASIDE_TIMEOUT_MS,
+	type AsideOutcome,
+} from "../../../../model/aside.js";
 import { creditRefusal } from "../../../../model/providerWords.js";
 import { withArgument, withModel } from "../../../../model/agentModel.js";
 import { inlineSettings } from "../../../../model/commandAsk.js";
@@ -33,9 +36,74 @@ import {
 	claudeCounts,
 	emptyCounts,
 } from "../../../../model/tokenTranscripts.js";
+import type { ExecLimits } from "../../../runtime/runtime.js";
+import { withSecretReader } from "../../../secrets/secretLaunch.js";
+import { OperationDeadline } from "../../../terminal/command.js";
+import { CancellationToken } from "../../../terminal/ports.js";
 import type { AsideRan } from "../../claudeBilling.js";
-import { ASIDE_EMPTY, ASIDE_NEEDS_TOOLS, type AsideFork } from "../aside.js";
+import {
+	ASIDE_EMPTY,
+	ASIDE_NEEDS_TOOLS,
+	type AsideFork,
+	type ForkPorts,
+} from "../aside.js";
 import { messagesOf, type OneShotExit } from "../bare.js";
+import { resultOf } from "./decode.js";
+import { userMessage } from "./userMessage.js";
+
+/**
+ * The most it writes: its answer comes again and again as it grows, and last.
+ * Past it the end is lost, so it is a failure.
+ */
+const OUTPUT: ExecLimits = {
+	stdoutBytes: 32 * 1024 * 1024,
+	stderrBytes: 1024 * 1024,
+	overflow: {
+		kind: "fail",
+		failure: () =>
+			new Refusal(
+				"the fork that answers a side question wrote more than DevHub reads",
+				"答えが長すぎて受け取れませんでした。質問を絞って、もう一度聞いてください。",
+			),
+	},
+};
+
+/** Forks the session, asks, and ends the fork (`AsidePorts.fork`). */
+export async function claudeAside(
+	{ session, message, ...runsOn }: AsideFork,
+	{ runtime, cwd, composed }: ForkPorts,
+): Promise<AsideOutcome> {
+	const own = await runtime.environment();
+	const { cli, ended } = await composed(session, (args) =>
+		claudeAsideArgs(args, runsOn),
+	);
+	// What it wrote up to a run that was stopped says what that used.
+	const heard: Buffer[] = [];
+	let written: Buffer | undefined;
+	try {
+		const { stdout, stderr, code, signal } = await runtime.exec({
+			argv: withSecretReader([cli.file, ...cli.args], cli.secrets ?? {}),
+			cwd,
+			env: { ...own, ...cli.env },
+			stdin: Buffer.from(claudeAsideInput(message)),
+			deadline: OperationDeadline.in(ASIDE_TIMEOUT_MS),
+			cancel: new CancellationToken(),
+			limits: OUTPUT,
+			onOutput: (chunk) => heard.push(chunk),
+		});
+		written = stdout;
+		return claudeAsideOutcome({
+			stdout: stdout.toString("utf8"),
+			stderr: stderr.toString("utf8"),
+			code,
+			signal,
+		});
+	} finally {
+		await ended(
+			claudeAsideRan((written ?? Buffer.concat(heard)).toString("utf8")),
+		);
+	}
+}
 
 /** What the hook says to the model of a call it blocks, and with what it blocks it. */
 const REFUSE_TOOL =
@@ -85,11 +153,7 @@ export function claudeAsideArgs(
 
 /** Its stdin, whole: the one message. */
 export function claudeAsideInput(message: string): string {
-	return `${JSON.stringify({
-		type: "user",
-		message: { role: "user", content: [{ type: "text", text: message }] },
-		parent_tool_use_id: null,
-	})}\n`;
+	return `${JSON.stringify(userMessage([{ type: "text", text: message }]))}\n`;
 }
 
 /**
@@ -109,9 +173,7 @@ export function claudeAsideUse(
 		.map((message) => record(message["message"]))
 		.filter((message) => message?.["model"] !== SYNTHETIC_MODEL)
 		.at(-1);
-	const result = messages
-		.filter((message) => message["type"] === "result")
-		.at(-1);
+	const result = resultOf(messages)?.raw;
 	for (const said of [result, answer]) {
 		const usage = record(said?.["usage"]);
 		if (usage === undefined) continue;
@@ -167,30 +229,21 @@ const SAID_MAX = 400;
 
 /** What came of it, read off its output: Claude Code's message of type `result`. */
 export function claudeAsideOutcome(exit: OneShotExit): AsideOutcome {
-	const result = messagesOf(exit.stdout)
-		.filter((message) => message["type"] === "result")
-		.at(-1);
-	if (result?.["subtype"] === "error_max_turns")
+	const result = resultOf(messagesOf(exit.stdout));
+	if (result?.subtype === "error_max_turns")
 		return { kind: "failed", reason: ASIDE_NEEDS_TOOLS };
 	if (claudeAsideRan(exit.stdout).creditRefused)
 		return { kind: "failed", reason: NO_CREDIT };
-	const text =
-		typeof result?.["result"] === "string" ? result["result"].trim() : "";
-	if (result === undefined || result["is_error"] === true) {
-		const errors = Array.isArray(result?.["errors"])
-			? (result["errors"] as unknown[])
-			: [];
-		const said = programSaid(
-			[text, ...errors.filter((each) => typeof each === "string")]
-				.filter((each) => each !== "")
-				.join(" ") || exit.stderr,
-		).slice(-SAID_MAX);
+	if (result === undefined || result.isError) {
+		const said = programSaid(result?.words.join(" ") || exit.stderr).slice(
+			-SAID_MAX,
+		);
 		return {
 			kind: "failed",
 			reason: `Claude Code が答えずに終わりました${said === "" ? "。もう一度聞いてください。" : `（CLI: ${said}）。`}`,
 		};
 	}
-	return text === ""
+	return result.text === ""
 		? { kind: "failed", reason: ASIDE_EMPTY }
-		: { kind: "answered", answer: text };
+		: { kind: "answered", answer: result.text };
 }

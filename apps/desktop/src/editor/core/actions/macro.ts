@@ -12,7 +12,7 @@
  * a macro runs are not recorded again.
  */
 
-import { keysOfText } from "../keys";
+import { keysOfText, textOfKeys } from "../keys";
 import { valueText } from "../registers";
 import { vimError } from "../../../model/vimErrors";
 import { failureText } from "../../../model/failure";
@@ -103,7 +103,7 @@ export const record = defineAction({
     const register = ctx.recording;
     if (register !== undefined) {
       const keys = ctx.stopRecording();
-      const text = keys.map((k) => (k === "<" ? "<lt>" : k)).join("");
+      const text = textOfKeys(keys);
       ctx.registers.yank(register, {
         type: "char",
         values: [text.split("\n")],

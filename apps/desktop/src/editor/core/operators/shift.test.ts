@@ -22,6 +22,15 @@ const vim = (
   mode?: Mode,
 ) => harness(text, { entries: [down], options, mode });
 
+describe("editor.start_of_line", () => {
+  it("leaves the cursor at the first non-blank after > < and =", () => {
+    const on = { "editor.start_of_line": true };
+    vim("a|bc", on).keys(">>").is("    |abc");
+    vim("        ab|c", on).keys("<lt><lt>").is("    |abc");
+    vim("  x\nab|c", on).keys("==").is("  x\n  |abc");
+  });
+});
+
 describe("> and <", () => {
   it("shifts by editor.indent_width, the text moving under the cursor", () => {
     vim("|a\nb", { "editor.insert_spaces": false }).keys(">>").is("|\ta\nb");
@@ -84,20 +93,20 @@ describe("> and <", () => {
 
 describe("=", () => {
   it("keeps the previous line's indent, the first line of the file gets none", () => {
-    vim("  a\n|b\n    c").keys("==").is("  a\n  |b\n    c");
+    vim("  a\n|b\n    c").keys("==").is("  a\n|  b\n    c");
     vim("  |a").keys("==").is("|a");
   });
 
   it("a run of lines takes the indent above it; blank lines are emptied", () => {
-    vim("  x\n|a\n\n    b\n   c").keys("4==").is("  x\n  |a\n\n  b\n  c");
+    vim("  x\n|a\n\n    b\n   c").keys("4==").is("  x\n|  a\n\n  b\n  c");
   });
 
-  it("the cursor goes to the first non-blank", () => {
-    vim("  x\nabc|d").keys("==").is("  x\n  |abcd");
+  it("the cursor keeps its column on the first line", () => {
+    vim("  x\nabc|d").keys("==").is("  x\n  a|bcd");
   });
 
   it("at every cursor", () => {
-    vim("  x\n|a\n  y\n|b").keys("==").is("  x\n  |a\n  y\n  |b");
+    vim("  x\n|a\n  y\n|b").keys("==").is("  x\n|  a\n  y\n|  b");
   });
 });
 

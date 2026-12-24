@@ -14,11 +14,7 @@ import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
 import { EmbedSourceContext } from "./embedContext";
 import type { PreviewProps } from "./Preview";
-import { headerLanguage, PreviewFigure } from "./PreviewFigure";
-
-export const MARKDOWN_MENU = [
-  { id: "copy-source", label: "ソースをコピー" },
-] as const;
+import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
 
 /**
  * The drawn document as HTML for another application: what it reads, without
@@ -65,7 +61,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       copy={<CopyButton copy={copy} label="Markdown をコピー" />}
       menu={[
         {
-          ...MARKDOWN_MENU[0],
+          ...COPY_SOURCE,
           run: () => writeClipboard(code),
         },
       ]}

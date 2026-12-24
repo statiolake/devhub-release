@@ -22,6 +22,29 @@ export function machineScript(
 	return ["/bin/sh", "-c", script, name, ...args];
 }
 
+/** What `stat` says of a file: in GNU's and busybox's spelling, and in BSD's. */
+const STAT = {
+	/** Epoch seconds. */
+	mtime: ["%Y", "%m"],
+	size: ["%s", "%z"],
+	path: ["%n", "%N"],
+} as const;
+
+/**
+ * The command that writes `fields` of each of `files` (as the script names
+ * them: `"$1"`, `"$@"`), a line each, on any machine. It has no single quote,
+ * so it can stand between them.
+ */
+export function statOf(
+	fields: readonly (keyof typeof STAT)[],
+	files: string,
+): string {
+	const [gnu, bsd] = [0, 1].map((at) =>
+		fields.map((field) => STAT[field][at]).join(" "),
+	);
+	return `stat -c "${gnu}" -- ${files} 2>/dev/null || stat -f "${bsd}" -- ${files}`;
+}
+
 /** How a command that failed ended, in numbers: its exit, or its signal. */
 export function exitOf(
 	result: Pick<ExecResult, "code"> & Partial<Pick<ExecResult, "signal">>,

@@ -3,8 +3,13 @@
  * an earlier session is, which CLIs keep them, and how a machine is asked.
  */
 
-import { isJsonObject } from "../../../model/jsonValue.js";
-import { isSessionId, type SessionId } from "../../../model/ids.js";
+import { cutTo, lineTo } from "../../../model/cutText.js";
+import {
+	type AgentId,
+	isSessionId,
+	type SessionId,
+} from "../../../model/ids.js";
+import { isJsonObject, type JsonObject } from "../../../model/jsonValue.js";
 import type { AgentProfile } from "../../../model/agentProfile.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import { SessionsUnreadable } from "./failures.js";
@@ -37,7 +42,7 @@ export interface PastSession {
 	readonly worktree?: SessionWorktree;
 	/**
 	 * What the Agent running it now is called, or the name a person gave the
-	 * one that ran it (`model/sessionNames.ts`).
+	 * one that ran it (`model/sessionMeta.ts`).
 	 */
 	readonly agentName?: string;
 	/**
@@ -55,7 +60,7 @@ export interface PastSession {
 	 */
 	readonly account?: string;
 	/** The Agent running it now, if one is. */
-	readonly liveAgentId?: string;
+	readonly liveAgentId?: AgentId;
 }
 
 /** The worktree a session ran in, when it is not the Workspace's own. */
@@ -106,10 +111,14 @@ export interface PreviewLine {
 	readonly text: string;
 }
 
-export type ResumableKind = Extract<
-	AgentProfile["kind"],
-	"claude" | "codex" | "opencode"
->;
+/** The kinds whose CLI keeps sessions DevHub can list and go on with. */
+const RESUMABLE_KINDS = [
+	"claude",
+	"codex",
+	"opencode",
+] as const satisfies readonly AgentProfile["kind"][];
+
+export type ResumableKind = (typeof RESUMABLE_KINDS)[number];
 
 /** What a listing or a history needs of the profile: its command, as resolved on the machine. */
 export type SessionProfile = Pick<
@@ -132,18 +141,14 @@ export function tailRecords(text: string): Record<string, unknown>[] {
 }
 
 export function shortened(line: PreviewLine): PreviewLine {
-	const text = line.text.trim();
-	return {
-		role: line.role,
-		text: text.length > 600 ? `${text.slice(0, 599)}…` : text,
-	};
+	return { role: line.role, text: cutTo(line.text.trim(), 600) };
 }
 
 /** Whether a profile's CLI keeps sessions DevHub can list. */
 export function listsSessions(
 	kind: AgentProfile["kind"],
 ): kind is ResumableKind {
-	return kind === "claude" || kind === "codex" || kind === "opencode";
+	return RESUMABLE_KINDS.some((one) => one === kind);
 }
 
 export function resumableKind(kind: AgentProfile["kind"]): ResumableKind {
@@ -173,19 +178,18 @@ export function askMachine(
 }
 
 /** A session file's line as the record it holds, if it is a JSON object. */
-export function jsonRecord(line: string): Record<string, unknown> | undefined {
+export function jsonRecord(line: string): JsonObject | undefined {
 	let value: unknown;
 	try {
 		value = JSON.parse(line);
 	} catch {
 		return undefined;
 	}
-	return isJsonObject(value) ? (value as Record<string, unknown>) : undefined;
+	return isJsonObject(value) ? value : undefined;
 }
 
 export function clippedLine(text: string): string {
-	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length > 200 ? `${flat.slice(0, 199)}…` : flat;
+	return lineTo(text, 200);
 }
 
 /**

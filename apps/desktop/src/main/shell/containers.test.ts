@@ -33,7 +33,10 @@ import {
 } from "./containers.js";
 import {
 	CONTAINER_SHELL_SCRIPT,
+	containerJobsArgv,
 	containerTerminalArgv,
+	containerTerminalText,
+	readContainerTerminal,
 } from "../terminal/containerTerminal.js";
 
 const A = "a".repeat(64);
@@ -374,10 +377,12 @@ describe("the container terminal's command", () => {
 		const base = {
 			containerId: A,
 			user: "dev",
-			folder: "/workspace",
 			mark: "m1",
 		};
-		const local = containerTerminalArgv({ ...base, docker: "/usr/bin/docker" });
+		const local = containerTerminalArgv(
+			{ ...base, docker: "/usr/bin/docker" },
+			"/workspace",
+		);
 		expect(local.slice(0, 11)).toEqual([
 			"/usr/bin/docker",
 			"exec",
@@ -393,10 +398,10 @@ describe("the container terminal's command", () => {
 		]);
 		expect(local.slice(11, 13)).toEqual(["-c", CONTAINER_SHELL_SCRIPT]);
 		// The host's docker is the one its own machine resolved; nothing else differs.
-		const remote = containerTerminalArgv({
-			...base,
-			docker: "/home/me/bin/docker",
-		});
+		const remote = containerTerminalArgv(
+			{ ...base, docker: "/home/me/bin/docker" },
+			"/workspace",
+		);
 		expect(remote.slice(1)).toEqual(local.slice(1));
 		expect(remote[0]).toBe("/home/me/bin/docker");
 	});
@@ -411,14 +416,34 @@ describe("the container terminal's command", () => {
 	});
 
 	it("names no user when the container's own default is the one", () => {
-		const argv = containerTerminalArgv({
-			docker: "docker",
-			containerId: A,
-			user: undefined,
-			folder: "/w",
-			mark: "m1",
-		});
+		const argv = containerTerminalArgv(
+			{ docker: "docker", containerId: A, mark: "m1" },
+			"/w",
+		);
 		expect(argv.slice(0, 4)).toEqual(["docker", "exec", "-it", "-e"]);
+	});
+
+	it("is asked of its container by what it was made as, read back from its window", () => {
+		for (const terminal of [
+			{ docker: "/opt/a b/docker", containerId: A, user: "dev", mark: "m1" },
+			{ docker: "/usr/bin/docker", containerId: A, mark: "m2" },
+		]) {
+			const kept = readContainerTerminal(containerTerminalText(terminal));
+			expect(kept).toEqual(terminal);
+			const made = containerTerminalArgv(terminal, "/w");
+			const asked = containerJobsArgv(kept!);
+			const { user } = terminal;
+			for (const argv of [made, asked]) {
+				expect(argv.slice(0, 2)).toEqual([terminal.docker, "exec"]);
+				expect(argv).toContain(A);
+				expect(argv.includes("-u")).toBe(user !== undefined);
+			}
+			// The mark the shell is given is the one it is looked for by.
+			expect(made).toContain(`DEVHUB_TERMINAL=${terminal.mark}`);
+			expect(asked.at(-1)).toBe(terminal.mark);
+		}
+		expect(readContainerTerminal("container")).toBeUndefined();
+		expect(readContainerTerminal("{}")).toBeUndefined();
 	});
 
 	it("runs the user's shell from getent, and /bin/sh for no shell or a nologin one", async () => {

@@ -5,7 +5,7 @@
  */
 
 import { baseName, normalisePath } from "../../model/pathNames";
-import { isWithin } from "../../model/pathWithin";
+import { isWithin, pathMoved } from "../../model/pathWithin";
 import { oneCaret } from "../core/types";
 import { vimError } from "../../model/vimErrors";
 import { vcolOf } from "../core/text";
@@ -137,8 +137,9 @@ export function movedBuffers(
         ok(withBuffer(s, { ...bufferOf(s, number), real: undefined })),
       );
     const path = machinePath(entry);
-    if (path === undefined || !isWithin(path, from)) continue;
-    const file = machineFile(to + path.slice(from.length));
+    const moved = path === undefined ? undefined : pathMoved(path, from, to);
+    if (moved === undefined) continue;
+    const file = machineFile(moved);
     // Where a link leads from its new place is told when it is read.
     const follow = (s: Session) =>
       ok(

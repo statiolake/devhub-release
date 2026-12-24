@@ -46,6 +46,7 @@ import type {
   McpSignIn,
   McpState,
 } from "../../model/conversation";
+import { textParts } from "../../model/textParts";
 import { findUrls } from "../../model/urlText";
 import { failureWords } from "../failure";
 import { PickerProblem } from "../components/shell/PickerParts";
@@ -379,52 +380,6 @@ function ServerDetail({
   );
 }
 
-/**
- * Text with every web URL in it (`model/urlText.ts`) a link that opens in
- * the default browser.
- */
-function Linked({
-  text,
-  open,
-}: {
-  readonly text: string;
-  readonly open: (url: string) => void;
-}) {
-  const parts = useMemo(() => {
-    const out: { readonly text: string; readonly url: boolean }[] = [];
-    let at = 0;
-    for (const url of findUrls(text)) {
-      if (!/^https?:\/\//iu.test(url.text)) continue;
-      if (url.start > at)
-        out.push({ text: text.slice(at, url.start), url: false });
-      out.push({ text: url.text, url: true });
-      at = url.end;
-    }
-    if (at < text.length) out.push({ text: text.slice(at), url: false });
-    return out;
-  }, [text]);
-  return (
-    <>
-      {parts.map((part, index) =>
-        part.url ? (
-          <a
-            key={index}
-            href={part.text}
-            onClick={(event) => {
-              event.preventDefault();
-              open(part.text);
-            }}
-          >
-            {part.text}
-          </a>
-        ) : (
-          <span key={index}>{part.text}</span>
-        ),
-      )}
-    </>
-  );
-}
-
 function SignInView({
   signIn,
   actions,
@@ -454,12 +409,27 @@ function SignInView({
             : `${signIn.server} へのサインインに失敗`}
       </h4>
       <pre ref={output} className="mcp-sign-in-output">
-        <Linked
-          text={signIn.output}
-          open={(url) => {
-            void actions.openLink(url).catch(reportFailure);
-          }}
-        />
+        {textParts(
+          signIn.output,
+          findUrls(signIn.output).filter(({ text }) =>
+            /^https?:\/\//iu.test(text),
+          ),
+        ).map((part) =>
+          typeof part === "string" ? (
+            part
+          ) : (
+            <a
+              key={part.start}
+              href={part.href}
+              onClick={(event) => {
+                event.preventDefault();
+                void actions.openLink(part.href).catch(reportFailure);
+              }}
+            >
+              {part.text}
+            </a>
+          ),
+        )}
       </pre>
       {callback === undefined ? null : callback.kind === "forwarded" ? (
         <p className="mac-caption">

@@ -36,6 +36,8 @@ function size(value: JsonValue): string {
 function summarize(kind: ArgumentKind, value: JsonValue): string {
   switch (kind) {
     case "workspace":
+    case "served":
+    case "agent":
     case "name":
     case "shown":
       return typeof value === "string" ||

@@ -35,12 +35,17 @@ import {
 import type { Size } from "../../model/geometry";
 import { tooltipRect, tooltipRoom } from "../../model/windowLayout";
 import { Glyph } from "../components/sidebar/icons";
+import { StatusPicture } from "../components/StatusMark";
 import { useCopied } from "../components/shell/copying";
 import type { TooltipFactLine, TooltipMeterLine } from "./lines";
 import { RETRY_LABEL } from "../../model/noticeWords";
 import { REGISTER_SECRET } from "../../model/secretRef";
 import { resetsIn, resetTime } from "../resetTime";
+import { usageShareWords } from "../../model/usage";
 import { usageLevel } from "../usageLevel";
+
+/** One that follows another within this appears with no fade. */
+const FOLLOWS_MS = 300;
 
 /**
  * One of the box's links, followed.
@@ -119,7 +124,6 @@ export function TooltipApp({
   const placement = useSyncExternalStore(watchTooltip, tooltipPlacement);
   const measure = useMeasure(request);
   const follow = useFollow();
-  // One that follows another within 300ms appears with no fade.
   const hidden = useRef<number | undefined>(undefined);
   const instant = useRef(false);
   const shown = useRef(false);
@@ -129,7 +133,7 @@ export function TooltipApp({
     else
       instant.current =
         hidden.current !== undefined &&
-        performance.now() - hidden.current < 300;
+        performance.now() - hidden.current < FOLLOWS_MS;
   }
   if (request === undefined) return <Lingers>{null}</Lingers>;
   const { lines } = request;
@@ -195,7 +199,7 @@ function FactLine({
   readonly line: TooltipFactLine;
   readonly follow: (href: string, event: { preventDefault(): void }) => void;
 }) {
-  const { icon } = line;
+  const { icon, status } = line;
   const href =
     line.href !== undefined && isGitHubPage(line.href) ? line.href : undefined;
   return (
@@ -212,7 +216,11 @@ function FactLine({
           colour composed with the fact. One
           place decides what an open Issue's green is: this stylesheet,
           out of the same tokens the row's own marks light up with. */}
-      {icon ? (
+      {status !== undefined ? (
+        <span className="tooltip-line-mark">
+          <StatusPicture status={status} />
+        </span>
+      ) : icon ? (
         <span className="tooltip-line-mark" data-mark={icon}>
           <Glyph name={icon} />
         </span>
@@ -342,7 +350,7 @@ function CopyPath({ path }: { readonly path: string }) {
           );
       }}
     >
-      <Glyph name={copied ? "statusIdle" : "copy"} />
+      <Glyph name={copied ? "copied" : "copy"} />
     </button>
   );
 }
@@ -386,11 +394,10 @@ function MeterLine({
         >
           {line.loading === true
             ? "…"
-            : used === undefined
-              ? line.note === undefined
-                ? "報告なし"
-                : "—"
-              : `${line.estimate === true ? "~" : ""}${Math.round(used)}%`}
+            : used === undefined && line.note !== undefined
+              ? // The note says why there is none.
+                "—"
+              : usageShareWords(used, line)}
         </span>
       </div>
       <div

@@ -380,7 +380,7 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		expect(ports.service.lines.emit("custom.build", "done").fate).toBe("kept");
 		expect(ports.delivered).toEqual([]);
-		expect(ports.service.board.wire()).toMatchObject({ paused: true });
+		expect(ports.service.board.wire()).toMatchObject({ mode: "off" });
 		// Kept as rows of the ledger, not dispatched: nothing in the log yet.
 		expect(
 			ports.service.lines.eventLog(2).map((one) => one.type),
@@ -531,12 +531,13 @@ describe("the Orchestrator row from the command line", () => {
 			[],
 		);
 		expect(ports.delivered).toHaveLength(3);
-		for (const bad of [
-			["orchestrator", "emit", "--type", "deploy", "--text", "x"],
-			["orchestrator", "emit", "--type", "custom.Deploy", "--text", "x"],
-			["orchestrator", "emit", "--type", "custom.deploy"],
-		])
-			expect(parseTellArguments(bad)).toMatchObject({ kind: "invalid" });
+		for (const type of ["deploy", "custom.Deploy"])
+			await expect(emit(type, "x")).rejects.toThrow(
+				/--type には custom\.NAME/u,
+			);
+		expect(
+			parseTellArguments(["orchestrator", "emit", "--type", "custom.deploy"]),
+		).toMatchObject({ kind: "invalid" });
 		expect(
 			parseTellArguments([
 				"orchestrator",

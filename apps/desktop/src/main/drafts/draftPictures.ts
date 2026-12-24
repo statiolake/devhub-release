@@ -13,9 +13,10 @@
  * told.
  */
 
+import { type NamingFile, unnamedAside } from "../storage/namedFiles.js";
 import { megabytes } from "../../model/amounts.js";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { SentImage } from "../../model/conversation.js";
 import { isMissing, writeFileAtomic } from "../../model/atomicFile.js";
@@ -67,12 +68,18 @@ export class DraftPictures {
 	/** The files there are, as of the last sweep and what was kept since. */
 	#files: Set<string> | undefined;
 
-	/** `sweeps`: the drafts of this run are all there are, so a picture none of them names is nobody's. */
+	/** `drafts`: how the file that names the pictures read. */
 	constructor(
 		folder: string,
-		private readonly sweeps = true,
+		private readonly drafts: NamingFile = "whole",
 	) {
 		this.#folder = folder;
+	}
+
+	/** Those not of `kept` moved out of the way of the drafts of this run, which name all the others. */
+	setAside(kept: readonly KeptPicture[]): void {
+		if (this.drafts === "unread")
+			unnamedAside(this.#folder, new Set(kept.map((one) => one.file)));
 	}
 
 	/**
@@ -111,7 +118,7 @@ export class DraftPictures {
 
 	/** Remove every file but those of `kept`. */
 	sweep(kept: readonly KeptPicture[]): void {
-		if (!this.sweeps) return;
+		if (this.drafts === "newer") return;
 		const named = new Set(kept.map((one) => one.file));
 		try {
 			this.#files ??= new Set(readdirSync(this.#folder));

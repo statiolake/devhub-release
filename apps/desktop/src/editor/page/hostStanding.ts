@@ -333,7 +333,7 @@ export class HostStanding {
               detail: lost
                 .map(
                   (one) =>
-                    `${keyOf(one.roles)} ホストが${one.state === "down" ? "停止" : "切断"}${one.message === undefined ? "" : `: ${one.message}`}。${one.state === "disconnected" ? "次のリクエストで再び起動します。" : ""}`,
+                    `${keyOf(one.roles)} ホストが${one.state === "down" ? "停止" : "切断"}${one.message === undefined ? "" : `: ${one.message}`}。${one.state === "disconnected" ? `${COMES_BACK}。` : ""}`,
                 )
                 .join("\n"),
             },
@@ -388,13 +388,16 @@ const SERVER_STATE_WORDS: Readonly<Record<LspServerRow["state"], string>> = {
   none: "未起動",
 };
 
+/** What a host whose connection was lost does. */
+const COMES_BACK = "次のリクエストで再び起動します";
+
 /** A host not (yet) connected to the page, in a person's words. */
 const HOST_STATE_WORDS: Readonly<
   Record<ExtensionHostStateWire["state"], string>
 > = {
   starting: "ホストを起動しています。言語サーバーはまだわかりません",
   running: "ホストは動いていますが、このページにはまだつながっていません",
-  disconnected: "ホストとの接続が切れています。次の要求で起動し直します",
+  disconnected: `ホストとの接続が切れています。${COMES_BACK}`,
   down: "ホストは止まっています",
 };
 

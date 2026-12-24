@@ -1,4 +1,13 @@
 import { readFileSync } from "node:fs";
+import type { Capability } from "../../../../../packages/extension-api/devhub.js";
+import type { BrokerExtension } from "../../ipc/extensionBroker.js";
+import { RPC_ERRORS } from "../../ipc/extensionHost.js";
+import {
+	API_MEMBERS,
+	type ApiMember,
+} from "../../model/extensions/apiMembers.js";
+import type { PartPlace } from "../../model/extensions/capabilities.js";
+import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import type { WorkspaceInfo } from "../../../../../packages/extension-api/devhub.js";
 import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,6 +36,42 @@ const info: WorkspaceInfo = {
 	folder: "/Users/me/app",
 	machine: { kind: "local" },
 };
+
+/** An extension whose every part has `capabilities`, approved, and `grants` away from this Mac. */
+function sample(
+	capabilities: readonly Capability[],
+	grants: BrokerExtension["grants"] = [],
+): BrokerExtension {
+	const part = (name: string) => ({ main: `dist/${name}.js`, capabilities });
+	const parsed = parseManifest(
+		JSON.stringify({
+			name: "sample",
+			title: "Sample",
+			version: "1.0.0",
+			apiVersion: 5,
+			activation: [],
+			parts: {
+				ui: part("ui"),
+				machine: part("machine"),
+				toolchain: part("toolchain"),
+			},
+		}),
+	);
+	if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
+	return {
+		repository: "me/sample",
+		manifest: parsed.manifest,
+		tag: "v1",
+		approved: {
+			ui: capabilities,
+			machine: capabilities,
+			toolchain: capabilities,
+		},
+		grants,
+		directory: "/ext",
+		secrets: {},
+	};
+}
 
 const directory = makeTempDir("devhub-storage-");
 
@@ -160,7 +205,7 @@ function make(
 		places: () => Promise.resolve({ info, machine, toolchain }),
 		theme: () => undefined,
 		font: () => ({ family: '"SF Mono", monospace', size: 13 }),
-		nameOf: () => "Sample",
+		extension: () => sample(["workspaces"]),
 		notify: (_r, _n, kind, text) => said.push(`${kind}:${text}`),
 		questions: questionsFor(() => Promise.resolve(1)).questions,
 		commands: { actOf: () => anAct(false) },
@@ -226,15 +271,19 @@ function make(
 		args: unknown[],
 		role: "ui" | "machine" | "toolchain" = "machine",
 		workspace: string | null = "w1",
+		place: PartPlace | undefined = { kind: "local" },
 	) =>
-		new ExtensionServices(ports).call({
-			repository: "me/sample",
-			role,
-			workspace,
-			reach: workspace === null ? [] : [workspace],
-			member,
-			args: args as never,
-		});
+		new ExtensionServices(ports).call(
+			{
+				repository: "me/sample",
+				role,
+				workspace,
+				reach: workspace === null ? [] : [workspace],
+				member,
+				args: args as never,
+			},
+			place,
+		);
 	return {
 		ports,
 		call,
@@ -250,6 +299,115 @@ function make(
 		shown,
 	};
 }
+
+describe("the Workspace a part may name", () => {
+	/** Every member main is asked for that names a Workspace: those the broker begins too. */
+	const named = Object.entries<ApiMember>(API_MEMBERS)
+		.filter(([, one]) => one.takes[0] === "workspace")
+		.map(([member]) => member);
+	const permission = { code: RPC_ERRORS.permission };
+	const without = { extension: () => sample(["layout"]) };
+	const nothingDone = (one: ReturnType<typeof make>) =>
+		expect([
+			one.attached,
+			one.opens,
+			one.said,
+			one.shown,
+			one.terminals,
+			one.picks,
+			one.sent,
+		]).toEqual([[], [], [], [], [], [], []]);
+
+	it("is another's only with `workspaces`, whatever the member, asked before any runs", async () => {
+		const one = make(without);
+		expect(named).toContain("workspace.attachContainer");
+		for (const member of named) {
+			await expect(one.call(member, ["w2", "k"]), member).rejects.toMatchObject(
+				{
+					...permission,
+					message: `${member} in w2 needs "workspaces", which the machine part of sample does not declare`,
+				},
+			);
+			// A ui part is no Workspace's: the one it was last asked from too.
+			await expect(
+				one.call(member, ["w1", "k"], "ui", "w1"),
+				member,
+			).rejects.toMatchObject(permission);
+			await expect(one.call(member, [3]), member).rejects.toThrow(
+				/the Workspace's id must be text/u,
+			);
+		}
+		nothingDone(one);
+	});
+
+	it("is its own without it, an extension no longer enabled included", async () => {
+		const { call, opens } = make({ extension: () => undefined });
+		await call("workspace.editor.open", ["w1", "/a"]);
+		expect(opens).toHaveLength(1);
+		await call("workspace.storage.set", ["w1", "own", 1]);
+		await expect(call("workspace.storage.get", ["w2", "own"])).rejects.toThrow(
+			/workspace.storage.get was not done in w2: me\/sample is not installed and enabled any more/u,
+		);
+	});
+
+	it("is another's for a part away from this Mac only by its host's line, which the refusal gives", async () => {
+		const away: PartPlace = { kind: "remote", hostKey: "build-box" };
+		const read = (one: ReturnType<typeof make>, place?: PartPlace) =>
+			one.call("workspace.settings.get", ["w2", null], "machine", "w1", place);
+		await expect(read(make(), away)).rejects.toMatchObject({
+			...permission,
+			data: {
+				capability: "workspaces",
+				hostsLine: '"build-box" = ["workspaces"]',
+			},
+		});
+		const granted = sample(["workspaces"], [["build-box", ["workspaces"]]]);
+		await expect(read(make({ extension: () => granted }), away)).resolves.toBe(
+			"w2:all",
+		);
+	});
+
+	it("is not another's for a part main has no host of", async () => {
+		const { ports, said } = make();
+		await expect(
+			new ExtensionServices(ports).call(
+				{
+					repository: "me/sample",
+					role: "machine",
+					workspace: "w1",
+					reach: ["w1"],
+					member: "workspace.settings.set",
+					args: ["w2", "k", 1],
+				},
+				undefined,
+			),
+		).rejects.toThrow(/the machine part of me\/sample has no host running/u);
+		expect(said).toEqual([]);
+	});
+
+	it("is read in a pane line's words too, and the window's questions are every Workspace's", async () => {
+		const { call } = make(without);
+		await call("layout.pane", [["list"]]);
+		await call("layout.pane", [["list", "--workspace", "w1"]]);
+		for (const words of [["list", "--workspace", "w2"], ["asks"]])
+			await expect(call("layout.pane", [words])).rejects.toMatchObject(
+				permission,
+			);
+		await expect(
+			call("layout.pane", [["list", "--workspace", "w2"]], "ui", null),
+		).rejects.toMatchObject(permission);
+	});
+
+	it("is where its page is open when it reveals the page, without `workspaces`", async () => {
+		const { call, shown } = make(without);
+		await call("page.reveal", ["w1"], "ui", "w1");
+		expect(shown).toEqual([["w1", "me/sample"]]);
+		await expect(call("page.reveal", ["w2"], "ui", "w1")).rejects.toThrow(
+			/not a Workspace this part serves/u,
+		);
+		expect(shown).toHaveLength(1);
+	});
+});
 
 describe("main's services", () => {
 	it("shows the caller's own page in a Workspace, and passes a refusal on (pages.show)", async () => {
@@ -284,18 +442,18 @@ describe("main's services", () => {
 			text: "Save",
 			box: { x: 100, y: 120, width: 140, height: 40 },
 		});
-		expect(picks).toEqual([["w1", "Sample"]]);
+		expect(picks).toEqual([["w1", "sample"]]);
 		const other = make();
 		await expect(
 			other.call("browser.pickElement", ["w2"], "ui", "w2"),
 		).resolves.toBeNull();
 		await expect(call("browser.pickElement", ["w2"])).rejects.toThrow(
-			/w2 is not a Workspace this part serves, so it cannot reach its browser/u,
+			/w2 is not a Workspace this part serves, so browser.pickElement cannot reach it/u,
 		);
 		await expect(call("browser.pickElement", [3])).rejects.toThrow(
 			/must be text/u,
 		);
-		expect(picks).toEqual([["w1", "Sample"]]);
+		expect(picks).toEqual([["w1", "sample"]]);
 	});
 
 	it("follows devhub: links alone, refusing another scheme, a long one and one that is not a link, with the reason", async () => {
@@ -435,7 +593,7 @@ describe("main's services", () => {
 		await expect(
 			call("workspace.attachContainer", ["w1", { by: "image" }]),
 		).rejects.toThrow(/named by/u);
-		expect(drawn[0]?.title).toContain("Sample");
+		expect(drawn[0]?.title).toContain("sample");
 		expect(drawn[0]?.question).toContain("app?");
 	});
 
@@ -487,14 +645,17 @@ describe("main's services", () => {
 			again.call("workspace.storage.get", ["w1", "k"]),
 		).resolves.toBe("here");
 		await expect(
-			new ExtensionServices({ ...make().ports }).call({
-				repository: "me/other",
-				role: "machine",
-				workspace: "w1",
-				reach: ["w1"],
-				member: "storage.get",
-				args: ["k"],
-			}),
+			new ExtensionServices({ ...make().ports }).call(
+				{
+					repository: "me/other",
+					role: "machine",
+					workspace: "w1",
+					reach: ["w1"],
+					member: "storage.get",
+					args: ["k"],
+				},
+				{ kind: "local" },
+			),
 		).resolves.toBeNull();
 		await call("storage.set", ["k", null]);
 		expect(readFileSync(join(directory, "me__sample.json"), "utf8")).toContain(

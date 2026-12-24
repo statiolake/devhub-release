@@ -4,7 +4,18 @@
  */
 
 import type { PageId } from "./pageId.js";
-import { type PageKind, pageHeld, type PageRef } from "./pageKinds.js";
+import { holdsPage, type PageKind, type PageRef } from "./pageKinds.js";
+
+/** Which way a split's panes stand: beside each other, or one over the other. */
+export type SplitAxis = "row" | "column";
+
+/** What turns a thing on, off, or to the other of what it is (`pane fix`, `pane broadcast`). */
+export const SWITCH_WORDS = ["on", "off", "toggle"] as const;
+export type SwitchWord = (typeof SWITCH_WORDS)[number];
+
+/** The tab after this one, or before it. */
+export const TAB_STEPS = ["next", "prev"] as const;
+export type TabStep = (typeof TAB_STEPS)[number];
 
 export type LayoutNode =
   | {
@@ -33,7 +44,7 @@ export type LayoutNode =
     }
   | {
       readonly kind: "split";
-      readonly axis: "row" | "column";
+      readonly axis: SplitAxis;
       readonly children: readonly LayoutChild[];
       /**
        * Its two panes are bound: one unit that lives and moves together
@@ -60,11 +71,19 @@ export interface PaneFixed {
 /** The fixed size of `node` along a split of `axis`, in pixels, if it has one. */
 export function fixedAlong(
   node: LayoutNode,
-  axis: "row" | "column",
+  axis: SplitAxis,
 ): number | undefined {
   return node.kind === "pane"
     ? node.fixed?.[axis === "row" ? "width" : "height"]
     : undefined;
+}
+
+/** Whether a split of `children` may be bound: two of them, each a pane. */
+export function mayBind(children: readonly LayoutChild[]): boolean {
+  return (
+    children.length === 2 &&
+    children.every((child) => child.node.kind === "pane")
+  );
 }
 
 export interface LayoutChild {
@@ -134,7 +153,7 @@ export function panesShowing(
   page: string,
 ): readonly PageId[] {
   return allPanes(layout)
-    .filter((one) => one.of === of && pageHeld(one) === page)
+    .filter((one) => holdsPage(one, of, page))
     .map((one) => one.id);
 }
 
@@ -168,9 +187,7 @@ export function paneHolding(
 ): PageId | undefined {
   return (
     panesShowing(layout, of, page)[0] ??
-    covered(layout).find(
-      (one) => one.ref.of === of && pageHeld(one.ref) === page,
-    )?.top
+    covered(layout).find((one) => holdsPage(one.ref, of, page))?.top
   );
 }
 
@@ -225,10 +242,7 @@ export function normal(node: LayoutNode): LayoutNode {
   if (children.length === 1) return children[0]!.node;
   // A bond holds between two panes: one gone, or another inside, and it is
   // an ordinary split.
-  const bound =
-    node.bound === true &&
-    children.length === 2 &&
-    children.every((child) => child.node.kind === "pane");
+  const bound = node.bound === true && mayBind(children);
   return {
     kind: "split",
     axis: node.axis,

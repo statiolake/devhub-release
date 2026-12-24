@@ -51,6 +51,7 @@ import {
   type HostLogLevel,
   describePeer,
   type HostPeer,
+  type RpcError,
   type RpcPeer,
 } from "../../ipc/extensionHost.js";
 import {
@@ -79,10 +80,10 @@ import {
   partPlaceLabel,
   memberRefusal,
   refused,
-  WaitsForTrust,
+  workspaceRefusal,
   type Caller,
-  type Service,
-} from "./access.js";
+} from "../../ipc/extensionAccess.js";
+import { WaitsForTrust, type Service } from "./access.js";
 import { CallLog } from "./callLog.js";
 import { BrokerCommands } from "./commands.js";
 import { BrokerSettings } from "./settings.js";
@@ -257,7 +258,7 @@ export class Broker {
       showPage: async (caller, workspace) => {
         await this.#service(
           caller,
-          "pages.show",
+          "page.reveal",
           [workspace],
           [...this.#pagesOf.workspacesOf(caller.extension.repository)],
         );
@@ -299,7 +300,6 @@ export class Broker {
     this.#editorOf = new BrokerEditor({
       ...held,
       files,
-      authorize: (caller, member) => this.authorize(caller, member),
       page: (workspace) => this.#pages.get(workspace),
       main: (caller, member, args) => this.#service(caller, member, args, []),
     });
@@ -344,7 +344,7 @@ export class Broker {
     )?.rpc;
   }
 
-  /** Main's answer to `member` for `caller`; `reach` the Workspaces its Agents may be reached in. */
+  /** Main's answer to `member` for `caller`; `reach` the Workspaces it serves. */
   #service(
     caller: Caller,
     member: ApiMemberName,
@@ -1252,7 +1252,9 @@ export class Broker {
       );
       return null;
     }
-    const refusal = memberRefusal(caller, member);
+    const refusal =
+      memberRefusal(caller, member) ??
+      this.#workspaceRefusal(caller, member, params.args);
     if (refusal !== undefined) {
       line(`refused: ${refusal.message}`);
       throw refusal;
@@ -1286,6 +1288,25 @@ export class Broker {
       line(`failed: ${failureText(failure)}`);
       throw failure;
     }
+  }
+
+  /**
+   * Whether `caller` may name the Workspace `member` is of, where the broker
+   * answers it or does something of it before main is asked; main asks the
+   * same rule of each member it answers.
+   */
+  #workspaceRefusal(
+    caller: Caller,
+    member: string,
+    args: readonly JsonValue[],
+  ): RpcError | undefined {
+    const known = memberNamed(member);
+    if (known === undefined || known.byMain || known.takes[0] !== "workspace")
+      return undefined;
+    const [workspace] = args;
+    return typeof workspace === "string"
+      ? workspaceRefusal(caller, member, workspace)
+      : refused(`${member} names its Workspace first`);
   }
 
   async #partCall(caller: Caller, params: PartCallParams): Promise<JsonValue> {

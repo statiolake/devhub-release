@@ -20,8 +20,14 @@ import {
 } from "./configReading.js";
 import { ruleMessage } from "./diagnosticReason.js";
 import { documentToWrite } from "./documentToWrite.js";
-import { itemAt, keptEntries, takeOut } from "./keptEntries.js";
-import { samePath, spelled, type TomlPath, type TomlStep } from "./tomlPath.js";
+import { keptEntries, takeOut } from "./keptEntries.js";
+import {
+  itemAt,
+  samePath,
+  spelled,
+  type TomlPath,
+  type TomlStep,
+} from "./tomlPath.js";
 import { blockLists } from "./tomlSource.js";
 import { updateTomlDocument } from "./tomlDocument.js";
 import type { TomlValue } from "./tomlValue.js";

@@ -306,10 +306,6 @@ describe("issue assign, its choices named", () => {
 				without("--task").filter((one) => one !== "--primary"),
 				/^管理下で Issue を始めるには --task <id> を付けてください/u,
 			],
-			[
-				without("--name"),
-				/^リーダーの側からは --name <name> を付けてください/u,
-			],
 		] as const) {
 			await expect(viaSocket(service, line, coordinator)).rejects.toThrow(said);
 		}

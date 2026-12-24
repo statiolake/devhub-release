@@ -45,3 +45,8 @@ export function keysOfText(text: string): Key[] {
       .replaceAll("\t", "<Tab>"),
   );
 }
+
+/** Keys as a register keeps them: the text `keysOfText` reads them back from. */
+export function textOfKeys(keys: readonly Key[]): string {
+  return keys.map((k) => (k === "<" ? "<lt>" : k)).join("");
+}

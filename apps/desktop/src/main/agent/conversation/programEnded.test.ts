@@ -34,7 +34,7 @@ import { ENDED_WRITE } from "./heldMessages.js";
 import { HostLinkFailure } from "./hostFailure.js";
 import { FakeHost } from "./fakeHost.testKit.js";
 import { overMark, overOf, type HostEnding } from "./hostOver.js";
-import { SLEEP_LINE } from "./hostScript.js";
+import { SLEEP_MARK } from "./conversationHost.js";
 import { PROGRAM_GONE } from "./limitResume.js";
 import { HandClock, RESUME_ON } from "./limitResume.testKit.js";
 import type { GoalJudge } from "./goalKeeper.js";
@@ -203,7 +203,7 @@ describe("an idle Agent whose program ended", () => {
 
 	it("is asleep the same when it slept before the machine went down", async () => {
 		const { host, conversation } = await idle();
-		await host.sleep([`${SLEEP_LINE}}`]);
+		await host.sleep([SLEEP_MARK]);
 		await settle();
 		await conversation.stop();
 		host.end(VANISHED);
@@ -928,7 +928,7 @@ describe("an Agent's loop", () => {
 
 	it("starts a sleeping CLI again on its session, once, and is drawn as DevHub's words", async () => {
 		const { host, clock, conversation } = await looping();
-		await host.sleep([`${SLEEP_LINE}}`]);
+		await host.sleep([SLEEP_MARK]);
 		await settle();
 		expect(conversation.reading().asleep).toBe(true);
 		clock.advance(10 * MINUTE);
@@ -1021,7 +1021,7 @@ describe("an Agent's loop", () => {
 	it("is found paused by a DevHub that starts after the machine did, asleep before it or not", async () => {
 		for (const slept of [true, false]) {
 			const { host, clock, conversation } = await looping();
-			if (slept) await host.sleep([`${SLEEP_LINE}}`]);
+			if (slept) await host.sleep([SLEEP_MARK]);
 			await settle();
 			await conversation.stop();
 			host.end(VANISHED);

@@ -102,6 +102,10 @@ import {
 	RestartBudget,
 } from "../../model/restartBudget.js";
 import { Refusal } from "../../model/refusal.js";
+import {
+	partPlace,
+	type PartPlace,
+} from "../../model/extensions/capabilities.js";
 import { runsFolderCode } from "../../model/extensions/manifest.js";
 import { failureReason } from "../failureReason.js";
 
@@ -151,7 +155,11 @@ export interface HostsExtensions {
 	 */
 	runUi(repository: string, port: MeshPort): Promise<void>;
 	/** A member main answers the broker (`ext/service`; `extensions/services.ts`). */
-	service(params: MainServiceParams): Promise<JsonValue>;
+	service(
+		params: MainServiceParams,
+		/** Where the part that asks runs; `undefined`: no host of its Workspace has it. */
+		place: PartPlace | undefined,
+	): Promise<JsonValue>;
 	/** Which of `files` a part of `role` reaches in the Editor, named in the other place (`ext/files`; `extensions/partFiles.ts`). */
 	files(
 		workspace: string,
@@ -1055,7 +1063,9 @@ export class ExtensionHosts {
 			return (known ?? (await this.#ports.places(workspace))).info;
 		});
 		control.handle("ext/paneLine", ({ words }) => readPaneLine(words));
-		control.handle("ext/service", (params) => extensions.service(params));
+		control.handle("ext/service", (params) =>
+			extensions.service(params, this.#placeOf(params)),
+		);
 		control.handle("ext/files", async ({ workspace, role, files, to }) => ({
 			files: await extensions.files(workspace, role, files, to),
 		}));
@@ -1107,6 +1117,20 @@ export class ExtensionHosts {
 				workspace: { ...places.info, folder: root },
 			};
 		});
+	}
+
+	/** Where the part that asks for a member runs, by the host main started for it. */
+	#placeOf({
+		role,
+		workspace,
+	}: Pick<MainServiceParams, "role" | "workspace">): PartPlace | undefined {
+		if (role === "ui") return { kind: "local" };
+		const host = this.#workspaces
+			.get(workspace ?? "")
+			?.hosts?.find((one) => one.roles.includes(role));
+		return (
+			host && partPlace(role, host.placeWire.machine, host.placeWire.container)
+		);
 	}
 
 	/** The process that ran is not the UI host any more: its port is closed, and what ran there is told why. */

@@ -35,6 +35,7 @@ import {
 	TASK_CLOSED_NOTE,
 } from "../../model/escalations.js";
 import { DONE_YES } from "../../model/escalationKinds.js";
+import { type Leftover, leftoverLine } from "../../model/tasks.js";
 import { LeftoverWork } from "./taskEndings.js";
 import { ROW_RULES, type Row } from "../../model/row.js";
 import { troubleOn, troubleOpen } from "../../model/troubles.js";
@@ -507,14 +508,17 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			 */
 			const left = new Set<number>();
 			const aside = walkRandom(start * 7 + 1);
-			const leftLine = (id: number) => `/w/%${String(id)}: ?? notes.md`;
+			const leftIn = (id: number): Leftover => ({
+				root: `/w/%${String(id)}`,
+				reason: "?? notes.md",
+			});
 			const finishTaskWork = (task: {
 				readonly id: number;
 				readonly discard?: true;
 			}) => {
 				// Work left holds the cleanup, nothing done (`LeftoverWork`).
 				if (task.discard !== true && left.has(task.id))
-					return Promise.reject(new LeftoverWork([leftLine(task.id)]));
+					return Promise.reject(new LeftoverWork([leftIn(task.id)]));
 				if (random(3) !== 0) return Promise.resolve(["済み"]);
 				hanging.add(task.id);
 				return new Promise<readonly string[]>(() => undefined);
@@ -525,7 +529,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			const archive: string[] = [];
 			/** What is left, read from the world (`readLeftovers`). */
 			const readLeftovers = (task: { readonly id: number }) =>
-				Promise.resolve(left.has(task.id) ? [leftLine(task.id)] : []);
+				Promise.resolve(left.has(task.id) ? [leftIn(task.id)] : []);
 			let run = world({
 				drafts: true,
 				finishTaskWork,
@@ -1053,7 +1057,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					bare.set(id, steps);
 					expect(
 						steps,
-						`${at(id)}: held at leftovers (${hold.leftovers.join("; ")}), nothing standing on it (${JSON.stringify(state)})`,
+						`${at(id)}: held at leftovers (${hold.leftovers.map(leftoverLine).join("; ")}), nothing standing on it (${JSON.stringify(state)})`,
 					).toBeLessThanOrEqual(BARE_STEPS);
 				}
 				for (const id of tasks) {

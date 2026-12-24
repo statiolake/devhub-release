@@ -10,9 +10,14 @@
 import { asRecord } from "../../model/record.js";
 import { reasonOf } from "../../model/failure.js";
 import { parseProjectRef } from "../../model/projectRef.js";
+import { STATUS_FIELD } from "../../model/projectStatus.js";
 import type { WorkflowPlacementChange } from "../../model/projectWorkflow.js";
 import { type Reason, Refusal } from "../../model/refusal.js";
-import { repoPath } from "../shell/githubRest.js";
+import {
+	type ProjectOwnerKind,
+	projectPath,
+	repoPath,
+} from "../shell/githubRest.js";
 import type { GitHubSourcePorts } from "./githubItems.js";
 import { githubRefused, issueOfUrl, nodes, str } from "./githubReading.js";
 import { saysRateLimit } from "../shell/githubGraphQl.js";
@@ -109,7 +114,7 @@ export async function placeWorkflow(
 		  id state assignees(first:100){totalCount nodes{id login}}
 		  projectItems(first:100, includeArchived:false){pageInfo{hasNextPage} nodes{
 		   id fullDatabaseId project{id}
-		   status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name optionId}}
+		   status:fieldValueByName(name:"${STATUS_FIELD}"){... on ProjectV2ItemFieldSingleSelectValue{name optionId}}
 		  }}
 		 }}
 		}`,
@@ -129,7 +134,7 @@ export async function placeWorkflow(
 	const issue = asRecord(initial?.["issue"]);
 	const issueId = str(issue?.["id"]);
 	const owner = asRecord(initial?.["owner"]);
-	const ownerKind =
+	const ownerKind: ProjectOwnerKind | undefined =
 		owner?.["__typename"] === "Organization"
 			? "orgs"
 			: owner?.["__typename"] === "User"
@@ -203,18 +208,19 @@ export async function placeWorkflow(
 	const wanted =
 		change.entry.assign_to_me === true ? [login] : [...byLogin.values()];
 	const additions = wanted.filter((name) => !byLogin.has(name.toLowerCase()));
-	const projectPath = `/${ownerKind}/${encodeURIComponent(ref.owner)}/projectsV2/${String(ref.number)}`;
+	const boardPath = projectPath(ownerKind, ref);
 	// The Status field and its option, as REST numbers them: REST's own
 	// ids for REST's own write.
 	let fieldId: number | undefined;
 	let optionId: string | undefined;
 	if (wantedLane !== undefined && wantedLane !== lane) {
-		const fields = await rest.get(`${projectPath}/fields?per_page=100`, token);
+		const fields = await rest.get(`${boardPath}/fields?per_page=100`, token);
 		const field = (Array.isArray(fields.body) ? fields.body : [])
 			.map(asRecord)
 			.find(
 				(one) =>
-					one?.["name"] === "Status" && one["data_type"] === "single_select",
+					one?.["name"] === STATUS_FIELD &&
+					one["data_type"] === "single_select",
 			);
 		fieldId = typeof field?.["id"] === "number" ? field["id"] : undefined;
 		const options = Array.isArray(field?.["options"])
@@ -241,7 +247,7 @@ export async function placeWorkflow(
 			: Number(existing["fullDatabaseId"] ?? Number.NaN);
 	if (item === undefined) {
 		const added = asRecord(
-			await rest.write("POST", `${projectPath}/items`, token, {
+			await rest.write("POST", `${boardPath}/items`, token, {
 				type: "Issue",
 				owner: target.owner,
 				repo: target.repository,
@@ -262,7 +268,7 @@ export async function placeWorkflow(
 		);
 	if (fieldId !== undefined) {
 		const patched = asRecord(
-			await rest.write("PATCH", `${projectPath}/items/${String(item)}`, token, {
+			await rest.write("PATCH", `${boardPath}/items/${String(item)}`, token, {
 				fields: [{ id: fieldId, value: optionId }],
 			}),
 		);

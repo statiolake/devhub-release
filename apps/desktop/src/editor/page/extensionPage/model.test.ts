@@ -9,7 +9,7 @@ import {
   clickRow,
   clickStrip,
   clickTableHeading,
-  endField,
+  tellWritten,
   typeIntoField,
   clickFormField,
   endFilter,
@@ -461,6 +461,7 @@ describe("sections, menus, toolbars and g?", () => {
 });
 
 describe("forms, tables and splits", () => {
+  const leave = (state: ExtensionPageState) => tellWritten(state, true);
   const form = (
     more: Partial<Extract<PageNode, { type: "form" }>> = {},
   ): PageNode => ({
@@ -496,28 +497,26 @@ describe("forms, tables and splits", () => {
     const entered = keys(s, ["i"]);
     expect(entered.effects).toEqual([{ type: "field" }]);
     s = typeIntoField(entered.state, "xyz");
-    const left = endField(s);
+    const left = leave(s);
     expect(left.effects).toEqual([change("name", "xyz")]);
-    expect(left.state.forms.get("opts")!.editing).toBe(false);
+    expect(left.state.forms.get("opts")!.draft).toBeUndefined();
     // The part's word replaces the person's until then drawn value.
     expect(left.state.forms.get("opts")!.shown.get("name")).toBe("xyz");
     expect(renderPage(left.state, [form()]).forms.get("opts")!.shown.size).toBe(
       0,
     );
     // No change, no action.
-    const same = endField(keys(page([form()]), ["i"]).state);
+    const same = leave(keys(page([form()]), ["i"]).state);
     expect(same.effects).toEqual([]);
   });
 
   it("brings a number inside its limits and drops one that is not a number", () => {
     const base = keys(page([form()]), ["j", "i"]).state;
-    expect(endField(typeIntoField(base, "9")).effects).toEqual([
-      change("n", 5),
-    ]);
-    const bad = endField(typeIntoField(base, "abc"));
+    expect(leave(typeIntoField(base, "9")).effects).toEqual([change("n", 5)]);
+    const bad = leave(typeIntoField(base, "abc"));
     expect(bad.beep).toBe(true);
     expect(bad.effects).toEqual([]);
-    expect(bad.state.forms.get("opts")!.editing).toBe(false);
+    expect(bad.state.forms.get("opts")!.draft).toBeUndefined();
   });
 
   it("toggles a checkbox, asks a select's options, presses a button", () => {

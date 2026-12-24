@@ -9,7 +9,9 @@
 // - `initialized` logs `window/logMessage` (info: `[certificates] Removed 2
 //   expired certificates`), then asks `workspace/configuration` (section
 //   `fake`) and says `window/showMessage` with what it was given;
-// - a rename renames the document's first word, at the version it has;
+// - a rename renames the document's first word, at the version it has; to
+//   the name `unversioned` it answers a `changes` map, which names none, and
+//   only once the document has changed again;
 // - a change whose text holds APPLY sends `workspace/applyEdit` (a file
 //   `made.txt` beside the document created, the change's first line
 //   replaced by `applied`) and says the client's answer in
@@ -45,6 +47,8 @@ const texts = new Map();
 const versions = new Map();
 const slow = new Map();
 const waiting = new Map();
+/** The renames answered at their document's next change, by its URI. */
+const renaming = new Map();
 
 function send(message) {
   const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...message }));
@@ -172,6 +176,8 @@ function handle(message) {
         process.exit(3);
       }
       versions.set(params.textDocument.uri, params.textDocument.version);
+      renaming.get(params.textDocument.uri)?.();
+      renaming.delete(params.textDocument.uri);
       if (text.includes("APPLY")) {
         const { uri, version } = params.textDocument;
         void ask("workspace/applyEdit", {
@@ -285,6 +291,21 @@ function handle(message) {
     case "textDocument/rename": {
       const { uri } = params.textDocument;
       const word = /^\w*/u.exec(texts.get(uri) ?? "")[0];
+      if (params.newName === "unversioned") {
+        const range = {
+          start: { line: 0, character: 0 },
+          end: { line: 0, character: word.length },
+        };
+        renaming.set(uri, () =>
+          send({
+            id,
+            result: {
+              changes: { [uri]: [{ range, newText: params.newName }] },
+            },
+          }),
+        );
+        return;
+      }
       send({
         id,
         result: {

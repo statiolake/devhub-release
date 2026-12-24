@@ -28,7 +28,13 @@
  */
 
 import type { LspTraceEntry } from "../../../ipc/extensionHost";
-import { requestState, rowKey, tracePairs, type TraceRow } from "./model";
+import {
+  requestState,
+  rowsByKey,
+  TRACE_ANSWER_MS,
+  tracePairs,
+  type TraceRow,
+} from "./model";
 import type { TraceStream } from "./store";
 
 export interface TranscriptVersions {
@@ -114,7 +120,12 @@ export function lineOf(
   if (entry.kind === "request") {
     const state = requestState(row, rows, pairs, now);
     if (state.kind === "pending") bits.push("(pending)");
-    if (state.kind === "unanswered") bits.push(`(${state.reason})`);
+    if (state.kind === "unanswered")
+      bits.push(
+        state.why === "restarted"
+          ? "(never answered: the server started again)"
+          : `(no answer in ${String(TRACE_ANSWER_MS / 1000)} s)`,
+      );
     if (state.kind === "cancelled" && state.elapsedMs === undefined)
       bits.push("(cancelled)");
   }
@@ -174,12 +185,7 @@ export function transcript(
     return `${lines.join("\n")}\n`;
   }
   const pairs = tracePairs(streams);
-  const byKey = new Map<string, TraceRow>();
-  for (const stream of streams)
-    for (const entry of stream.entries) {
-      const key = rowKey(stream, entry.seq);
-      byKey.set(key, { key, stream, entry });
-    }
+  const byKey = rowsByKey(streams);
   const start = rows[0]!.entry.at;
   const named = shown.length > 1;
   for (const row of rows) {

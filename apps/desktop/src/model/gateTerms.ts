@@ -39,8 +39,14 @@
  * Pure: parsing, words and the reading of facts.
  */
 
+import { cutTo, lineTo } from "./cutText.js";
+import { shortId } from "./idNames.js";
 import { type AgentId } from "./ids.js";
-import { type TaskId, isNumbered, taskId } from "./orchestrationIds.js";
+import {
+  taskMark,
+  type TaskId,
+  parseMarkedTaskId,
+} from "./orchestrationIds.js";
 import {
   gitHubItemUrl,
   issueUrl,
@@ -48,6 +54,9 @@ import {
   parseGitHubItemUrl,
   parseIssueName,
 } from "./github.js";
+import { MINUTE_MS } from "./clock.js";
+import { formatInterval, parseInterval } from "./interval.js";
+import { everyOf } from "./everyOf.js";
 import { retiredWord } from "./retiredWords.js";
 import { dateTime } from "./clockTime.js";
 import { findUrls } from "./urlText.js";
@@ -55,13 +64,19 @@ import { Refusal } from "./refusal.js";
 import { programWhy } from "./programSaid.js";
 
 /** Every kind a gate takes, as a refusal lists them. */
-export const GATE_KINDS = ["cmd", "time", "external", "changed"] as const;
+export const GATE_KINDS = everyOf<GateTerm["kind"]>()([
+  "cmd",
+  "time",
+  "external",
+  "changed",
+]);
+
+const KINDS_SAID = GATE_KINDS.map((one) => `${one}:`).join("、");
 
 /**
  * Which kinds a gate takes (`Plan.gateRefusal`): what a refusal says.
  */
-export const GATE_LANE_KINDS =
-  "ゲートに使えるのは cmd:、external:、time:、changed: です。";
+export const GATE_LANE_KINDS = `ゲートに使えるのは ${KINDS_SAID} です。`;
 
 /**
  * What of an item a `changed:` condition compares, as read: everything
@@ -120,11 +135,11 @@ export type Satisfier =
   | { readonly kind: "clock" };
 
 /** The least a command waits between two runs. */
-export const CMD_MIN_EVERY_MS = 60_000;
+export const CMD_MIN_EVERY_MS = MINUTE_MS;
 /** A command's interval when none is given. */
-export const CMD_DEFAULT_EVERY_MS = 10 * 60_000;
+export const CMD_DEFAULT_EVERY_MS = 10 * MINUTE_MS;
 /** How long one run may take before it is stopped (and counts as unmet). */
-export const CMD_TIMEOUT_MS = 60_000;
+export const CMD_TIMEOUT_MS = MINUTE_MS;
 
 /**
  * How one run of a gate's `cmd:` condition ended: it exited (0 meets the
@@ -176,8 +191,7 @@ export function commandRunWords(run: CommandRun): string | undefined {
 
 /** Why a command failed, by its stderr (`programWhy`), cut to 200 characters. */
 export function commandSaid(stderr: string): string {
-  const line = programWhy(stderr);
-  return line.length <= 200 ? line : `${line.slice(0, 199)}…`;
+  return cutTo(programWhy(stderr), 200);
 }
 export const CMD_LIMIT = 2_000;
 export const EXTERNAL_LIMIT = 500;
@@ -191,7 +205,7 @@ export const GATE_CONDITIONS_MAX = 8;
  * wall-clock slots (:00 and :30), so the gates due fall due together. No
  * gate sets its own: how often to ask is not the orchestrator's to choose.
  */
-export const GATE_CHECK_EVERY_MS = 30 * 60_000;
+export const GATE_CHECK_EVERY_MS = 30 * MINUTE_MS;
 
 /**
  * Whether DevHub cannot check the gate itself, and so asks the orchestrator
@@ -209,17 +223,6 @@ export class GateTermError extends Refusal {
 
 function refuse(message: string): never {
   throw new GateTermError(message);
-}
-
-/** `30s`, `10m`, `2h`, `3d`: milliseconds, or undefined. */
-export function duration(text: string): number | undefined {
-  const match = /^(\d+)(s|m|h|d)$/u.exec(text.trim());
-  if (match === null) return undefined;
-  const n = Number(match[1]);
-  const unit = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[
-    match[2] as "s" | "m" | "h" | "d"
-  ];
-  return n * unit;
 }
 
 /**
@@ -276,24 +279,26 @@ export function parseGateTerm(
       refuse("cmd: にはコマンドを付けてください (cmd:'<shell>')。");
     if (unquoted.length > CMD_LIMIT)
       refuse(`cmd: のコマンドは ${String(CMD_LIMIT)} 文字までにしてください。`);
-    const everyMs = every === null ? CMD_DEFAULT_EVERY_MS : duration(every[1]!);
+    const everyMs =
+      every === null ? CMD_DEFAULT_EVERY_MS : parseInterval(every[1]!);
     if (everyMs === undefined)
       refuse(
         `cmd: every=${every![1]!} は時間の長さではありません (30s、10m、2h)。`,
       );
     if (everyMs < CMD_MIN_EVERY_MS)
       refuse(
-        `cmd: every= は ${String(CMD_MIN_EVERY_MS / 60_000)}m 以上にしてください (コマンドはマシンで動くので、忙しいループにしません)。`,
+        `cmd: every= は ${formatInterval(CMD_MIN_EVERY_MS)} 以上にしてください (コマンドはマシンで動くので、忙しいループにしません)。`,
       );
     return { kind: "cmd", command: unquoted, everyMs };
   }
   refuse(
-    `--until ${JSON.stringify(text)} はゲートの条件ではありません。${GATE_KINDS.map((one) => `${one}:`).join("、")} のどれかを使ってください (例: cmd:'curl -fsS https://…' every=10m、time:2026-11-20T09:00、external:'Bob の返事')。`,
+    `--until ${JSON.stringify(text)} はゲートの条件ではありません。${KINDS_SAID} のどれかを使ってください (例: cmd:'curl -fsS https://…' every=10m、time:2026-11-20T09:00、external:'Bob の返事')。`,
   );
 }
 
 /**
- * `--by`: who satisfies a gate. `%7` (`#7`, `t7`) a task; `agent=<id>`
+ * `--by`: who satisfies a gate. a task as it is typed with its
+ * mark (`%7`, `parseMarkedTaskId`); `agent=<id>`
  * an agent, by its id or name (the caller finds it); `clock` the clock (a gate
  * of times only); anything else a named party outside DevHub.
  */
@@ -305,9 +310,8 @@ export function parseSatisfier(
     refuse(
       "--by にはゲートを満たす者を付けてください: エージェント (agent=<id>)、タスク (%7)、DevHub の外の誰か ('upstream maintainer'、'acme security team')。",
     );
-  const task = /^(?:task=|%|#|t)(\d{1,9})$/u.exec(trimmed);
-  const number = Number(task?.[1]);
-  if (isNumbered(number)) return { kind: "task", task: taskId(number) };
+  const task = parseMarkedTaskId(trimmed);
+  if (task !== undefined) return { kind: "task", task };
   const agent = /^agent=(\S+)$/u.exec(trimmed);
   if (agent !== null) return { kind: "agent", named: agent[1]! };
   if (trimmed === "clock") return { kind: "clock" };
@@ -332,9 +336,9 @@ export const PERSON_GATE_REFUSAL =
 export function satisfierWords(by: Satisfier): string {
   switch (by.kind) {
     case "task":
-      return `%${String(by.task)}`;
+      return taskMark(by.task);
     case "agent":
-      return `agent=${by.agentId.slice(0, 8)}${by.name === undefined ? "" : ` (${by.name})`}`;
+      return `agent=${shortId(by.agentId)}${by.name === undefined ? "" : ` (${by.name})`}`;
     case "party":
       return by.name;
     case "clock":
@@ -353,21 +357,14 @@ export function isPerson(by: Satisfier): boolean {
 }
 
 function cmdWords(command: string): string {
-  const one = command.replace(/\s+/gu, " ").trim();
-  return one.length > 60 ? `${one.slice(0, 59)}…` : one;
-}
-
-export function everyWords(ms: number): string {
-  if (ms % 3_600_000 === 0) return `${String(ms / 3_600_000)}h`;
-  if (ms % 60_000 === 0) return `${String(ms / 60_000)}m`;
-  return `${String(Math.round(ms / 1_000))}s`;
+  return lineTo(command, 60);
 }
 
 /** A condition as a line says it: `issue-closed acme/web#123`. */
 export function termWords(condition: GateTerm): string {
   switch (condition.kind) {
     case "cmd":
-      return `cmd '${cmdWords(condition.command)}' every=${everyWords(condition.everyMs)}`;
+      return `cmd '${cmdWords(condition.command)}' every=${formatInterval(condition.everyMs)}`;
     case "time":
       return `time ${new Date(condition.at).toISOString()}`;
     case "external":
@@ -385,7 +382,7 @@ export function termWords(condition: GateTerm): string {
 export function termFull(condition: GateTerm): string {
   switch (condition.kind) {
     case "cmd":
-      return `「${condition.command}」が成功したら（every=${everyWords(condition.everyMs)}）`;
+      return `「${condition.command}」が成功したら（every=${formatInterval(condition.everyMs)}）`;
     case "external":
       return `「${condition.what}」`;
     case "time":

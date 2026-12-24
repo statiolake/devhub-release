@@ -8,6 +8,7 @@
  * `github.ts`'s, which clone is meant is `issues.ts`'s.
  */
 
+import { settingsProfile } from "../../model/configuredProfiles.js";
 import { noSuchProfile } from "./agentProfiles.js";
 import type {
 	AssignmentBranchWire,
@@ -44,6 +45,7 @@ import {
 	type GitHubItem,
 	NOT_AN_ITEM_URL,
 	sameRepositoryName,
+	repositoryName,
 } from "../../model/github.js";
 import {
 	requestedLocation,
@@ -92,7 +94,7 @@ export interface PreparedIssue {
 	readonly place: RequestedLocation;
 	readonly origin: OriginFetch | undefined;
 	/** The Workspace opened on it, when it is a worktree's. */
-	readonly workspaceId?: string;
+	readonly workspaceId?: WorkspaceId;
 }
 
 export interface IssueAssignRequest {
@@ -288,17 +290,15 @@ export class IssueAssignments {
 		const open = this.#ports.model().workspaces;
 		const clone = cloneForAssignment(
 			request.repository,
-			await deadlinedLookup(
-				`${request.repository.owner}/${request.repository.repository}`,
-				(cancel) =>
-					findClones(
-						config,
-						(place) =>
-							this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
-						request.repository,
-						open.map((workspace) => workspace.location),
-						cancel,
-					),
+			await deadlinedLookup(repositoryName(request.repository), (cancel) =>
+				findClones(
+					config,
+					(place) =>
+						this.#ports.gitCommand(runtimeFor(workspaceLocation(place))),
+					request.repository,
+					open.map((workspace) => workspace.location),
+					cancel,
+				),
 			),
 			open,
 			request.workspace,
@@ -349,9 +349,7 @@ export class IssueAssignments {
 				origin,
 			};
 		}
-		const profile = config.agent_profiles.find(
-			(candidate) => candidate.id === request.profile,
-		);
+		const profile = settingsProfile(config, request.profile);
 		if (profile === undefined) throw noSuchProfile(String(request.profile));
 		const action = this.#action(request.action);
 		if (request.action !== undefined && action === undefined)
@@ -507,9 +505,7 @@ export class IssueAssignments {
 		if (refusal !== undefined) throw workspaceFailure(refusal);
 		// What it is started to do is words of DevHub's, and one whose state is
 		// never known is told none.
-		const profile = this.#ports
-			.config()
-			.agent_profiles.find((candidate) => candidate.id === request.profileId);
+		const profile = settingsProfile(this.#ports.config(), request.profileId);
 		if (
 			request.actionId !== undefined &&
 			profile !== undefined &&
@@ -626,7 +622,7 @@ export class IssueAssignments {
 				git,
 				directory,
 				head.branch,
-				sameRepository ? undefined : `${head.owner}/${head.repository}`,
+				sameRepository ? undefined : repositoryName(head),
 			);
 			return head.state === undefined
 				? whereabouts

@@ -24,7 +24,7 @@ import { secretReferencesOf, secretUsesOf } from "../../model/configSecrets.js";
 import type { Config } from "../../model/config.js";
 import { LOGINS_NAMESPACE } from "../../model/configTables/credentials.js";
 import type { AgentGrant } from "../../model/grants.js";
-import type { PersistedAppState } from "../../model/stateRecord.js";
+import type { SnapshotKeysKept } from "../../model/snapshotKeys.js";
 import { errorWireAt, withDetail, failureText } from "../../model/failure.js";
 import type { Questions } from "../questions/questions.js";
 import { controlSocketPath } from "../cli/protocol.js";
@@ -46,6 +46,7 @@ import {
 	keptLoginNamespace,
 	LoginBook,
 } from "../secrets/logins.js";
+import { secretRef } from "../../model/secretRef.js";
 import { SecretDesk } from "../secrets/secretDesk.js";
 import { SecretUsed } from "../secrets/secretUsed.js";
 import { PassphraseBook } from "../secrets/ssh/passphrases.js";
@@ -72,8 +73,8 @@ export interface SecretsWiringPorts {
 	readonly config: () => Config;
 	/** The settings' file: the keys of `[claude]` are written there, and `secrets migrate` rewrites it. */
 	readonly settings: RunningSettings;
-	/** The state now: which snapshot keys its Agents name. */
-	readonly state: () => Readonly<PersistedAppState>;
+	/** Which keys the Agents' snapshots name now. */
+	readonly snapshotKeys: () => SnapshotKeysKept;
 	/** This run began from the last state saved (`LoadMetadata.setAside`). */
 	readonly stateWhole: boolean;
 	/** The environment programs start with, the login shell's. */
@@ -208,8 +209,11 @@ export class SecretsWiring {
 			passphrases: this.passphrases,
 			used: this.used,
 			uses: () => {
-				const named = secretUsesOf(this.#ports.config());
-				const refs = new Set(named.map((one) => one.ref));
+				// A setting and a profile take nothing but a reference.
+				const named = secretUsesOf(this.#ports.config()).map(
+					({ ref, use }) => ({ ref: secretRef(ref), use }),
+				);
+				const refs = new Set(named.map((one) => one.ref.uri));
 				// An Agent keeps the profile it was opened with, whose secrets the
 				// settings may not name any more.
 				const agents = this.#ports
@@ -219,7 +223,7 @@ export class SecretsWiring {
 						[...agent.profile.secretEnv]
 							.filter(([, ref]) => !refs.has(ref))
 							.map(([variable, ref]) => ({
-								ref,
+								ref: secretRef(ref),
 								use: {
 									kind: "agent",
 									name: agent.name,
@@ -540,7 +544,7 @@ export class SecretsWiring {
 		try {
 			this.#unreadKeys = await sweepSnapshotSecrets(
 				this.store,
-				this.#ports.state(),
+				this.#ports.snapshotKeys(),
 				this.references().map(({ ref }) => ref),
 				this.snapshotKeySink,
 				this.#unreadKeys,

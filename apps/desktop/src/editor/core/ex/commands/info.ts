@@ -5,6 +5,7 @@
  * one line is its output buffer (`:reg`, `:marks`).
  */
 
+import { describePlace } from "../../jumps";
 import { valueText } from "../../registers";
 import { vimError } from "../../../../model/vimErrors";
 import { markAt, putMark } from "../../actions/marks";
@@ -12,7 +13,6 @@ import { lastExecuted } from "../../actions/macro";
 import type { ExCommand, ExContext } from "../../context";
 import { defineEx } from "../../registry";
 import { controlsShown } from "../../text";
-import { bufferName, bufferOf } from "../../../session/model";
 
 // ---- :reg :di --------------------------------------------------------------------
 
@@ -97,17 +97,7 @@ export const marksList = defineEx({
       const mark = markAt(ctx, name);
       if (mark === undefined) continue;
       const { pos } = mark;
-      const text =
-        mark.buffer === ctx.buffer.id
-          ? ctx.buffer
-              .getLineContent(
-                Math.min(pos.lineNumber, ctx.buffer.getLineCount()),
-              )
-              .replace(/^\s+/u, "")
-          : bufferName(
-              ctx.session.state,
-              bufferOf(ctx.session.state, mark.buffer),
-            );
+      const text = describePlace(ctx, mark);
       rows.push(
         ` ${name} ${String(pos.lineNumber).padStart(6)} ${String(pos.column - 1).padStart(4)} ${text}`,
       );
@@ -180,7 +170,7 @@ export const undo = defineEx({
   bar: true,
   args: "none",
   run(ctx) {
-    if (ctx.undo(1) === 0) ctx.fail();
+    ctx.undo(1);
   },
 });
 
@@ -192,7 +182,7 @@ export const redo = defineEx({
   bar: true,
   args: "none",
   run(ctx) {
-    if (ctx.redo(1) === 0) ctx.fail();
+    ctx.redo(1);
   },
 });
 

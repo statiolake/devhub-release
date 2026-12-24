@@ -43,12 +43,10 @@ export function originValue(
 export function parsePaneOrigin(
   value: string | undefined,
 ): PaneOrigin | undefined {
-  const [machine, workspaceId, agentId, ...more] = value?.split("\t") ?? [];
-  if (!isMachineId(machine) || !workspaceId || !agentId || more.length > 0)
+  const [machine, workspaceId, written, ...more] = value?.split("	") ?? [];
+  if (!isMachineId(machine) || !workspaceId || more.length > 0)
     return undefined;
-  return {
-    machine,
-    workspaceId,
-    agentId: agentId === NO_AGENT ? undefined : agentIdWritten(agentId),
-  };
+  if (written === NO_AGENT) return { machine, workspaceId, agentId: undefined };
+  const agentId = agentIdWritten(written);
+  return agentId === undefined ? undefined : { machine, workspaceId, agentId };
 }

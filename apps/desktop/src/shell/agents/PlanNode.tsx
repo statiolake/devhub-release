@@ -8,8 +8,6 @@ import type { ComponentProps, CSSProperties, RefObject } from "react";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { primaryAgent } from "../../model/boardReading";
 import { agentStatusWord, type AgentStatus } from "../../model/agentStatus";
-import { CLOSING_WORD } from "../../model/stoppedAgent";
-import { PlaceChip } from "../components/PlaceChip";
 import {
   agentStatus,
   StatusMark,
@@ -33,7 +31,7 @@ import {
   RIPPLE_MS,
   type GraphNode,
 } from "./planGraph";
-import { runsTold } from "./TaskAgents";
+import { AgentMark } from "./TaskAgents";
 import { PinToggle } from "./TaskHead";
 import { taskMenuHandlers } from "./taskMenu";
 
@@ -128,20 +126,10 @@ export function PlanNode({
         // none, the title has the line (planGraph.css).
         main === undefined ? null : (
           <span className="orchestrator-node-meta">
-            <PlaceChip
-              kind="agent"
-              size="small"
+            <AgentMark
+              agent={main}
               status={nodeAgentStatus(main.status, turning)}
-              // Too small for more than the name: what it
-              // runs on is said here.
-              title={`${
-                main.status === undefined
-                  ? main.name
-                  : `${main.name}: ${main.closing === true ? CLOSING_WORD : agentStatusWord(main.status)}`
-              }${runsTold(main.runs)}`}
-            >
-              <span className="mac-place-chip-name">{main.name}</span>
-            </PlaceChip>
+            />
           </span>
         )
       ) : node.check === undefined ? (

@@ -15,12 +15,18 @@ import {
 	field,
 	stringField,
 } from "./wire.js";
-import type {
-	FileDiff,
-	RequestSubject,
-	ToolOutputPart,
-	ToolStatus,
+import { diffHunks } from "../../../../model/lineDiff.js";
+import {
+	entryId,
+	type EntryId,
+	type FileDiff,
+	type RequestSubject,
+	type ToolOutputPart,
+	type ToolStatus,
 } from "../../../../model/conversation.js";
+
+/** The transcript's entry of the agent's call `callId`. */
+export const callEntry = (callId: string): EntryId => entryId(`tool/${callId}`);
 
 export function toolStatus(raw: string | undefined): ToolStatus | undefined {
 	switch (raw) {
@@ -36,22 +42,19 @@ export function toolStatus(raw: string | undefined): ToolStatus | undefined {
 	}
 }
 
-/** A unified diff of `oldText` to `newText`, whole-file, for a change ACP gives as both texts. */
+/** The unified diff of a change ACP gives as the file's text before (undefined: there was no file) and after. */
 export function wholeFileDiff(
 	path: string,
 	before: string | undefined,
 	after: string,
 ): string {
-	const lines = (value: string) =>
-		value.length === 0 ? [] : value.replace(/\n$/u, "").split("\n");
-	const old = before === undefined ? [] : lines(before);
-	const now = lines(after);
 	return [
 		`--- ${before === undefined ? "/dev/null" : path}`,
 		`+++ ${path}`,
-		`@@ -${old.length === 0 ? 0 : 1},${old.length} +${now.length === 0 ? 0 : 1},${now.length} @@`,
-		...old.map((line) => `-${line}`),
-		...now.map((line) => `+${line}`),
+		...diffHunks(before ?? "", after).flatMap(({ header, lines }) => [
+			header,
+			...lines,
+		]),
 		"",
 	].join("\n");
 }

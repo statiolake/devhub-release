@@ -11,13 +11,12 @@ import {
 } from "./config.js";
 import {
   permissionsOf,
-  valueAt,
   type PermissionFields,
 } from "./configTables/declare.js";
 import { CONFIG_SCHEMA_VERSION, SETTINGS_FILE } from "./configTables/index.js";
 import { changeLine } from "./settingsDiff.js";
 import { renderValue, valuesEqual, type TomlValue } from "./tomlValue.js";
-import { spelled, startsWith, type TomlPath } from "./tomlPath.js";
+import { itemAt, spelled, startsWith, type TomlPath } from "./tomlPath.js";
 
 /** An entry of the file and what a change does to it, said in a line. */
 export interface ChangedEntry {
@@ -105,7 +104,7 @@ export function closedEntry(
   | undefined {
   const own = PERMISSIONS.find((one) => startsWith(segments, one.path));
   if (own !== undefined) {
-    const value = own.closed(valueAt(document, own.path));
+    const value = own.closed(itemAt(document, own.path));
     return { at: own.path, value, said: own.said, permissions: [own] };
   }
   const held = PERMISSIONS.filter((one) => startsWith(one.path, segments));
@@ -140,8 +139,8 @@ export function loosenedBy(
 ): readonly ChangedEntry[] {
   const defaults = configDocument(defaultConfig());
   return permissions.flatMap((permission): ChangedEntry[] => {
-    const now = valueAt(stated, permission.path) as TomlValue | undefined;
-    const becomes = valueAt(defaults, permission.path) as TomlValue | undefined;
+    const now = itemAt(stated, permission.path) as TomlValue | undefined;
+    const becomes = itemAt(defaults, permission.path) as TomlValue | undefined;
     const least = permission.closed(now);
     if (valuesEqual(now, becomes) || valuesEqual(becomes, least)) return [];
     if (

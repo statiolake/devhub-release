@@ -18,6 +18,7 @@
  */
 
 import {
+	loopGoesOn,
 	loopHeldBy,
 	loopMessage,
 	loopRefused,
@@ -47,13 +48,6 @@ export interface LoopRecord {
 /** How soon a loop that is due and did not go is looked at again, whatever happens meanwhile. */
 const RECHECK_MS = 60_000;
 
-/** Whether it sends anything more by itself. */
-function going(loop: AgentLoop | undefined): loop is AgentLoop {
-	return (
-		loop !== undefined && loop.paused === undefined && loop.ended === undefined
-	);
-}
-
 export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	protected readonly origin = "loop";
 	protected readonly shows = "loop";
@@ -77,7 +71,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	/** When the loop comes next by itself, if nothing but its time holds it. */
 	override get comesAt(): number | undefined {
 		const loop = this.value;
-		return going(loop) && loopHeldBy(this.ports.transcript()) !== "limit"
+		return loopGoesOn(loop) && loopHeldBy(this.ports.transcript()) !== "limit"
 			? loop.next
 			: undefined;
 	}
@@ -169,7 +163,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 				return this.#change({ ...loop, session: sessionId });
 			}
 		}
-		if (going(loop)) {
+		if (loopGoesOn(loop)) {
 			if (now >= loop.until) return this.#change({ ...loop, ended: "days" });
 			if (gone) return this.#change({ ...loop, paused: "program" });
 			if (first && loop.next <= now)
@@ -192,7 +186,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	get isDue(): boolean {
 		const loop = this.value;
 		return (
-			going(loop) &&
+			loopGoesOn(loop) &&
 			this.ports.clock.now() >= loop.next &&
 			loopHeldBy(this.ports.transcript()) === undefined &&
 			this.ports.free()
@@ -203,7 +197,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 	#rest(): void {
 		this.draw();
 		const loop = this.value;
-		if (!this.followed || !going(loop)) return this.#timer.disarm();
+		if (!this.followed || !loopGoesOn(loop)) return this.#timer.disarm();
 		const now = this.ports.clock.now();
 		const at =
 			loop.next > now ? Math.min(loop.next, loop.until) : now + RECHECK_MS;
@@ -295,7 +289,7 @@ export class LoopKeeper extends RecordKeeper<AgentLoop> {
 
 	protected draw(): void {
 		const loop = this.value;
-		const due = going(loop) && this.ports.clock.now() >= loop.next;
+		const due = loopGoesOn(loop) && this.ports.clock.now() >= loop.next;
 		if (
 			this.#shown === undefined
 				? loop === undefined

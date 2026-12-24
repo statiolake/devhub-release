@@ -68,7 +68,7 @@ export class TaskManagerFeed {
 
 	/** The Task Manager's Stop: the Agent's own stop, with its question. */
 	stopAgent(agentId: AgentId): void {
-		this.#ports.closeQuestions.closeAgent(agentId);
+		void this.#ports.closeQuestions.closeAgent(agentId);
 	}
 
 	/** The Task Manager's Reveal: select it, and bring the window forward. */

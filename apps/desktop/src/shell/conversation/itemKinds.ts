@@ -26,7 +26,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ItemKindWire } from "../../ipc/links";
-import { type IssueReference, issueName } from "../../model/github";
+import { type IssueReference, issueNameKey } from "../../model/github";
 import { AskedInBatches } from "./askedInBatches";
 
 /** How long a kind not known is left before it is asked about again. */
@@ -34,10 +34,6 @@ export const KIND_ASK_AGAIN_MS = 60_000;
 
 /** At most this many references in one request. */
 const BATCH = 100;
-
-function keyOf(item: IssueReference): string {
-  return issueName(item).toLowerCase();
-}
 
 export class ItemKinds {
   /** A reference's key → what main said, and when (for `unknown`). */
@@ -62,7 +58,7 @@ export class ItemKinds {
 
   /** What `item` is, `undefined` until main has said. */
   kind(item: IssueReference): ItemKindWire | undefined {
-    return this.#kinds.known(keyOf(item))?.answer;
+    return this.#kinds.known(issueNameKey(item))?.answer;
   }
 
   /**
@@ -70,7 +66,7 @@ export class ItemKinds {
    * not known since less than `KIND_ASK_AGAIN_MS` ago.
    */
   want(item: IssueReference): void {
-    const key = keyOf(item);
+    const key = issueNameKey(item);
     const known = this.#kinds.known(key);
     if (
       known !== undefined &&
@@ -82,7 +78,7 @@ export class ItemKinds {
 
   /** `listener` is called when what `item` is may have changed. */
   subscribe(item: IssueReference, listener: () => void): () => void {
-    return this.#kinds.subscribe(keyOf(item), listener);
+    return this.#kinds.subscribe(issueNameKey(item), listener);
   }
 }
 

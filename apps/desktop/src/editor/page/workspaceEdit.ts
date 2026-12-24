@@ -6,8 +6,8 @@
  *
  * - **Text edits only: all or nothing** (LSP's `textOnlyTransactional`).
  *   Every file not loaded is loaded first as a hidden buffer; then, with
- *   nothing awaited in between, every step is checked (the version the
- *   server made it for against the page's, `PageHosts.version`; the ranges;
+ *   nothing awaited in between, every step is checked (the text it was
+ *   made for is the buffer's: `madeFor`; the ranges;
  *   no two edits overlapping; the buffer may be changed) and only then is
  *   any applied. One refused step refuses the whole edit.
  * - **With file operations: in order, stopping at the first failure**
@@ -35,7 +35,12 @@ import type {
 } from "../../ipc/editorFiles";
 import { failureText } from "../../model/failure";
 import { failureWords } from "../../shell/failure";
-import { checkRange, fromDocument, type DocumentLines } from "../core/buffer";
+import {
+  checkRange,
+  fromDocument,
+  type DocumentLines,
+  type TextBuffer,
+} from "../core/buffer";
 import { sameFile, type FileRef } from "../../model/workspaceFile";
 import {
   isFileOperation,
@@ -47,12 +52,19 @@ import type { WorkspaceEdits } from "../core/languageFeatures";
 import { comparePos, rangeEnd, rangeStart, type TextEdit } from "../core/types";
 import { bufferOfFile, unsavedAt } from "../session/buffers";
 import { baseName, parentPath } from "../../model/pathNames";
-import type { BufferNumber, Session } from "../session/model";
+import {
+  bufferOf,
+  isModified,
+  machinePath,
+  type BufferNumber,
+  type Session,
+} from "../session/model";
+import { isWithin } from "../../model/pathWithin";
 import { saysMore, Refusal } from "../../model/refusal";
 
 /** A buffer's text as the applier may check and change it. */
 export interface EditedBuffer {
-  readonly lines: DocumentLines;
+  readonly lines: DocumentLines & Pick<TextBuffer, "getVersionId">;
   /** Why it may not be changed now (loading, read-only, refused), if so. */
   readonly unchangeable?: string;
 }
@@ -97,6 +109,9 @@ interface Resolved {
   /** The step's edits in the buffer's coordinates (`fromDocument`). */
   readonly edits: readonly TextEdit[];
 }
+
+/** The text (`getVersionId`) an edit's own steps left each buffer they touched with. */
+type LeftTexts = Map<BufferNumber, number>;
 
 export class EditApplier {
   constructor(private readonly target: EditTarget) {}
@@ -212,10 +227,27 @@ export class EditApplier {
   /** File operations among the steps: each in turn, stopping at the first that fails. */
   private async inOrder(edit: WorkspaceEdit): Promise<void> {
     let done = 0;
+    const left: LeftTexts = new Map();
+    const leave = (buffer: BufferNumber) => {
+      const text = this.target.text(buffer);
+      if (text !== undefined) left.set(buffer, text.lines.getVersionId());
+    };
     try {
       for (const step of edit) {
-        if (isFileOperation(step)) await this.operate(step);
-        else {
+        if (isFileOperation(step)) {
+          // What it moves is, under its new path, the text it was before.
+          if (step.kind === "rename")
+            for (const entry of this.target.session.buffers.values()) {
+              const path = machinePath(entry);
+              if (
+                path !== undefined &&
+                isWithin(path, step.from.path) &&
+                !left.has(entry.number)
+              )
+                leave(entry.number);
+            }
+          await this.operate(step);
+        } else {
           const one =
             this.loaded(step) ??
             this.resolved(step, await this.load(step.file.path));
@@ -223,8 +255,9 @@ export class EditApplier {
             throw new Refused(
               `E: 編集の待機中に ${step.file.path} が閉じられました`,
             );
-          this.check(one);
+          this.check(one, left);
           this.target.edit(one.buffer, [sorted(one.edits)]);
+          leave(one.buffer);
         }
         done += 1;
       }
@@ -253,9 +286,9 @@ export class EditApplier {
               `E: ${op.file.path} を作成できません: 既に存在します`,
             );
           }
-          done(await t.remove(op.file.path), "replace", op.file.path);
+          done(await t.remove(op.file.path), `${op.file.path} を置き換え`);
         }
-        done(await t.create(op.file.path), "create", op.file.path);
+        done(await t.create(op.file.path), `${op.file.path} を作成`);
         return;
       }
       case "rename": {
@@ -274,8 +307,11 @@ export class EditApplier {
             `E: ${op.from.path} を ${op.to.path} に名前変更できません: ${unsaved}`,
           );
         if (at.kind !== "none")
-          done(await t.remove(op.to.path), "replace", op.to.path);
-        done(await t.rename(op.from.path, op.to.path), "rename", op.from.path);
+          done(await t.remove(op.to.path), `${op.to.path} を置き換え`);
+        done(
+          await t.rename(op.from.path, op.to.path),
+          `${op.from.path} を ${op.to.path} に名前変更`,
+        );
         t.moved(op.from.path, op.to.path);
         return;
       }
@@ -291,7 +327,7 @@ export class EditApplier {
           throw new Refused(
             `E: ${op.file.path} を削除できません: フォルダが空ではなく、編集は中身を削除しません`,
           );
-        done(await t.remove(op.file.path), "delete", op.file.path);
+        done(await t.remove(op.file.path), `${op.file.path} を削除`);
         return;
       }
     }
@@ -357,23 +393,50 @@ export class EditApplier {
     }
   }
 
-  /** A step's buffer, version, ranges and overlaps, as they are now. */
-  private check({ step, buffer, edits }: Resolved): void {
+  /**
+   * The one rule of every edit: its positions are places in the text it was
+   * made for, so it goes into that text only. That is the version it names
+   * or, naming none, the file on the disk; a later step of one edit is made
+   * for what the steps before it left (`left`).
+   */
+  private madeFor(
+    { file: { path }, version }: FileTextEdit,
+    buffer: BufferNumber,
+    lines: EditedBuffer["lines"],
+    left: number | undefined,
+  ): void {
+    if (left !== undefined) {
+      if (lines.getVersionId() !== left)
+        throw new Refused(
+          `E: 編集の途中で ${path} が変更されました: 続きを適用していません`,
+        );
+      return;
+    }
+    if (version === undefined) {
+      if (isModified(bufferOf(this.target.session, buffer)))
+        throw new Refused(
+          `E: 編集はディスク上の ${path} に対して作られましたが、${baseName(path)} には保存していない変更があります: 何も変更していません。保存してから、もう一度実行してください`,
+        );
+      return;
+    }
+    const now = this.target.version(buffer);
+    if (now !== version)
+      throw new Refused(
+        now === undefined
+          ? `E: 編集は ${path} のバージョン ${String(version)} 向けですが、そのバージョンはどの言語サーバーにも送っていません`
+          : `E: 編集の作成後に ${path} が変更されました（バージョン ${String(version)}、現在 ${String(now)}）: 何も変更していません`,
+      );
+  }
+
+  /** A step's buffer, the text it was made for, its ranges and overlaps, as they are now. */
+  private check({ step, buffer, edits }: Resolved, left?: LeftTexts): void {
     const path = step.file.path;
     const text = this.target.text(buffer);
     if (text === undefined)
       throw new Refused(`E: ${path} は編集用に読み込まれていません`);
     if (text.unchangeable !== undefined)
       throw new Refused(`E: ${path} を編集できません: ${text.unchangeable}`);
-    if (step.version !== undefined) {
-      const now = this.target.version(buffer);
-      if (now !== step.version)
-        throw new Refused(
-          now === undefined
-            ? `E: 編集は ${path} のバージョン ${String(step.version)} 向けですが、そのバージョンはどの言語サーバーにも送っていません`
-            : `E: 編集の作成後に ${path} が変更されました（バージョン ${String(step.version)}、現在 ${String(now)}）: 何も変更していません`,
-        );
-    }
+    this.madeFor(step, buffer, text.lines, left?.get(buffer));
     for (const e of edits) {
       try {
         checkRange(text.lines, e.range);
@@ -421,7 +484,8 @@ function refuseContainerFiles(edit: WorkspaceEdit): void {
   }
 }
 
-function done(result: EditorPathDoneWire, what: string, path: string): void {
+/** `what` was asked of the machine (`<path> を作成`): refused, with why, when it was not done. */
+function done(result: EditorPathDoneWire, what: string): void {
   if (result.kind !== "done")
-    throw new Refused(`E: ${what} を ${path} できません: ${result.reason}`);
+    throw new Refused(`E: ${what}できません: ${result.reason}`);
 }

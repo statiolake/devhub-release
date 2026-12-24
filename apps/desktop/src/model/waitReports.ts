@@ -16,11 +16,14 @@
  * Pure.
  */
 
+import { taskMark, taskTag } from "./orchestrationIds.js";
+import { cutTo } from "./cutText.js";
 import type { Task } from "./tasks.js";
 import { MINUTE_MS } from "./clock.js";
 import type { SkippedProfile } from "./orchestratorPurposes.js";
 import type { RowKind } from "./condition.js";
 import { clockTime } from "./clockTime.js";
+import { TITLE_LIMIT } from "./escalationChecks.js";
 import {
   ACT_WORDS,
   HELD_UNTIL_ON,
@@ -140,7 +143,7 @@ export function ownReport(
   tried: Tried,
   shown: Pick<ReportWords, "now">,
 ): Pick<Trouble, "title" | "markdown" | "reason"> {
-  const ref = `%${String(task.id)}`;
+  const ref = taskMark(task.id);
   const failed = on.kind === "retry" ? on.failed : undefined;
   const { stuck: why, can } =
     on.kind === "retry"
@@ -171,10 +174,12 @@ export function ownReport(
   ];
   return {
     ...(failed !== undefined ? { reason: failed.reason } : {}),
-    title: (failed !== undefined
-      ? `${ref} の${why}`
-      : `放置から進められない: ${ref} ${why}`
-    ).slice(0, 200),
+    title: cutTo(
+      failed !== undefined
+        ? `${ref} の${why}`
+        : `放置から進められない: ${ref} ${why}`,
+      TITLE_LIMIT,
+    ),
     markdown: [
       "## 問題",
       failed !== undefined
@@ -310,7 +315,7 @@ export function causeReport(
       words.what,
       "",
       "## 止まっているタスク",
-      ...read.tasks.map((one) => `- %${String(one.id)}「${one.title}」`),
+      ...read.tasks.map((one) => `- ${taskTag(one)}`),
       ...(tried.length === 0 ? [] : ["", "## DevHub が試したこと", ...tried]),
       "",
       "## できること",

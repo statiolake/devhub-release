@@ -262,7 +262,20 @@ export const RowChanges = createContext<{
   readonly unsaved?: ReadonlyMap<string, string>;
   /** The fields with text typed that is not committed: commits it, or answers false where it is no value. */
   readonly typed?: Set<() => boolean>;
+  /**
+   * `go` takes fields off the page: what is typed in them is committed first,
+   * and what cannot be is asked about before it is dropped.
+   */
+  readonly leave?: (go: () => void) => void;
 }>({});
+
+/** `RowChanges.leave`; where nothing is told of what is typed, nothing is asked. */
+export function useLeave(): (go: () => void) => void {
+  return useContext(RowChanges).leave ?? goes;
+}
+const goes = (go: () => void) => {
+  go();
+};
 
 /** The row a control is in. */
 const RowOf = createContext<string | undefined>(undefined);
@@ -270,9 +283,10 @@ const RowOf = createContext<string | undefined>(undefined);
 /**
  * A field whose text is its own until it is committed: while it has some
  * (`typed`), the window knows, and has it committed before the field goes with
- * it. `commit` answers false where the text is no value.
+ * it. `commit` answers false where the text is no value, or is one only by a
+ * button of its form.
  */
-function useTyped(typed: boolean, commit: () => boolean) {
+export function useTyped(typed: boolean, commit: () => boolean) {
   const { typed: fields, acting } = useContext(RowChanges);
   const row = useContext(RowOf);
   const latest = useRef(commit);
@@ -623,8 +637,8 @@ export function TextField({
  * A `TextField` with a different key rule, and that is the whole difference.
  * Return commits a field; here Return is a *newline*, because the value is
  * prose and a person writing the second line of it has not finished. So it
- * commits when it is left, the way a Mac text area does, and Escape puts back
- * what was there before.
+ * commits when it is left, the way a Mac text area does, by Escape too, which
+ * is the window's: one key press takes back a word, not a page of prose.
  *
  * Which means there is no "press Return" prompt under it. The unapplied note
  * would be telling somebody to do the one thing that will not apply it.
@@ -664,11 +678,6 @@ export function TextArea({
           setPending(event.target.value);
         }}
         onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          setPending(undefined);
-        }}
       />
     </div>
   );
@@ -728,6 +737,52 @@ export function NumberField({
       trailing={unit ? <span className="mac-caption">{unit}</span> : undefined}
     />
   );
+}
+
+/** What the rows of a list are, each by what it says, and the key each is drawn by. */
+interface RowKeys {
+  readonly says: readonly string[];
+  readonly keys: readonly number[];
+}
+
+/**
+ * A key for each row of a list whose entries have none, which stays with its
+ * entry as others are taken out or moved: what is typed in a row and not
+ * committed is of that entry, not of the place. `moved` says what a change of
+ * the list's own did, by which row each now was; what came from elsewhere is
+ * matched by what the rows say, and a row that says something new is the one
+ * that was in its place.
+ */
+function useRowKeys(says: readonly string[]) {
+  const next = useRef(0);
+  const had = useRef<RowKeys>({ says: [], keys: [] });
+  const was = had.current;
+  if (
+    says.length !== was.says.length ||
+    says.some((s, i) => s !== was.says[i])
+  ) {
+    const left = new Set(was.keys.keys());
+    const from = (at: number | undefined) =>
+      at !== undefined && left.delete(at) ? was.keys[at] : undefined;
+    const same = says.map((s, i) => (was.says[i] === s ? from(i) : undefined));
+    const found = says.map(
+      (s, i) => same[i] ?? from([...left].find((at) => was.says[at] === s)),
+    );
+    had.current = {
+      says,
+      keys: found.map((key, i) => key ?? from(i) ?? (next.current += 1)),
+    };
+  }
+  return {
+    keys: had.current.keys,
+    moved: (rows: readonly number[]) => {
+      const { says: said, keys } = had.current;
+      had.current = {
+        says: rows.map((at) => said[at]!),
+        keys: rows.map((at) => keys[at]!),
+      };
+    },
+  };
 }
 
 /** One typed field of an entry in an `EntryList`. */
@@ -793,6 +848,14 @@ export function EntryList<T>({
     drawAdding(next);
   };
   const rows = adding === undefined ? values : [...values, adding];
+  const { keys, moved } = useRowKeys(
+    rows.map((entry) => JSON.stringify(fields.map(({ text }) => text(entry)))),
+  );
+  /** The list is its rows `places` now, in that order. */
+  const rearrange = (places: readonly number[]) => {
+    moved(adding === undefined ? places : [...places, values.length]);
+    onChange(places.map((at) => values[at]!));
+  };
   const saysNothing = (entry: T) =>
     fields.every((field) => field.text(entry) === "");
   // One that says only a part of what it must is no entry yet.
@@ -818,10 +881,9 @@ export function EntryList<T>({
       {rows.map((entry, index) => {
         const isAdded = index === values.length;
         return (
-          // Two identical arguments are two arguments: position is the identity.
           <div
             className={`sf-token${fields.length > 1 ? " sf-token-pair" : ""}`}
-            key={index}
+            key={keys[index]}
           >
             {fields.map((field, at) => (
               <TextField
@@ -855,12 +917,9 @@ export function EntryList<T>({
                 aria-label={`${fields[0]!.label(entry, index)} を上に移動`}
                 disabled={index === 0 || isAdded}
                 onClick={() => {
-                  const next = [...values];
-                  [next[index - 1], next[index]] = [
-                    next[index]!,
-                    next[index - 1]!,
-                  ];
-                  onChange(next);
+                  const places = [...values.keys()];
+                  places.splice(index - 1, 2, index, index - 1);
+                  rearrange(places);
                 }}
               >
                 <ChevronUpGlyph />
@@ -872,8 +931,7 @@ export function EntryList<T>({
               aria-label={removeLabel(entry, index)}
               onClick={() => {
                 if (isAdded) setAdding(undefined);
-                else
-                  onChange(values.filter((_, position) => position !== index));
+                else rearrange([...values.keys()].filter((at) => at !== index));
               }}
             >
               <MinusGlyph />

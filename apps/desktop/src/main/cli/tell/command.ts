@@ -18,6 +18,9 @@
  * DevHub, and no command line can make it for them.
  */
 
+import type { Estimate } from "../../../model/plan.js";
+import type { DevhubSkillName } from "../../agent/devhubSkill.js";
+import { type PendingState } from "../../../model/escalations.js";
 import type { OrchestratorMode } from "../../../model/orchestratorModes.js";
 import type { DevhubLinkKind } from "../../../model/devhubLink.js";
 import type { ScreenJudgement } from "../../../model/screening.js";
@@ -43,7 +46,10 @@ import {
 import type { NodeRef } from "../../../model/plan.js";
 import type { PriorityPlace } from "../../../model/priority.js";
 import type { TaskRole } from "../../../model/taskAgents.js";
-import type { TokenGrouping, TokenView } from "../../../ipc/tokenUsage.js";
+import type {
+	TokenGrouping,
+	TokenView,
+} from "../../../model/tokenGroupings.js";
 import type { TokenSince } from "./tokens.js";
 import { TellLine, type ByName } from "./line.js";
 import { LINES, type DeclaredVerb } from "./lines.js";
@@ -54,18 +60,18 @@ import {
 	DEFAULT_SESSIONS_LIMIT,
 	DEFAULT_AGENT_WAIT_SECONDS,
 	formOf,
+	synopsisOfVerb,
 	formsOf,
 	helpOf,
 	helpUnder,
 	VERB_CARDS,
 	type CardedVerb,
 	type DeclaredCard,
+	type AgentWaitUntil,
 } from "../../../model/verbCards.js";
 import { asksForHelp } from "../../../model/argumentWords.js";
 import { signatureText } from "../../../model/commandLine.js";
 import { PANE_DECLARATIONS } from "../../../model/paneCommands.js";
-
-export type AgentWaitUntil = "idle" | "waiting" | "any";
 
 /** The answer to one question of a request: `--q <question> --option <n>... --text <t>`. */
 export interface AnswerPart {
@@ -115,7 +121,7 @@ type MadeCommand =
 			readonly orchestrator?: true;
 			readonly config?: true;
 			/** `--member`, `--terminal`, `--browser`: that on-demand skill beside /devhub. */
-			readonly name?: "devhub-member" | "devhub-terminal" | "devhub-browser";
+			readonly name?: Exclude<DevhubSkillName, "devhub">;
 	  }
 	| {
 			readonly verb: "workspace-open";
@@ -584,7 +590,7 @@ type MadeCommand =
 	  }
 	| {
 			readonly verb: "escalation-list";
-			readonly state?: "draft" | "screening" | "open";
+			readonly state?: PendingState;
 			readonly task?: TaskId;
 			/** `--kind approval`: of that kind. */
 			readonly kind?: EscalationKind;
@@ -603,7 +609,7 @@ type MadeCommand =
 			readonly before?: readonly NodeRef[];
 			/** `--deadline`: ms since the epoch. */
 			readonly deadline?: number;
-			readonly estimate?: string;
+			readonly estimate?: Estimate;
 			readonly scope?: readonly string[];
 			/** `--priority V` / `--priority-before T` / `--priority-after T`: its priority. */
 			readonly priority?: PriorityPlace;
@@ -614,7 +620,7 @@ type MadeCommand =
 			readonly verb: "task-edit";
 			readonly id: TaskId;
 			readonly title?: string;
-			readonly estimate?: string;
+			readonly estimate?: Estimate;
 			/** Replaces the scope (`--no-scope`: `[]`). */
 			readonly scope?: readonly string[];
 	  }
@@ -750,7 +756,10 @@ export type BrowserVerb = Extract<DeclaredVerb, `browser-${string}`>;
 type RanIn = { readonly cwd?: string };
 
 /** The verbs whose command is what their card says they take. */
-type TakenVerb = Exclude<DeclaredVerb, MadeCommand["verb"] | BrowserVerb>;
+type TakenVerb = Exclude<
+	DeclaredVerb,
+	MadeCommand["verb"] | BrowserVerb | "settings-check"
+>;
 
 /**
  * A verb and what it is asked with. What a card says its verb takes
@@ -769,6 +778,11 @@ export type TellCommand =
 			} & ByName<DeclaredCard<V>["takes"]> &
 				RanIn;
 	  }[Exclude<BrowserVerb, "browser-run">]
+	| ({
+			readonly verb: "settings-check";
+			/** The text of `file`, read where the command ran. */
+			readonly source?: string;
+	  } & ByName<DeclaredCard<"settings-check">["takes"]>)
 	| ({
 			readonly verb: "browser-run";
 			/** The script's text, read where the command ran, or piped in (`filename` `stdin`). */
@@ -1018,7 +1032,9 @@ function begunWith<T extends { readonly words: readonly string[] }>(
 
 /** `words`, what stands after the words `verb` is typed as, made its command. */
 function readVerb(verb: DeclaredVerb, words: readonly string[]): TellCommand {
-	const line = new TellLine(VERB_CARDS[verb].takes, words);
+	const line = new TellLine(VERB_CARDS[verb].takes, words, () =>
+		synopsisOfVerb(verb),
+	);
 	const read = LINES[verb] as ((read: typeof line) => TellCommand) | undefined;
 	return read?.(line) ?? ({ verb, ...line.byName() } as unknown as TellCommand);
 }

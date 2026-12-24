@@ -11,7 +11,7 @@
  * `syncTrees`).
  */
 
-import type { WorkspaceId } from "../../model/ids.js";
+import type { WorkspaceId, AgentId } from "../../model/ids.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { boardAlone } from "../../model/snapshotReading.js";
 import type { Config } from "../../model/config.js";
@@ -26,7 +26,7 @@ import type { EditorHost } from "../editorHost/editorHost.js";
 import { machineStreamKey } from "../terminal/machineWatch.js";
 import { broadcastReceivers } from "../../model/layoutTree.js";
 import { allPanes } from "../../model/layoutShape.js";
-import { pageTouchKey, type PageKind } from "../../model/pageKinds.js";
+import { pagesTouched, type PageKind } from "../../model/pageKinds.js";
 import type { PtyHostClient } from "../ptyHost/client.js";
 import {
 	editorPagesWanted,
@@ -66,7 +66,7 @@ export interface PagePublicationPorts {
 	/** The keyboard is in the Sidebar because the person asked for it there. */
 	readonly keyboardInSidebar: () => boolean;
 	/** Every Agent the model has, by id. */
-	readonly agentIds: () => ReadonlySet<string>;
+	readonly agentIds: () => ReadonlySet<AgentId>;
 	/** Each Workspace's name, as the Sidebar says it. */
 	readonly workspaceLabels: () => ReadonlyMap<string, string>;
 	/**
@@ -236,9 +236,7 @@ export class PagePublication {
 		// follow it when it moved, every Workspace's.
 		const operations = JSON.stringify(
 			snapshot.workspaces.map((workspace) =>
-				Object.entries(workspace.touches ?? {}).filter(([key]) =>
-					key.startsWith(pageTouchKey("browser", "")),
-				),
+				pagesTouched(workspace.touches, "browser"),
 			),
 		);
 		if (operations !== this.#operationsSaid) {

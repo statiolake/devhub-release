@@ -190,6 +190,23 @@ describe("devhub --tell's words, as the app reads them", () => {
 		).toMatchObject({ kind: "tell", command: { source: "return 1;" } });
 	});
 
+	it("asks for the file 'settings check' names, read by who runs it and never on DevHub's machine", async () => {
+		const argv = ["settings", "check", "--file", "settings.toml"];
+		const file = "/srv/app/settings.toml";
+		expect(tellFromWords(argv, "/srv/app", "/home/d", undefined)).toEqual({
+			kind: "needs-files",
+			paths: [file],
+		});
+		expect(
+			tellFromWords(argv, "/srv/app", "/home/d", undefined, {
+				[file]: "dmVyc2lvbiA9IDQK",
+			}),
+		).toMatchObject({
+			kind: "tell",
+			command: { verb: "settings-check", file, source: "version = 4\n" },
+		});
+	});
+
 	it("asks for the files --attach names, made absolute where it was typed, then carries their bytes", () => {
 		const argv = [
 			"escalation",

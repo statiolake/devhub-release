@@ -80,6 +80,7 @@
  * control too: it is narrowed by typing, and Return does what the row says.
  */
 
+import { Segmented } from "../Segmented";
 import { withKeys } from "../../../model/keyNotation";
 import {
   useContext,
@@ -1196,27 +1197,17 @@ function ScopeBar({ scope }: { readonly scope: PickerScope }) {
   const keys = placeKeys("picker", "scope");
   return (
     <div className="picker-toolbar">
-      <div className="mac-segmented" role="radiogroup" aria-label={scope.name}>
-        {scope.options.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            className="mac-button"
-            role="radio"
-            aria-checked={id === scope.chosen}
-            title={withKeys(label, keys)}
-            onMouseDown={(event) => {
-              // As a row: a target, and the field keeps the keyboard.
-              event.preventDefault();
-            }}
-            onClick={() => {
-              scope.onChoose(id);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        label={scope.name}
+        options={scope.options.map(({ id, label }) => ({
+          id,
+          label,
+          tooltip: withKeys(label, keys),
+        }))}
+        chosen={scope.chosen}
+        onChoose={scope.onChoose}
+        within="field"
+      />
     </div>
   );
 }

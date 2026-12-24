@@ -46,6 +46,7 @@
  * that only ever says "unknown" is noise in a column that is about Workspaces.
  */
 
+import { cutTo } from "../../../model/cutText";
 import type { CSSProperties } from "react";
 import type { TooltipLine } from "../../tooltip/lines";
 import type { UsageLimitsWire } from "../../../ipc/usageLimits";
@@ -54,7 +55,11 @@ import { LIMITED_CLI_NAMES, type CliLimits } from "../../../model/usageClis";
 import { resetTime } from "../../resetTime";
 import { useNow } from "../../useNow";
 import { apiMeter } from "./apiUsage";
-import { NO_PLAN_LIMITS, usageWindowWords } from "../../../model/usage";
+import {
+  NO_PLAN_LIMITS,
+  usageShareWords,
+  usageWindowWords,
+} from "../../../model/usage";
 import { usageRow, type UsageRow } from "./usageRow";
 
 /** What the tooltip says of a CLI besides its windows. */
@@ -114,7 +119,7 @@ export function UsageLimits({
   const spoken = [
     ...rows.map(
       (row) =>
-        `${LIMITED_CLI_NAMES[row.cli]} ${percent(row.usedPercent)}${
+        `${LIMITED_CLI_NAMES[row.cli]} ${usageShareWords(row.usedPercent)}${
           row.until === undefined ? "" : ` ${row.until}`
         }${row.caption === undefined ? "" : `、${row.caption}`}${
           row.outdated
@@ -155,7 +160,7 @@ export function UsageLimits({
             />
           </span>
           <span className="sidebar-usage-value">
-            {percent(row.usedPercent)}
+            {usageShareWords(row.usedPercent)}
           </span>
           {row.caption === undefined ? null : (
             <span className="sidebar-usage-caption">{row.caption}</span>
@@ -180,10 +185,6 @@ function until(shown: UsageRow, now: number): string | undefined {
   return shown.resetsAt === undefined
     ? undefined
     : `${resetTime(shown.resetsAt, now)} まで`;
-}
-
-function percent(used: number | undefined): string {
-  return used === undefined ? "?" : `${String(Math.round(used))}%`;
 }
 
 /**
@@ -242,10 +243,7 @@ function readerLines(one: CliLimits, now: number): TooltipLine[] {
     });
   }
   if (problem !== undefined) {
-    const text =
-      problem.text.length > PROBLEM_CHARS
-        ? `${problem.text.slice(0, PROBLEM_CHARS - 1)}…`
-        : problem.text;
+    const text = cutTo(problem.text, PROBLEM_CHARS);
     const lead =
       read === undefined
         ? "取得できませんでした"

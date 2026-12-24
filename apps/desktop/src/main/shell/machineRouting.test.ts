@@ -567,7 +567,7 @@ describe("an adapter for a machine with no tmux", () => {
 			installDevhubCommand: async () => {},
 		});
 		const adapter = await runtimes.for(b);
-		// Not a new predicate: the sentence `RuntimeExecutable.unavailable`
+		// Not a new predicate: the sentence `TmuxProgram`'s `unavailable`
 		// already carried, with the host in it. Only terminals and Agents
 		// refuse — git and worktrees on that host are unaffected.
 		expect(adapter.adapterAvailable).toBe(false);

@@ -4,10 +4,22 @@
  * pass the steps; a sentence says them (`spelled`), and nothing reads that back.
  */
 
+import { isRecord } from "./record.js";
 import { renderKey } from "./tomlValue.js";
 
 export type TomlStep = string | number;
 export type TomlPath = readonly TomlStep[];
+
+/** What is at `path` of `document`, undefined where there is nothing. */
+export function itemAt(document: unknown, path: TomlPath): unknown {
+  return path.reduce<unknown>(
+    (at, step) =>
+      typeof at === "object" && at !== null
+        ? (at as Record<string | number, unknown>)[step]
+        : undefined,
+    document,
+  );
+}
 
 export function startsWith(path: TomlPath, start: TomlPath): boolean {
   return (
@@ -32,4 +44,21 @@ export function spelled(path: TomlPath): string {
         : `${text}${text === "" ? "" : "."}${renderKey(step)}`,
     "",
   );
+}
+
+/** The heading the table at `path` is written under; `inList`: an entry of the list there. */
+export function tableHeading(path: readonly string[], inList = false): string {
+  const name = spelled(path);
+  return inList ? `[[${name}]]` : `[${name}]`;
+}
+
+/**
+ * What tells an entry of a list of tables from the rest of it, wherever it
+ * stands: its `id`, else its `name`. Undefined: it has neither, and who asks
+ * says what stands in for it. Not what the person calls it
+ * (`calledBy`, `settingsGone.ts`), which need not be its own.
+ */
+export function entryName(entry: unknown): string | undefined {
+  if (!isRecord(entry)) return undefined;
+  return [entry["id"], entry["name"]].find((one) => typeof one === "string");
 }

@@ -8,7 +8,7 @@
  * server dies (`serverDied`).
  */
 
-import { PTY_SESSION } from "../pty/tmux/names.js";
+import { PTY_SESSION_TARGET } from "../pty/tmux/names.js";
 import { serverConfig } from "../pty/tmux/serverConfig.js";
 import type { Runtime } from "../runtime/runtime.js";
 import {
@@ -500,7 +500,7 @@ export class TmuxServer {
 		const session = await at.run([
 			"show-environment",
 			"-t",
-			`=${PTY_SESSION}:`,
+			PTY_SESSION_TARGET,
 		]);
 		const source =
 			serverEnvironmentSource(

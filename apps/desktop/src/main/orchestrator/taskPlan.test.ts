@@ -43,6 +43,7 @@ import {
 	REVIEW_BODY,
 	HERE,
 	followed,
+	raisedNow,
 } from "./orchestratorWorld.testKit.js";
 
 describe("a task", () => {
@@ -412,13 +413,15 @@ describe("a task", () => {
 			});
 			expect(run.service.escalations.byId(one.id)?.withdrawn).toBeUndefined();
 			// One DevHub raised about the task itself, for nothing it reads.
-			const devhubs = run.service.troubles.raiseByDevhub({
-				taskId: task.id,
-				blocking: true,
-				origin: "devhub",
-				title: "書けなかった",
-				markdown: "書けなかった",
-			})!;
+			const devhubs = raisedNow(
+				run.service.troubles.raiseByDevhub({
+					taskId: task.id,
+					blocking: true,
+					origin: "devhub",
+					title: "書けなかった",
+					markdown: "書けなかった",
+				}),
+			);
 			run.later(61_000);
 			// The task closed: its ledger rows go, the held one with the task
 			// as any draft does, and DevHub's report; the agent's does not.

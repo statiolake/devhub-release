@@ -31,7 +31,9 @@
  * every element and its state.
  */
 
+import type { RegionInstanceWire } from "../../ipc/window";
 import type { WorkspaceId } from "../../model/ids";
+import { pageKey } from "../../model/pageKinds";
 import {
   memo,
   useEffect,
@@ -74,12 +76,7 @@ import { DocumentCommandLine } from "./DocumentCommandLine";
 import { Region } from "./Region";
 import { StatusBar } from "../statusBar/StatusBar";
 import { StatusPage } from "../statusBar/registry";
-import {
-  pageKey,
-  regionKey,
-  statusBarRect,
-  statusPage,
-} from "../../model/windowLayout";
+import { regionKey, statusBarRect, statusPage } from "../../model/windowLayout";
 import { useGlanceLeft, usePaneMotion } from "./paneGlide";
 import { useLingering, useNudge } from "../motion";
 import type { OpenModal } from "../../ipc/modals";
@@ -98,6 +95,13 @@ function usePaneZoom(): number {
     ["appearance"],
     (model) => model.appearance?.terminalZoom ?? 1,
   );
+}
+
+/** Which instance each Workspace's pages are in, by the Workspace. */
+function instancesOf(
+  sides: readonly RegionInstanceWire[] = [],
+): ReadonlyMap<string, number> {
+  return new Map(sides.map((one) => [one.workspaceId, one.instance]));
 }
 
 /** The shell region: in the flow, the whole window, its ground under the pages. */
@@ -460,17 +464,14 @@ export function ShellDocument() {
       (item.identity.kind === "page" && item.identity.of !== "browser"),
   );
 
-  const instances = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const one of arrangement?.sides ?? [])
-      map.set(`pageHost:${one.workspaceId}`, one.instance);
-    for (const one of arrangement?.editors ?? [])
-      map.set(
-        regionKey({ kind: "editor", workspaceId: one.workspaceId }),
-        one.instance,
-      );
-    return map;
-  }, [arrangement]);
+  const sideInstances = useMemo(
+    () => instancesOf(arrangement?.sides),
+    [arrangement],
+  );
+  const editorInstances = useMemo(
+    () => instancesOf(arrangement?.editors),
+    [arrangement],
+  );
   const treeWorkspace = useMemo(
     () =>
       new Map(
@@ -496,9 +497,9 @@ export function ShellDocument() {
           : undefined;
     const instance =
       identity.kind === "page"
-        ? instances.get(`pageHost:${identity.workspaceId}`)
+        ? sideInstances.get(identity.workspaceId)
         : identity.kind === "editor"
-          ? instances.get(key)
+          ? editorInstances.get(identity.workspaceId)
           : undefined;
     if (identity.kind === "tree" && workspaceId === undefined)
       throw new Error(`${key} has no Workspace`);

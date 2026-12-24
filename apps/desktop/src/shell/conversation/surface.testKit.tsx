@@ -11,6 +11,7 @@ import { draftIn, draftKey, type DraftPart } from "../../model/draft";
 import { TYPING_QUIET_MS } from "../../model/quiet";
 import { topLevelElements } from "./chunkElements";
 import type { ConversationActions } from "./ConversationContext";
+import { quietBridge } from "../bridge.testKit";
 import { installFindKeys } from "../find/finds";
 import { NO_ISSUE_PLACE, type IssuePlace } from "./issueLinks";
 import {
@@ -21,6 +22,8 @@ import {
 
 // The find commands' keys, as a page main does not see has them.
 installFindKeys(document);
+// The window's bridge, which the find bar reads the bound keys through.
+window.devhub ??= quietBridge();
 
 /**
  * A ResizeObserver whose callbacks the test runs, installed until

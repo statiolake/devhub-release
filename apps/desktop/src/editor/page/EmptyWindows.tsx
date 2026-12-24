@@ -4,8 +4,8 @@
  * read: the caret, the keys and the pointer are the text's.
  */
 
+import { OverWindows } from "./OverWindows";
 import { useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import { KeyHints } from "../../shell/components/shell/KeyHints";
 import { bufferOf, isModified } from "../session/model";
 import { pickFiles, pickGrep } from "../core/actions/pickers";
@@ -17,37 +17,29 @@ export function EmptyWindows({
 }: {
   readonly controller: EditorController;
 }) {
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
   useSyncExternalStore(onPersonBindings, personGeneration);
-  const empty = [...controller.windows.mounted.values()].filter((m) => {
-    const buffer = bufferOf(controller.session, m.buffer);
-    return (
-      buffer.kind === "untitled" &&
-      !isModified(buffer) &&
-      m.editor.getModel()?.getValueLength() === 0
-    );
-  });
-  if (empty.length === 0) return null;
-  const hints = [pickFiles, pickGrep].map((action) => ({
-    name: action.title,
-    keys: controller.keysOf("action", action.id)[0],
-  }));
   return (
-    <>
-      {empty.map((m) =>
-        createPortal(
+    <OverWindows controller={controller}>
+      {(m) => {
+        const buffer = bufferOf(controller.session, m.buffer);
+        if (
+          buffer.kind !== "untitled" ||
+          isModified(buffer) ||
+          m.editor.getModel()?.getValueLength() !== 0
+        )
+          return null;
+        const hints = [pickFiles, pickGrep].map((action) => ({
+          name: action.title,
+          keys: controller.keysOf("action", action.id)[0],
+        }));
+        return (
           <div className="devhub-editor-hints">
             <KeyHints
               hints={[...hints, { name: "名前でファイルを開く", keys: ":e" }]}
             />
-          </div>,
-          m.host,
-          `empty-${String(m.window)}`,
-        ),
-      )}
-    </>
+          </div>
+        );
+      }}
+    </OverWindows>
   );
 }

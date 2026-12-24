@@ -161,7 +161,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		expect(writes).toEqual([]);
 		// Not in the step: the reading is no state, the state it was in
 		// legitimately kept.
-		expect(state()).toMatchObject({ status: "unmatched" });
+		expect(state()).toMatchObject({ reading: { kind: "unmatched" } });
 		expect(run.store.task(task.id)?.placed).toMatchObject({
 			state: "work",
 			lane: "Workbench",
@@ -207,7 +207,9 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		// the report with it.
 		await move("Workbench");
 		await tick();
-		expect(state()).toMatchObject({ name: "work" });
+		expect(state()).toMatchObject({
+			reading: { kind: "matched", state: { name: "work" } },
+		});
 		expect(guardRows()).toEqual([]);
 		expect(told()).toHaveLength(1);
 		expect(run.service.troubles.trouble(trouble!)?.handled?.how).toBe("over");
@@ -280,7 +282,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		await quiet();
 		expect(writes).toEqual([]);
 		expect(told()).toEqual([]);
-		expect(state()).toMatchObject({ status: "unmatched" });
+		expect(state()).toMatchObject({ reading: { kind: "unmatched" } });
 		expect(run.store.task(task.id)?.placed).toMatchObject({
 			state: "work",
 			lane: "Workbench",
@@ -309,7 +311,9 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		expect(writes).toEqual([]);
 		expect(told()).toEqual([]);
 		expect(guardRows()).toEqual([]);
-		expect(state()).toMatchObject({ name: "merge" });
+		expect(state()).toMatchObject({
+			reading: { kind: "matched", state: { name: "merge" } },
+		});
 		expect(run.store.task(task.id)?.placed).toMatchObject({
 			state: "merge",
 			lane: "Merge",
@@ -327,7 +331,9 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		expect(writes).toEqual([]);
 		expect(told()).toHaveLength(1);
 		expect(guardRows()).toEqual([]);
-		expect(state()).toMatchObject({ name: "merge" });
+		expect(state()).toMatchObject({
+			reading: { kind: "matched", state: { name: "merge" } },
+		});
 		expect(run.store.task(task.id)?.placed).toMatchObject({
 			state: "merge",
 		});
@@ -355,13 +361,17 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 			"merge",
 		]);
 		await move("Review");
-		expect(state()).toMatchObject({ name: "review" });
+		expect(state()).toMatchObject({
+			reading: { kind: "matched", state: { name: "review" } },
+		});
 		approve("leave-review");
 		run.service.observe();
 		await move("Workbench");
 		expect(writes).toEqual([]);
 		expect(told()).toHaveLength(1);
-		expect(state()).toMatchObject({ name: "work" });
+		expect(state()).toMatchObject({
+			reading: { kind: "matched", state: { name: "work" } },
+		});
 		expect(run.store.task(task.id)?.approvals?.["deliverable"]).toBeUndefined();
 	});
 

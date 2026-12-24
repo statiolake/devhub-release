@@ -1,6 +1,8 @@
 /**
  * A browser pane's address: the page's own while nothing is typed, what is
- * typed until it is gone to. What is no address is not let go of: it stays,
+ * typed until it is gone to, as browsers have it: the keyboard may leave and
+ * come back, and Escape lets go of it. A page its tab goes to otherwise is let
+ * have the field, unless the person is typing in it. What is no address is not let go of: it stays,
  * selected, with why under it. While one is typed, the pages DevHub already
  * holds that match are under it (`getKnownAddresses`), ranked as every list
  * is; none is highlighted until an arrow, so Return goes to what was typed.
@@ -12,6 +14,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,8 +39,9 @@ import { commandLabel } from "../../model/commands";
 
 /** What is typed in one tab's address and not gone to. */
 interface Typed {
-  readonly tab: number | undefined;
   readonly text: string;
+  /** The page its tab showed then: another since is the tab's address. */
+  readonly over: string;
   /** It was asked for, and is no address: why. */
   readonly refused?: string;
   /** The page highlighted of those offered, by its address. */
@@ -98,9 +102,31 @@ export function Address({
   // pane's and stays across a switch; what was typed for one tab is not
   // another's.
   const tab = shown.id;
-  const [kept, setTyped] = useState<Typed | undefined>(undefined);
-  const typed = kept !== undefined && kept.tab === tab ? kept : undefined;
+  const [kept, setKept] = useState<ReadonlyMap<number | undefined, Typed>>(
+    new Map(),
+  );
+  const typed = kept.get(tab);
+  const setTyped = useCallback(
+    (next: Omit<Typed, "over"> | undefined) => {
+      setKept((now) => {
+        const then = new Map(now);
+        if (next === undefined) then.delete(tab);
+        else then.set(tab, { ...next, over: shown.url });
+        return then;
+      });
+    },
+    [shown.url, tab],
+  );
   const address = useRef<HTMLInputElement>(null);
+  const over = typed?.over;
+  useLayoutEffect(() => {
+    if (
+      over !== undefined &&
+      over !== shown.url &&
+      document.activeElement !== address.current
+    )
+      setTyped(undefined);
+  }, [over, setTyped, shown.url]);
   const [box, setBox] = useState<HTMLLabelElement | null>(null);
   const toAddress = useCallback(() => {
     address.current?.focus();
@@ -132,7 +158,7 @@ export function Address({
   const go = useCallback(
     (text: string) => {
       if (personUrl(text) === undefined) {
-        setTyped({ tab, text, refused: notAnAddress(text) });
+        setTyped({ text, refused: notAnAddress(text) });
         address.current?.select();
         return;
       }
@@ -141,14 +167,14 @@ export function Address({
       setAskedFor({ tab, url: text });
       toPage();
     },
-    [act, tab, toPage],
+    [act, setTyped, tab, toPage],
   );
   // Asked for as typing starts: what is known then is what is offered.
   const [known, setKnown] = useState<{
     readonly tab: number | undefined;
     readonly pages: readonly KnownAddressWire[];
   }>();
-  const typing = typed !== undefined;
+  const typing = typed !== undefined && typed.dismissed !== true;
   useEffect(() => {
     if (!typing) return;
     let current = true;
@@ -207,8 +233,21 @@ export function Address({
         aria-describedby={refused === undefined ? undefined : noteId}
         {...walks(offered.length > 0 ? listId : undefined, highlighted)}
         aria-expanded={offered.length > 0}
-        onChange={(event) => setTyped({ tab, text: event.target.value })}
-        onBlur={() => setTyped(undefined)}
+        onChange={(event) => setTyped({ text: event.target.value })}
+        onBlur={() => {
+          // Only what is under it goes: read as it is now, since going to an
+          // address and Escape let go of it before the keyboard leaves.
+          setKept((now) => {
+            const mine = now.get(tab);
+            return mine === undefined
+              ? now
+              : new Map(now).set(tab, {
+                  text: mine.text,
+                  over: shown.url,
+                  dismissed: true,
+                });
+          });
+        }}
         onKeyDown={(event) => {
           // An input method's own keys.
           if (isImeComposing(event.nativeEvent)) return;
@@ -221,7 +260,7 @@ export function Address({
           }
           if (event.key === "Escape" && offered.length > 0 && typed) {
             // The list closes; what was typed stays.
-            setTyped({ tab, text: typed.text, dismissed: true });
+            setTyped({ text: typed.text, dismissed: true });
             return;
           }
           if (event.key === "Enter" && typed !== undefined) {

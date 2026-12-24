@@ -168,13 +168,14 @@ const command: Rule = (read, found) => {
       `${command.part} パートを指定していますが、そのパートはありません`,
     );
   const ids = new Set<string>();
-  for (const list of ["palette", "task", "fileTree"] as const)
+  const lists = ["palette", "task", "fileTree"] as const;
+  for (const list of lists)
     command[list]?.forEach(({ id }, index) => {
       if (id === undefined) return;
       if (ids.has(id))
         found.refuse(
           `command.${list}[${String(index)}].id`,
-          `${id} はこのマニフェストの command.palette、command.task か command.fileTree で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです`,
+          `${id} はこのマニフェストの ${lists.map((each) => `command.${each}`).join("、")} のどれかで既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです`,
         );
       ids.add(id);
     });

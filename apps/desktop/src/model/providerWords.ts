@@ -3,6 +3,8 @@
  * in, out of credit — and the command that signs each CLI in again.
  */
 
+import { programOf, type KnownCliKind } from "./agentProfile.js";
+
 /**
  * When a usage limit lifts, as a CLI's failure says it (`usageLimitSaid`):
  * an instant, a clock time (the next one after the failure was seen, in
@@ -137,10 +139,10 @@ function messageIn(reply: unknown): string | undefined {
  * person signing in again gets past it. The one place it is read from
  * text, beside the structured signals the adapters read first (Claude's
  * `authentication_failed`, Codex's `unauthorized` and `account/read`):
- * each adapter reads a refusal of the provider's (never a tool's output)
- * through it, so a sign-in stop is the same condition
- * (`ConversationFailure` `not_signed_in`) whichever CLI said it, and in
- * whichever words:
+ * the writer every adapter draws by reads a refusal of the provider's
+ * (never a tool's output) through it (`TranscriptWriter.signInRefused`), so a
+ * sign-in stop is the same condition (`ConversationFailure` `not_signed_in`)
+ * whichever CLI said it, and in whichever words:
  *
  * - Claude Code: "Invalid API key · Please run /login", "OAuth token has
  *   expired. Please obtain a new token or refresh your existing token.",
@@ -170,13 +172,13 @@ export function signInSaid(text: string | undefined): boolean {
   );
 }
 
-/** The documented command that signs each vendor's CLI in: its program, then its arguments. */
-const SIGN_IN: ReadonlyMap<string, readonly [string, ...string[]]> = new Map([
-  ["claude", ["claude", "auth", "login"]],
-  ["codex", ["codex", "login"]],
-  ["opencode", ["opencode", "auth", "login"]],
-  ["cursor", ["cursor-agent", "login"]],
-]);
+/** What each vendor's CLI is given to sign in, as documented: the arguments of its program (`programOf`). */
+const SIGN_IN: Readonly<Record<KnownCliKind, readonly string[]>> = {
+  claude: ["auth", "login"],
+  codex: ["login"],
+  opencode: ["auth", "login"],
+  cursor: ["login"],
+};
 
 /**
  * What the CLI of `kind` (a profile's kind) is given to sign in, in a
@@ -186,7 +188,7 @@ const SIGN_IN: ReadonlyMap<string, readonly [string, ...string[]]> = new Map([
  * program has whatever sign-in it has.
  */
 export function signInArguments(kind: string): readonly string[] | undefined {
-  return SIGN_IN.get(kind)?.slice(1);
+  return (SIGN_IN as Readonly<Record<string, readonly string[]>>)[kind];
 }
 
 /**
@@ -195,8 +197,10 @@ export function signInArguments(kind: string): readonly string[] | undefined {
  * signs in itself.
  */
 export function signInCommand(kind: string): string {
-  const command = SIGN_IN.get(kind);
-  if (command !== undefined) return command.join(" ");
+  const program = programOf(kind);
+  const given = signInArguments(kind);
+  if (program !== undefined && given !== undefined)
+    return [program, ...given].join(" ");
   return kind === "acp"
     ? "エージェント自身のドキュメントにあるサインイン手順"
     : `${kind} のサインイン`;
@@ -223,9 +227,10 @@ const SIGN_IN_NOTES: ReadonlyMap<
  */
 export function signInHow(kind: string): string {
   const note = SIGN_IN_NOTES.get(kind);
-  const how = SIGN_IN.has(kind)
-    ? `で \`${signInCommand(kind)}\`${note?.command ?? ""} を実行して`
-    : "で、そのエージェントの説明書どおりに";
+  const how =
+    signInArguments(kind) !== undefined
+      ? `で \`${signInCommand(kind)}\`${note?.command ?? ""} を実行して`
+      : "で、そのエージェントの説明書どおりに";
   return `このエージェントのマシンのターミナル${how}サインインし${note?.done ?? ""}、もう一度試してください。`;
 }
 

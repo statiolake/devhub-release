@@ -14,7 +14,7 @@ import {
   type KeyPath,
 } from "./declare.js";
 import { SETTINGS_FILE } from "./index.js";
-import type { TomlPath } from "../tomlPath.js";
+import { entryName, type TomlPath } from "../tomlPath.js";
 
 type Table = Readonly<Record<string, unknown>>;
 
@@ -26,7 +26,7 @@ export interface ValuePlace {
   readonly entry?: Table;
   /**
    * The same place in another version of the settings has the same one: its
-   * path, an entry of a list by its `id` where it has one, wherever in the
+   * path, an entry of a list by its name (`entryName`) where it has one, wherever in the
    * list it is.
    */
   readonly known: string;
@@ -49,12 +49,7 @@ export function valuePlaces(
               path: [...path, index],
               value: inner,
               ...(isRecord(inner) ? { entry: inner } : {}),
-              steps: [
-                ...steps,
-                isRecord(inner) && typeof inner["id"] === "string"
-                  ? inner["id"]
-                  : index,
-              ],
+              steps: [...steps, entryName(inner) ?? index],
             }))
           : [];
       if (!isRecord(value)) return [];

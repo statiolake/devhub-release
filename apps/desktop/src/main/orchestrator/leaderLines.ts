@@ -1,6 +1,6 @@
 import { type RowKind, sameCondition } from "../../model/condition.js";
 import { gitHubItemUrl } from "../../model/github.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { closedLine, closedReading } from "../../model/archive.js";
 import type { ModeSwitch } from "./modeSwitch.js";
 import type { Ledger } from "./ledger.js";
@@ -90,7 +90,7 @@ export class LeaderLines {
 	} {
 		if (customTypeProblem(type))
 			throw new Refusal(
-				`--type is custom.NAME (lower-case letters, digits, - and _), not ${JSON.stringify(type)}.`,
+				`--type には custom.NAME (英小文字・数字・- と _) を渡してください (${JSON.stringify(type)} ではなく)。`,
 			);
 		if (!eventAllowed(type, this.ports.host.settings().events))
 			throw new Refusal(
@@ -235,7 +235,7 @@ export class LeaderLines {
 				subject: subjectKey({ kind: "gate", id: gate.id }),
 				kind: "gate_overdue",
 				marks: String(gate.expectAt),
-				text: `予定 ${new Date(gate.expectAt).toISOString()} を過ぎました (${gate.detail})。止めているタスク: ${gate.blocks.map((id) => `%${String(id)}`).join(", ")}。満たす者を動かすか、task gate pass / wait、--expect の修正、計画の変更をしてください。`,
+				text: `予定 ${new Date(gate.expectAt).toISOString()} を過ぎました (${gate.detail})。止めているタスク: ${gate.blocks.map(taskMark).join(", ")}。満たす者を動かすか、task gate pass / wait、--expect の修正、計画の変更をしてください。`,
 			}),
 		);
 		for (const row of this.ports.ledger.reconcile(
@@ -271,7 +271,7 @@ export class LeaderLines {
 				conditions: [],
 			});
 		this.ports.host.log(
-			`[devhub] %${String(taskId)}: ${went ? "told the leader" : "no leader turn to tell"}: ${text.replaceAll("\n", " ")}`,
+			`[devhub] ${taskMark(taskId)}: ${went ? "told the leader" : "no leader turn to tell"}: ${text.replaceAll("\n", " ")}`,
 		);
 	}
 
@@ -293,7 +293,7 @@ export class LeaderLines {
 				continue;
 			// A paused state, or one whose tasks are dropped by rule, is not
 			// the leader's to track.
-			const workflow = this.ports.cards.readWorkflow({ pulls: [] }, item.item);
+			const workflow = this.ports.cards.readWorkflow(undefined, item.item);
 			if (
 				workflow?.reading.kind === "matched" &&
 				(workflow.reading.state.work === "paused" ||

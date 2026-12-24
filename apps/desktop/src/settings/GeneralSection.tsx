@@ -27,7 +27,7 @@ import { RETRY_LABEL } from "../model/noticeWords";
 import { DEFAULT_API_KEY, REGISTER_SECRET } from "../model/secretRef";
 import { OrchestratorGroup } from "./OrchestratorGroup";
 import { PhoneGroup } from "./PhoneGroup";
-import { settingRows, type ApplyEdits } from "./SettingRow";
+import { helpOf, settingRows, type ApplyEdits } from "./SettingRow";
 import { ThemePreviewRow, type ThemesClient } from "./ThemePreviewRow";
 import { VoiceGroup } from "./VoiceGroup";
 import { Form, Group, ResetLink, Row, SwitchRow } from "./controls";
@@ -107,7 +107,7 @@ function askBeforeHelp(profiles: Config["agent_profiles"]): string {
   const cli = without("cli");
   const file = without("settings_file");
   return [
-    AGENTS.keys.ask_before_commands.row.help,
+    helpOf(AGENTS.keys.ask_before_commands),
     cli === ""
       ? ""
       : `${cli}には効かない: 起動時にこの確認を頼む方法があるのは Claude Code だけ。`,
@@ -188,6 +188,10 @@ export function GeneralSection({
       {web ? <PhoneGroup client={web} config={config} change={change} /> : null}
 
       <Group heading="ターミナル">{general("terminal_idle_seconds")}</Group>
+
+      <Group heading="ブラウザ">
+        {settingRows(BROWSER, config, change)("sleep_minutes")}
+      </Group>
 
       <Group heading="外観">
         {appearance("theme")}

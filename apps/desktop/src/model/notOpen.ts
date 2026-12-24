@@ -15,12 +15,21 @@ export class AgentNotOpen extends Refusal {
 }
 
 export class WorkspaceNotOpen extends Refusal {
-  /** `undone`: what was not done for it, a whole clause (`… を書き込みませんでした`). */
-  constructor(workspaceId: string, undone?: string) {
+  /**
+   * `of`: whose it is, where the person knows it by that (`このファイル`).
+   * `undone`: what was not done for it, a whole clause (`… を書き込みませんでした`).
+   */
+  constructor(
+    workspaceId: string,
+    { of, undone }: { readonly of?: string; readonly undone?: string } = {},
+  ) {
     const so =
       undone === undefined
         ? "はもう開いていません"
         : `はもう開いていないため、${undone}`;
-    super(`ワークスペース ${workspaceId} ${so}`, `このワークスペース${so}。`);
+    super(
+      `ワークスペース ${workspaceId} ${so}`,
+      `${of === undefined ? "この" : `${of}の`}ワークスペース${so}。`,
+    );
   }
 }

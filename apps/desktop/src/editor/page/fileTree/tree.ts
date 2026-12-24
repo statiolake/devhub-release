@@ -83,6 +83,7 @@
  *   the row, run with the row's path (`runEntry`).
  */
 
+import type { SearchCount } from "../../core/search";
 import { ownWindow } from "../../session/ownBuffers";
 import { normalisePath } from "../../../model/pathNames";
 import { machineFile } from "../../../model/workspaceFile";
@@ -221,13 +222,6 @@ export interface TreeEditor extends OutsideOpener {
   readonly lineCommands: BoundCommands;
   /** The Editor's histories: the search line's is its `/` lines. */
   cmdlineEnv(): CmdlineEnv;
-}
-
-/** What the status bar says of the tree's search: the row among those it finds (`3/17`). */
-export interface TreeSearchCount {
-  readonly pattern: string;
-  readonly index: number;
-  readonly total: number;
 }
 
 /** What the pane draws. */
@@ -491,7 +485,7 @@ export class FileTree {
   }
 
   /** What the status bar says of the search (`TreeSearchLine.searchCount`): none while the tree is closed. */
-  searchCount(): TreeSearchCount | undefined {
+  searchCount(): SearchCount | undefined {
     return this.openNow ? this.searchLine.searchCount() : undefined;
   }
 

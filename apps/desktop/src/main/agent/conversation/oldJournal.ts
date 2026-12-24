@@ -9,6 +9,11 @@ import { UnnamedMessages } from "./claude/unnamedMessages.js";
 import { markOf, rewindMark } from "./journalMarks.js";
 import { ownLineText } from "./ownLines.js";
 
+/*
+ * Written out, not made from `devhubLines.ts`: what an earlier DevHub wrote
+ * stays as it was, whatever a line is today.
+ */
+
 /** A rewind of Claude Code's named its message `message`, and not whether it was fresh. */
 const OLD_REWIND = '{"type":"devhub_rewind","message":';
 

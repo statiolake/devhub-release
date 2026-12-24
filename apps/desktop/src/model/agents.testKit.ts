@@ -219,29 +219,32 @@ export class SaidAgents {
   readonly #open = new Map<string, { is: string; agent: Agent }>();
 
   as(said: readonly AgentSaid[]): readonly Agent[] {
-    const agents = said.map((one) => {
-      const is = JSON.stringify([
-        one.name,
-        one.workspaceId,
-        one.kind,
-        one.presentation,
-        one.managed,
-        one.meta,
-        one.args,
-        one.close,
-      ]);
-      const was = this.#open.get(one.id);
-      if (was?.is === is) {
-        readAs(was.agent, one);
-        return was.agent;
-      }
-      const agent = agentAs(one);
-      this.#open.set(one.id, { is, agent });
-      return agent;
-    });
+    const agents = said.map((one) => this.one(one));
     for (const id of [...this.#open.keys()])
       if (!said.some((one) => one.id === id)) this.#open.delete(id);
     return agents;
+  }
+
+  /** The Agent said to be `one`, as it is said now. */
+  one(one: AgentSaid): Agent {
+    const is = JSON.stringify([
+      one.name,
+      one.workspaceId,
+      one.kind,
+      one.presentation,
+      one.managed,
+      one.meta,
+      one.args,
+      one.close,
+    ]);
+    const was = this.#open.get(one.id);
+    if (was?.is === is) {
+      readAs(was.agent, one);
+      return was.agent;
+    }
+    const agent = agentAs(one);
+    this.#open.set(one.id, { is, agent });
+    return agent;
   }
 
   agent(id: string): Agent | undefined {

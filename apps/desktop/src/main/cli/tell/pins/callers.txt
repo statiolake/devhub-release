@@ -14,19 +14,19 @@ $ workspace show w1
 
 $ workspace open /src/other
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ workspace manage w1
   window, terminal, terminal, not known, outside: 動く
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「workspace manage を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell workspace manage … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「workspace manage を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell workspace manage … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「workspace manage を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (このマシンのワークスペース app)、動く
 
 $ workspace close w2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのワークスペース other)、ほかのエージェントのことを聞く、動く
 
 $ profile list
@@ -44,22 +44,22 @@ $ agent new --workspace w1 --profile claude --unmanaged
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal: 動く
   member, helper, leader, fork, screening fork, gate-check fork: 「リーダーの側が始めたり残したりするエージェントは Orchestrator のもの (Orchestrator 行の下に出る) です。マスター自身のものを始めるのはマスターだけなので、--managed を付けてください
 リーダーの側からは --name <name> を付けてください: エージェントの名前で、あなたが決めます (DevHub は決めません)」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのワークスペース app)、動く
 
 $ agent manage aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   member: 「agent manage を実行できるのはマスターとリーダーとタスクに付いていないエージェントだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ agent rename aaaa1111-0000 Name
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ agent meta aaaa1111-0000 set role reviewer
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ agent meta aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
@@ -73,11 +73,11 @@ $ agent read aaaa1111-0000
 
 $ agent send aaaa1111-0000 --text hello
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ agent interrupt aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ agent ask aaaa1111-0000 --text which
@@ -94,12 +94,12 @@ $ agent ask aaaa1111-0000 --text which
 
 $ agent goal aaaa1111-0000 --text finish
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ agent loop aaaa1111-0000 --every 10m --text look
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ agent requests aaaa1111-0000
@@ -110,14 +110,14 @@ $ agent requests aaaa1111-0000
 $ agent answer aaaa1111-0000 req-1 --option 1
   window, terminal, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   terminal, not known, outside, host's terminal: 「エージェントの質問にマスターとして答えるのは、マスターが DevHub のウインドウか、DevHub のあるマシンで自分で開いた DevHub のターミナルでします。この devhub は外で動いています。何も変えていません。マスターは、そのエージェントの会話に出ている質問で行ってください。コマンドでするなら、DevHub で新しいターミナルを開き、その中で同じコマンドを実行してください。マスターでないなら、繰り返さず、マスターに頼んでください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ agent forward aaaa1111-0000 req-1
   window, terminal, terminal, not known, outside, own Agent, helper, host's terminal, host's Agent: 「agent forward を実行できるのはリーダーとタスクのメンバーだけです。何もしていません。マスターに聞くことは escalation new --task <タスク> … で上げてください。」
   own Agent's terminal: 「agent forward を実行できるのはリーダーとタスクのメンバーだけです。何もしていません。マスターに聞くことは escalation new --task <タスク> … で上げてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member, leader, fork, screening fork, gate-check fork: 「aaaa1111-0000 は問い req-1 を待っていません (答え済みか、聞かれていません)。devhub --tell agent requests aaaa1111-0000 で確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ agent wait aaaa1111-0000 --timeout 1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, gate-check fork, fork that is over: 動く
@@ -131,12 +131,12 @@ $ agent wait --any aaaa1111-0000 --timeout 1
 
 $ agent stop aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ agent restart aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ session list
@@ -147,17 +147,17 @@ $ session list
 $ session meta s1 --profile claude set role reviewer
   window, outside: 「--workspace <id|パス|名前|scratch> を付けてください。この devhub は DevHub のターミナルやエージェントの中で動いていないので、既定のワークスペースがありません。開いているものは 'devhub --tell workspace list' で確かめられます。」
   terminal, terminal, not known, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「/src/app に以前のセッション "s1" はありません。devhub --tell session list --workspace w1 で確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: 「/srv/far に以前のセッション "s1" はありません。devhub --tell session list --workspace h1 で確かめてください。」
 
 $ agent resume s1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「ここにも、local の各フォルダの最新のものにも、以前のセッション "s1" はありません。devhub --tell session list --all で確かめるか、古いものなら --workspace <path> を付けてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: 「ここにも、ssh:box の各フォルダの最新のものにも、以前のセッション "s1" はありません。devhub --tell session list --all で確かめるか、古いものなら --workspace <path> を付けてください。」
 
 $ group ask someone
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ group show w1
   だれでも: 動く
@@ -167,185 +167,185 @@ $ issue actions
 
 $ issue assign https://github.com/o/app/issues/1 --root --editor-only
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal: 動く
-  member, helper, leader, fork, screening fork, gate-check fork: 「リーダーの側からは --root でも --branch <branch> を付けてください: クローンを切り替えるブランチで、あなたが決めます」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  member, helper, leader, fork, screening fork, gate-check fork: 「リーダーの側からは --branch <branch> を付けてください: 作業するブランチで、あなたが決めます (まだなければ origin の既定のブランチから作ります)」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、動く
 
 $ browser navigate http://localhost:5173/
   window, terminal, terminal, not known, outside, host's terminal: 「browser navigate を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser navigate-back
   window, terminal, terminal, not known, outside, host's terminal: 「browser navigate-back を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser navigate-forward
   window, terminal, terminal, not known, outside, host's terminal: 「browser navigate-forward を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser reload
   window, terminal, terminal, not known, outside, host's terminal: 「browser reload を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser snapshot
   window, terminal, terminal, not known, outside, host's terminal: 「browser snapshot を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser click --ref e1
   window, terminal, terminal, not known, outside, host's terminal: 「browser click を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser type --ref e1 --text go
   window, terminal, terminal, not known, outside, host's terminal: 「browser type を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser press-key Enter
   window, terminal, terminal, not known, outside, host's terminal: 「browser press-key を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser hover --ref e1
   window, terminal, terminal, not known, outside, host's terminal: 「browser hover を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser drag --start-ref e1 --end-ref e2
   window, terminal, terminal, not known, outside, host's terminal: 「browser drag を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser select-option --ref e1 --value a
   window, terminal, terminal, not known, outside, host's terminal: 「browser select-option を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser fill-form --fields '[{"name":"n","type":"textbox","ref":"e1","value":"v"}]'
   window, terminal, terminal, not known, outside, host's terminal: 「browser fill-form を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser wait-for --load
   window, terminal, terminal, not known, outside, host's terminal: 「browser wait-for を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser tabs
   window, terminal, terminal, not known, outside, host's terminal: 「browser tabs list を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser tabs new
   window, terminal, terminal, not known, outside, host's terminal: 「browser tabs new を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser tabs select 0
   window, terminal, terminal, not known, outside, host's terminal: 「browser tabs select を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser tabs close
   window, terminal, terminal, not known, outside, host's terminal: 「browser tabs close を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser take-screenshot
   window, terminal, terminal, not known, outside, host's terminal: 「browser take-screenshot を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser evaluate --function '() => 1'
   window, terminal, terminal, not known, outside, host's terminal: 「browser evaluate を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser console-messages
   window, terminal, terminal, not known, outside, host's terminal: 「browser console-messages を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser network-requests
   window, terminal, terminal, not known, outside, host's terminal: 「browser network-requests を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser handle-dialog --accept
   window, terminal, terminal, not known, outside, host's terminal: 「browser handle-dialog を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser file-upload --path a.txt
   window, terminal, terminal, not known, outside, host's terminal: 「browser file-upload を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser downloads
   window, terminal, terminal, not known, outside, host's terminal: 「browser downloads を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser close
   window, terminal, terminal, not known, outside, host's terminal: 「browser close を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser ask --text go
   window, terminal, terminal, not known, outside, host's terminal: 「browser ask を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser logins
   window, terminal, terminal, not known, outside, host's terminal: 「browser logins を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser fill-login
   window, terminal, terminal, not known, outside, host's terminal: 「browser fill-login を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser fill-secret --ref e1 devhub://local/pin
   window, terminal, terminal, not known, outside, host's terminal: 「browser fill-secret を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser status
   window, terminal, terminal, not known, outside, host's terminal: 「browser status を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser log
   window, terminal, terminal, not known, outside, host's terminal: 「browser log を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser cdp-endpoint
   window, terminal, terminal, not known, outside, host's terminal: 「browser cdp-endpoint を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ browser run -
   window, terminal, terminal, not known, outside, host's terminal: 「browser run を実行できるのはエージェントだけです。何もしていません。ブラウザのコマンドは、実行したエージェント自身の許可で動きます。エージェント自身のペーンから実行してください。マスターは、ウインドウのブラウザのペーンを使ってください。」
   own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: browser を呼ぶ、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ pane list
   だれでも: 動く
 
 $ pane split right
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ term type self make
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ term capture self
   だれでも: 動く
@@ -362,7 +362,7 @@ $ secrets set devhub://local/api-key
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「secrets set を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets set … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「secrets set を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets set … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「secrets set を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ secrets list
@@ -384,7 +384,7 @@ $ secrets logins add devhub://web/example --origin https://a.example.test --user
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「secrets logins add を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets logins add … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「secrets logins add を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets logins add … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「secrets logins add を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ secrets logins edit devhub://web/example --user bob
@@ -392,7 +392,7 @@ $ secrets logins edit devhub://web/example --user bob
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「secrets logins edit を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets logins edit … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「secrets logins edit を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets logins edit … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「secrets logins edit を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ secrets logins remove devhub://web/example
@@ -400,7 +400,7 @@ $ secrets logins remove devhub://web/example
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「secrets logins remove を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets logins remove … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「secrets logins remove を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets logins remove … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「secrets logins remove を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ secrets logins list
@@ -412,11 +412,11 @@ $ secrets logins list
 
 $ secrets exec --stdin devhub://local/header -- curl https://api.example.com/
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ secrets askpass 'password: '
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ secrets approve
   window, terminal, terminal, not known, outside: 動く
@@ -431,7 +431,7 @@ $ secrets approve q1
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「secrets approve を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets approve … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「secrets approve を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets approve … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「secrets approve を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ secrets log
   window, terminal, terminal, not known, outside: 動く
@@ -445,7 +445,7 @@ $ secrets migrate
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「secrets migrate を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets migrate … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「secrets migrate を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets migrate … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「secrets migrate を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ secrets delete devhub://local/api-key
@@ -453,7 +453,7 @@ $ secrets delete devhub://local/api-key
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「secrets delete を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets delete … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「secrets delete を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell secrets delete … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「secrets delete を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ agent-access aaaa1111-0000
@@ -469,14 +469,14 @@ $ agent-access aaaa1111-0000 private=on
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ agent-access aaaa1111-0000 private=off
   window, terminal, terminal, not known, outside: 動く
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (このマシンのエージェント Target)、動く
 
 $ agent-access aaaa1111-0000 --settings
@@ -485,7 +485,7 @@ $ agent-access aaaa1111-0000 --settings
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「agent-access を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell agent-access … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「agent-access を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ extensions list
   window, terminal, terminal, not known, outside: 動く
@@ -499,7 +499,7 @@ $ extensions update
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「extensions update を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell extensions update … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「extensions update を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell extensions update … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「extensions update を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ extensions forget o/r
@@ -507,7 +507,7 @@ $ extensions forget o/r
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「extensions forget を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell extensions forget … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「extensions forget を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell extensions forget … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「extensions forget を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ command list
@@ -515,12 +515,12 @@ $ command list
 
 $ run refresh_repositories
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、動く
 
 $ focus aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ debug keys
   window, terminal, terminal, not known, outside: 動く
@@ -541,12 +541,12 @@ $ debug cpu-profile
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「debug cpu-profile を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell debug cpu-profile … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「debug cpu-profile を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell debug cpu-profile … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「debug cpu-profile を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ notify --text done
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ link task 1
   だれでも: 動く
@@ -559,40 +559,40 @@ $ status %1
 
 $ task new --title T
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task edit 1 --title T
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task deadline 1 2026-11-10
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task after 1 2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (%2 のあとに %1)、動く
 
 $ task before 1 2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (%1 のあとに %2)、動く
 
 $ task deps set 1=2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (%2 のあとに %1)、動く
 
 $ task priority set 1 2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task plan
   だれでも: 動く
@@ -600,74 +600,74 @@ $ task plan
 $ task gate new --before 1 --until time:2026-11-10T09:00Z --expect 3d
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (新しいゲートのあとに %1)、動く
 
 $ task gate new --before 1 --until 'cmd:'\''make ok'\'' every=10m' --expect 3d --by agent=dddd4444-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、動く
 
 $ task gate pass g1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「gate=1 はありません。'devhub --tell task plan' で確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task gate wait g1 --note later
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「gate=1 はありません。'devhub --tell task plan' で確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task gate edit g1 --expect 2h
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「gate=1 はありません。'devhub --tell task plan' で確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task gate remove g1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「gate=1 はありません。'devhub --tell task plan' で確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task link 1 https://github.com/o/app/pull/2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「%1 には Issue がないので、pull request もありません。タスクの pull request はその Issue の作業のもので、Issue はタスクを作るときに渡します (task new --title "<題>" --issue <Issue の URL>)。この pull request の Issue のタスクを作るか、先に Issue を作ってください (gh issue create)。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task unlink 1 https://github.com/o/app/pull/2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「https://github.com/o/app/pull/2 は %1 の pull request ではありません。何も変えていません。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task bind 2 aaaa1111-0000 --primary
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   member: ほかのエージェントのことを聞く、リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ task unbind 1 dddd4444-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Member)、動く
 
 $ task primary 1 dddd4444-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Member)、動く
 
 $ task done 1 --body B --no-visual-appropriate
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task drop 1
   window, terminal, terminal, not known, outside, own Agent, helper, host's terminal, host's Agent: 「task drop を実行できるのはリーダーだけです。何もしていません。要るならリーダーに頼んでください。」
   own Agent's terminal: 「task drop を実行できるのはリーダーだけです。何もしていません。要るならリーダーに頼んでください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: リーダーに頼む、動く
   leader, fork, screening fork, gate-check fork: 「%1 は外せない: 動いているものがある (メンバーの作業か起動)。終わってから外す (外すときに DevHub がエージェントを止め worktree を消す)」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ task cleanup 1
   window, terminal, terminal, not known, outside, leader, fork, screening fork, gate-check fork: 「%1 の後片付けは止まっていない: task cleanup は、完了か外すと決まったのに worktree に残った作業で後片付けが止まったタスク (待機: 後片付け待ち、通知 cleanup_leftovers) のもの」
   own Agent, helper, host's Agent: 「task cleanup を実行できるのはリーダーとマスターだけです。何もしていません。要るならリーダーに頼んでください。」
   own Agent's terminal: 「task cleanup を実行できるのはリーダーとマスターだけです。何もしていません。要るならリーダーに頼んでください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: リーダーに頼む、動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、「%1 の後片付けは止まっていない: task cleanup は、完了か外すと決まったのに worktree に残った作業で後片付けが止まったタスク (待機: 後片付け待ち、通知 cleanup_leftovers) のもの」
 
 $ task show 1
@@ -680,15 +680,15 @@ $ task workflow enter 1 review
   window, terminal, terminal, not known, outside, member, leader, fork, screening fork, gate-check fork, host's terminal: 「ワークフローに入れるのは、開いている Issue のある開いたタスクだけです。」
   own Agent, helper, host's Agent: 「task workflow enter を実行できるのはリーダーとタスクのメンバーとマスターだけです。何もしていません。要るならリーダーに頼んでください。」
   own Agent's terminal: 「task workflow enter を実行できるのはリーダーとタスクのメンバーとマスターだけです。何もしていません。要るならリーダーに頼んでください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation new --task 1 --title T --body B --no-visual-appropriate --agent dddd4444-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ trouble new --title T --body B --task 1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ trouble list
   だれでも: 動く
@@ -698,29 +698,29 @@ $ trouble show 1
 
 $ trouble edit 1 --title T
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「trouble 1 はありません。'devhub --tell trouble list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ trouble separate 1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「trouble 1 はありません。'devhub --tell trouble list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ trouble screen 1 answer --text T --reason found
   window, terminal, terminal, not known, outside, own Agent, helper, host's terminal, host's Agent: 「trouble screen を実行できるのはリーダーだけです。何もしていません。この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。」
   own Agent's terminal: 「trouble screen を実行できるのはリーダーだけです。何もしていません。この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「trouble screen を実行できるのはリーダーだけです。何もしていません。この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
   leader, fork, screening fork, gate-check fork: 「trouble 1 はありません。'devhub --tell trouble list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ trouble screen 1 release --reason other
   window, terminal, terminal, not known, outside, own Agent, helper, host's terminal, host's Agent: 「trouble screen を実行できるのはリーダーだけです。何もしていません。この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。」
   own Agent's terminal: 「trouble screen を実行できるのはリーダーだけです。何もしていません。この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「trouble screen を実行できるのはリーダーだけです。何もしていません。この確認はリーダーがして、結果をメンバーに伝えます。自分で足したり直したりするなら trouble edit <n> --body - 、タスクを止めずに進められるなら trouble separate <n> を使い、結果を待たずに進められる作業を続けてください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
   leader, fork, screening fork, gate-check fork: 「trouble 1 はありません。'devhub --tell trouble list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation reraise 1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation show 1
   だれでも: 「!1 はありません。devhub --tell escalation list で番号を確かめてください (困りごと trouble 1 は別の記録です: trouble show 1、trouble list)。」
@@ -730,25 +730,25 @@ $ escalation list
 
 $ escalation edit 1 --title T
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「!1 はありません。devhub --tell escalation list で番号を確かめてください (困りごと trouble 1 は別の記録です: trouble show 1、trouble list)。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation screen 1 release --reason money
   window, terminal, terminal, not known, outside, own Agent, helper, host's terminal, host's Agent: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。」
   own Agent's terminal: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
   leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation screen 1 answer --text go --reason before
   window, terminal, terminal, not known, outside, own Agent, helper, host's terminal, host's Agent: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。」
   own Agent's terminal: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「escalation screen を実行できるのはリーダーだけです。何もしていません。マスターに聞くことは escalation new で上げ、答えを待たずに進められる作業を続けてください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
   leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
 $ escalation withdraw 1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: 「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、「!1 はありません。'devhub --tell escalation list' で番号を確かめてください。」
 
 $ memory show
@@ -759,7 +759,7 @@ $ memory edit 1 --text line
   own Agent, helper, host's Agent: 「memory edit を実行できるのはリーダーとマスターだけです。何もしていません。要ることはリーダーかマスターに伝えてください。」
   own Agent's terminal: 「memory edit を実行できるのはリーダーとマスターだけです。何もしていません。要ることはリーダーかマスターに伝えてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「memory edit を実行できるのはリーダーとマスターだけです。何もしていません。要ることはリーダーかマスターに伝えてください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、「リーダーの記憶に 1 行目はありません (いま 0 行)。memory show で番号を確かめてください。」
 
 $ memory forget 1
@@ -767,7 +767,7 @@ $ memory forget 1
   own Agent, helper, host's Agent: 「memory forget を実行できるのはリーダーとマスターだけです。何もしていません。要ることはリーダーかマスターに伝えてください。」
   own Agent's terminal: 「memory forget を実行できるのはリーダーとマスターだけです。何もしていません。要ることはリーダーかマスターに伝えてください。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「memory forget を実行できるのはリーダーとマスターだけです。何もしていません。要ることはリーダーかマスターに伝えてください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、「リーダーの記憶に 1 行目はありません (いま 0 行)。memory show で番号を確かめてください。」
 
 $ orchestrator start --root /w
@@ -775,7 +775,7 @@ $ orchestrator start --root /w
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator start を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator start … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator start を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator start … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator start を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、「リーダーはもう動いています (bbbb2222-0000)。動かせるのは 1 つだけなので、先に orchestrator stop で止めてください」
 
 $ orchestrator status
@@ -785,14 +785,14 @@ $ orchestrator stop
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   member: 「orchestrator stop を実行できるのはマスターとリーダーとタスクに付いていないエージェントだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
   leader: 「エージェントは自分自身を stop できません。マスターかほかのエージェントに頼んでください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、ほかのエージェントのことを聞く、動く
 
 $ orchestrator restart
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   member: 「orchestrator restart を実行できるのはマスターとリーダーとタスクに付いていないエージェントだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
   leader: 「エージェントは自分自身を restart できません。マスターかほかのエージェントに頼んでください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、ほかのエージェントのことを聞く、動く
 
 $ orchestrator mode
@@ -803,7 +803,7 @@ $ orchestrator mode off
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator mode を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator mode … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator mode を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator mode … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator mode を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ orchestrator pause
@@ -811,7 +811,7 @@ $ orchestrator pause
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator pause を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator pause … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator pause を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator pause … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator pause を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ orchestrator resume
@@ -819,7 +819,7 @@ $ orchestrator resume
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator resume を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator resume … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator resume を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator resume … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator resume を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ orchestrator recheck
@@ -827,7 +827,7 @@ $ orchestrator recheck
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator recheck を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator recheck … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator recheck を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator recheck … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator recheck を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ orchestrator forks
@@ -838,7 +838,7 @@ $ orchestrator forks stop fork-3
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator forks stop を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator forks stop … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator forks stop を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator forks stop … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator forks stop を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、「fork-3 は実行中ではありません。実行中のものは orchestrator forks で見てください (待っているものは forks drop で捨てます)。」
 
 $ orchestrator forks drop --all-waiting
@@ -846,7 +846,7 @@ $ orchestrator forks drop --all-waiting
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator forks drop を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator forks drop … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator forks drop を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator forks drop … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator forks drop を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ orchestrator events
@@ -857,7 +857,7 @@ $ orchestrator emit --type custom.deploy --text out
   own Agent, helper, leader, fork, screening fork, gate-check fork, host's Agent: 「orchestrator emit を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator emit … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。」
   own Agent's terminal: 「orchestrator emit を実行できるのはマスターだけです。何もしていません。要るなら、マスターに「devhub --tell orchestrator emit … を実行してください」と頼んでください (マスターと話しているならその会話で、リーダーの番なら escalation new で)。このターミナルはエージェントが開いたものなので、ここで実行したものはそのエージェントの操作として扱います。マスターは、自分で開いたターミナルか DevHub のウインドウで行ってください。」
   member: 「orchestrator emit を実行できるのはマスターだけです。何もしていません。必要なら escalation new --task 1 … でマスターに頼んでください。断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task 1 で困りごととして知らせてください。」
-  fork that is over: 「このリーダーの番 (fork-9)は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal: ホストの外を聞く (DevHub 全体)、動く
 
 $ orchestrator timer list

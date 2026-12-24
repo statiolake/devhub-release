@@ -3,7 +3,14 @@
  * answered.
  */
 
-import { namesOfMachine, machineId } from "../../model/machineId.js";
+import type { AgentId } from "../../model/ids.js";
+import {
+	namesOfMachine,
+	machineId,
+	type MachineId,
+	THIS_MACHINE,
+	isThisMachine,
+} from "../../model/machineId.js";
 import {
 	notThePersonsRefusal,
 	type PersonGives,
@@ -13,16 +20,11 @@ import type { AgentMeta } from "../../model/agentMeta.js";
 import { Refusal } from "../../model/refusal.js";
 import { machineName } from "../../model/machineName.js";
 import type { PersonsAct } from "../questions/personsAct.js";
-import {
-	type MachineId,
-	THIS_MACHINE,
-	isThisMachine,
-} from "../../model/machineId.js";
 
 /** Who asks: the person, an Agent, or a program DevHub did not start. */
 export type PaneActor =
 	| { readonly kind: "person" }
-	| { readonly kind: "agent"; readonly agentId: string }
+	| { readonly kind: "agent"; readonly agentId: AgentId }
 	| { readonly kind: "external"; readonly label: string };
 
 export interface PaneCaller {

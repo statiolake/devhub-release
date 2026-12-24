@@ -2,43 +2,31 @@
  * An agent profile in an answer.
  */
 
+import { noSuchProfileWords } from "../../../../model/configuredProfiles.js";
 import { clockAt } from "../../../orchestrator/eventWords.js";
 import { NO_PLAN_LIMITS } from "../../../../model/usage.js";
+import type { MemberProfileProblem } from "../../../../model/startRules.js";
 import { type TellProfile } from "../../../shell/agentProfiles.js";
 
-/**
- * Why a member cannot run on `profile` now; undefined: it can. One rule for
- * every start from the orchestrator's side (`memberRefused`) and for
- * `profile list`'s mark: a bare profile has no tools and so no `devhub`
- * CLI, so a member on it could never report; DevHub starts, reads and
- * forks GUI agents only; and a profile at its limit now
- * (`TellProfile.limited`: a window at `[orchestrator] usage_limit_percent`,
- * an agent of its CLI stopped at its limit, not installed) would stop at
- * once.
- */
-export function memberProfileProblem(
-	profile: Pick<TellProfile, "kind" | "bare" | "presentation" | "limited">,
+/** Why the leader's side starts no Agent of `profile` (`leaderStarts`). */
+export function noGuiWords(profile: Pick<TellProfile, "kind">): string {
+	return `GUI のない ${profile.kind} のプロファイルです (ターミナルでしか動きません。リーダーの側から始めるのは GUI エージェントだけです)`;
+}
+
+/** Why a member cannot run on `profile` now (`memberProfileProblem`), in words. */
+export function memberProblemWords(
+	profile: Pick<TellProfile, "kind">,
+	problem: MemberProfileProblem<NonNullable<TellProfile["limited"]>>,
 	now: number,
-):
-	| { readonly kind: "bare" | "no_gui" | "limited"; readonly words: string }
-	| undefined {
-	if (profile.bare === true)
-		return {
-			kind: "bare",
-			words:
-				"bare です (ツールがなく devhub CLI も使えないので、メンバーが報告できません)",
-		};
-	if (profile.presentation !== "gui")
-		return {
-			kind: "no_gui",
-			words: `GUI のない ${profile.kind} のプロファイルです (ターミナルでしか動きません。リーダーの側から始めるのは GUI エージェントだけです)`,
-		};
-	if (profile.limited !== undefined)
-		return {
-			kind: "limited",
-			words: `上限です: ${profile.limited.reason.message}${profile.limited.until === undefined ? "" : ` (${clockAt(profile.limited.until, now)} まで)`}`,
-		};
-	return undefined;
+): string {
+	switch (problem.kind) {
+		case "bare":
+			return "bare です (ツールがなく devhub CLI も使えないので、メンバーが報告できません)";
+		case "no_gui":
+			return noGuiWords(profile);
+		case "limited":
+			return `上限です: ${problem.limited.reason.message}${problem.limited.until === undefined ? "" : ` (${clockAt(problem.limited.until, now)} まで)`}`;
+	}
 }
 
 /**
@@ -106,5 +94,5 @@ export function noProfile(
 	id: string,
 	profiles: readonly TellProfile[],
 ): string {
-	return `プロファイル '${id}' はありません。あるのは ${profiles.map((profile) => profile.id).join(", ") || "なし"} です (devhub --tell profile list で確かめてください)。`;
+	return `${noSuchProfileWords(id, profiles)}devhub --tell profile list で確かめてください。`;
 }

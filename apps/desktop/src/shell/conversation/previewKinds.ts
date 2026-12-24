@@ -21,6 +21,7 @@
  * always its source, see `Markdown.tsx`).
  */
 
+import { fenceWord } from "../../model/markdownCode";
 import { baseName } from "../../model/pathNames";
 import { FIGURE_KINDS } from "../../model/figures";
 import { isPatch } from "./patch";
@@ -72,12 +73,15 @@ export const MAX_PREVIEW_DEPTH = 2;
 const FRONT_MATTER =
   /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u;
 
+/** The front matter `markdown` begins with, between its lines; undefined: none. */
+export function frontMatter(markdown: string): string | undefined {
+  return FRONT_MATTER.exec(markdown)?.[1];
+}
+
 /** Whether `markdown`'s front matter says it is a Marp deck (`marp: true`). */
 export function isMarpDeck(markdown: string): boolean {
-  const matter = FRONT_MATTER.exec(markdown);
-  if (matter === null) return false;
   return /^marp[ \t]*:[ \t]*(?:true|"true"|'true')[ \t]*(?:#.*)?$/mu.test(
-    matter[1]!,
+    frontMatter(markdown) ?? "",
   );
 }
 
@@ -143,12 +147,6 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   },
 ];
 
-/** A fence's first info word, lower case: ```Mermaid title → `mermaid`. */
-export function fenceWord(info: string | undefined): string | undefined {
-  const word = info?.trim().split(/\s+/u, 1)[0]?.toLowerCase();
-  return word === "" ? undefined : word;
-}
-
 /**
  * The kind a fenced block is drawn as, or `undefined` for code. `depth` is
  * how many Markdown previews it is already inside.
@@ -159,7 +157,6 @@ export function previewKindOfFence(
   depth = 0,
 ): PreviewKind | undefined {
   const word = fenceWord(info);
-  if (word === undefined) return undefined;
   return PREVIEW_KINDS.find(
     (kind) =>
       kind.languages.includes(word) &&

@@ -5,10 +5,16 @@
  * When a delivery starts, and who carries it, is the pool's (`forks.ts`).
  */
 
+import { cutTo } from "../../model/cutText.js";
+import {
+	gateMark,
+	taskMark,
+	type EscalationId,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
 import { parseSubject, subjectKey } from "../../model/subject.js";
 import { type AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
 import { injected } from "../../model/injectedTexts.js";
 import {
 	gatesAsked,
@@ -53,13 +59,13 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 				};
 			case "person.new_request":
 				return {
-					key: `%${String(only.task.id)}`,
-					label: `%${String(only.task.id)} の依頼の対応`,
+					key: taskMark(only.task.id),
+					label: `${taskMark(only.task.id)} の依頼の対応`,
 				};
 			case "person.instructed":
 				return {
-					key: `%${String(only.task.id)}`,
-					label: `%${String(only.task.id)} への指示の対応`,
+					key: taskMark(only.task.id),
+					label: `${taskMark(only.task.id)} への指示の対応`,
 				};
 			case "person.manage_agent":
 				return {
@@ -73,13 +79,13 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 				// gates, by its type alone.
 				const subjects = [...forkSubjects([only])];
 				const node =
-					subjects.length === 1
-						? /^(task|gate) (\d+)$/u.exec(subjects[0]!)
-						: null;
+					subjects.length === 1 ? parseSubject(subjects[0]!) : undefined;
 				const key =
-					node === null
-						? `[${only.type}]`
-						: `${node[1] === "task" ? "%" : "gate="}${node[2]!} [${only.type}]`;
+					node?.kind === "task"
+						? `${taskMark(node.id)} [${only.type}]`
+						: node?.kind === "gate"
+							? `${gateMark(node.id)} [${only.type}]`
+							: `[${only.type}]`;
 				return { key, label: `${key} の対応` };
 			}
 		}
@@ -186,11 +192,7 @@ export function summaryLine(key: string, text: string | undefined): string {
 		.filter((line) => line.length > 0)
 		.join(" / ");
 	const body =
-		flat.length === 0
-			? "(要約なし)"
-			: flat.length > SUMMARY_MAX_CHARS
-				? `${flat.slice(0, SUMMARY_MAX_CHARS - 1)}…`
-				: flat;
+		flat.length === 0 ? "(要約なし)" : cutTo(flat, SUMMARY_MAX_CHARS);
 	return `[リーダー] ${key}: ${body}`;
 }
 
@@ -210,8 +212,8 @@ export function eventTasks(
 
 /** When a leader turn last acted on each task, and on each escalation. */
 export interface HandledAt {
-	readonly tasks: ReadonlyMap<number, number>;
-	readonly escalations: ReadonlyMap<number, number>;
+	readonly tasks: ReadonlyMap<TaskId, number>;
+	readonly escalations: ReadonlyMap<EscalationId, number>;
 }
 
 /**

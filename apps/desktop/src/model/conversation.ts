@@ -9,6 +9,7 @@
  * The page draws what is here without asking which adapter produced it.
  */
 
+import { randomHex } from "./randomHex.js";
 import type { SessionId } from "./ids.js";
 import type { Brand } from "./brand.js";
 import type { JsonValue } from "./jsonValue.js";
@@ -509,6 +510,16 @@ export const WORK_STATE_WORDS: Readonly<Record<WorkState, string>> = {
  */
 export type StartedWorkState = Exclude<WorkState, "denied">;
 
+/** Whether such work is over: it will not run again. Idle work may. */
+export const WORK_ENDED: Readonly<Record<StartedWorkState, boolean>> = {
+  running: false,
+  idle: false,
+  succeeded: true,
+  failed: true,
+  interrupted: true,
+  unknown: true,
+};
+
 export function workState(entry: ToolEntry): WorkState {
   const started = entry.background?.state ?? entry.spawns?.state;
   // A call that failed, was denied or was stopped says so itself, whatever
@@ -526,6 +537,20 @@ export interface BackgroundTask {
   /** The CLI's one line about how it ended, once it has. */
   readonly summary: string | undefined;
 }
+
+/**
+ * What kind of task works in the background. An adapter reads its CLI's kinds
+ * into these, and the person is told in a word for each (`TASK_KINDS`,
+ * `BackgroundTasks.tsx`). `cloud`: an Agent of the vendor's, on its machines.
+ * `other`: a kind DevHub has no word for.
+ */
+export type RunningTaskKind =
+  | "shell"
+  | "subagent"
+  | "teammate"
+  | "workflow"
+  | "cloud"
+  | "other";
 
 /**
  * Something the Agent set going that runs on its own, apart from its turn: a
@@ -548,12 +573,7 @@ export interface BackgroundTask {
 export interface RunningTask {
   /** The CLI's own name for the task; unique among those running. */
   readonly id: string;
-  /**
-   * What kind of task it is: `shell`, `subagent`, `teammate`, `workflow`, or
-   * the CLI's own name for a kind DevHub has none for. The person is told in
-   * a word of theirs (`taskKind`, `BackgroundTasks.tsx`).
-   */
-  readonly kind: string;
+  readonly kind: RunningTaskKind;
   /** The CLI's words for it: the command's description, the subagent's errand. */
   readonly title: string;
   /** The call that started it, once the CLI has said which. */
@@ -829,7 +849,7 @@ export interface RequestChoice {
   readonly id: string;
   readonly label: string;
   readonly tone: "allow" | "deny" | "neutral";
-  /** Whether choosing it opens a text field (a reason, a further instruction). */
+  /** Whether choosing it opens a text field (a reason, a further instruction): at most one of a request's does. */
   readonly takesText: boolean;
 }
 
@@ -1236,6 +1256,12 @@ export interface Transcript {
    */
   readonly unasked: boolean;
   /**
+   * Why what is held may not be written though the Agent is idle: what its
+   * CLI runs on may not be asked for more (`MayWrite`), with what the person
+   * can do about it. As it was last asked; none is kept across a start.
+   */
+  readonly withheld: string | undefined;
+  /**
    * The messages written to the CLI that it has not taken yet (not echoed
    * back), oldest first. They are drawn where they will land, at the end of
    * the conversation, as sending; the CLI's echo makes each an entry, and
@@ -1350,7 +1376,7 @@ export interface Transcript {
  * resume_after_limit_message`) for the person, at `at`. `unscheduled` is a
  * limit nothing is written after (its reset is not known, the Agent's program
  * ended), and why; `told` is one gone on with when the Orchestrator has a
- * place for it, the Agent being a task's member; `failed` is a
+ * place for it, while the Agent is an open task's member; `failed` is a
  * write that did not happen, and why. Each is one quiet line at the end of
  * the conversation.
  */
@@ -1404,11 +1430,7 @@ export function pendingId(raw: string): PendingId {
  * answered and after, and one asked for twice is held once.
  */
 export function newPendingId(): PendingId {
-  // Not `randomUUID`: the phone's page may be no secure context.
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  return pendingId(
-    `held:${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
-  );
+  return pendingId(`held:${randomHex()}`);
 }
 
 /**
@@ -1504,12 +1526,34 @@ export function standsHeld(message: PendingMessage): boolean {
   return waitsFor(message).kind === "stands";
 }
 
+/**
+ * What keeps `message` from being written until the person has done with it:
+ * they have it open, or have not agreed to its wording. Undefined: it may be
+ * written, now or when its turn comes.
+ */
+export function heldBack({
+  state,
+}: PendingMessage): "open" | "review" | undefined {
+  return state.kind === "open" || state.kind === "review"
+    ? state.kind
+    : undefined;
+}
+
+/**
+ * Whether the wording of `message`, DevHub's, waits to be agreed to: until it
+ * is, it is no word for the Agent, nothing waits behind it, and it is not kept
+ * across a restart of DevHub.
+ */
+export function underReview({ state }: PendingMessage): boolean {
+  return state.kind === "review";
+}
+
 /** Whether the person can have `message` written now, not waiting for the Agent's turn to end. */
 export function goesNow(
-  { state }: PendingMessage,
+  message: PendingMessage,
   conversation: ConversationState,
 ): boolean {
-  return isUp(conversation) && state.kind !== "open" && state.kind !== "review";
+  return isUp(conversation) && heldBack(message) === undefined;
 }
 
 /**
@@ -1574,6 +1618,8 @@ export type ConversationEvent =
   | { readonly type: "pending"; readonly pending: readonly PendingMessage[] }
   /** Whether what is held waits for somebody's next word (`Transcript.unasked`). */
   | { readonly type: "unasked"; readonly unasked: boolean }
+  /** Why what is held may not be written now (`Transcript.withheld`). DevHub's own. */
+  | { readonly type: "withheld"; readonly withheld: string | undefined }
   /** Replaces the messages written and not yet taken whole. The adapter's. */
   | { readonly type: "sending"; readonly sending: readonly SendingMessage[] }
   /**
@@ -1684,6 +1730,7 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   usage: undefined,
   pending: [],
   unasked: false,
+  withheld: undefined,
   sending: [],
   dropped: [],
   turnOpen: false,

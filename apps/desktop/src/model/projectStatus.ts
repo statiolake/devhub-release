@@ -8,6 +8,9 @@
 
 import type { ItemBoard } from "./github.js";
 
+/** The Project field whose option is a card's lane. */
+export const STATUS_FIELD = "Status";
+
 const WORDY = /[\p{L}\p{N}]/u;
 
 /**

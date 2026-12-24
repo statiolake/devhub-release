@@ -31,7 +31,6 @@
     "build:preload": "node scripts/build-preloads.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.326",
     "@marp-team/marp-core": "5.0.2",
     "hast-util-to-jsx-runtime": "2.3.6",
     "html-url-attributes": "3.0.1",

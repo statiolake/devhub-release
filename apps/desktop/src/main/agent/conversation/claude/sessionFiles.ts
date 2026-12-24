@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { SessionFiles } from "../../claudeAccounts.js";
+import { isJsonObject } from "../../../../model/jsonValue.js";
 import { pathBelow } from "../../../../model/pathWithin.js";
 
 /** The folder of every directory's sessions, in a config dir. */
@@ -48,14 +49,76 @@ export const claudeWorkflowFile = (folder: string, run: string) =>
 export const CLAUDE_TRANSCRIPTS = `*${CLAUDE_TRANSCRIPT_END}`;
 
 /**
- * The config dir: `CLAUDE_CONFIG_DIR`, the profile's before the machine's,
- * else the one in the home directory.
+ * A subagent's files, in the folder `subagents/` of its session's: its
+ * transcript `agent-<id>.jsonl`, and beside it what it was started as.
+ */
+const SUBAGENT = "agent-";
+const SUBAGENT_META_END = ".meta.json";
+
+/** What each subagent was started as, as a search of `projects/` names them. */
+export const CLAUDE_SUBAGENT_METAS = `${SUBAGENT}*${SUBAGENT_META_END}`;
+
+/** The file that says what the subagent of transcript `transcript` was started as. */
+export const claudeSubagentMeta = (transcript: string) =>
+	`${transcript.slice(0, -CLAUDE_TRANSCRIPT_END.length)}${SUBAGENT_META_END}`;
+
+/** What a subagent was asked to do, from that file (`claudeSubagentMeta`). */
+export function claudeSubagentLabel(meta: Buffer): string | undefined {
+	try {
+		const value = JSON.parse(meta.toString("utf8")) as Record<string, unknown>;
+		const description = value["description"];
+		const type = value["agentType"];
+		if (typeof description === "string" && description.trim() !== "")
+			return description.trim();
+		if (typeof type === "string" && type !== "") return type;
+	} catch {
+		// Not there yet, or cut short: the subagent is named by its id.
+	}
+	return undefined;
+}
+
+/** The variable that names the config dir. */
+const CONFIG_DIR = "CLAUDE_CONFIG_DIR";
+
+/** An environment, as far as the config dir is read from it. */
+type Environment = Readonly<Record<string, string | undefined>>;
+
+/**
+ * The config dir of a CLI started with `profile`'s environment over the
+ * machine's: the one `CLAUDE_CONFIG_DIR` names, else the one in the home
+ * directory.
  */
 export const claudeConfigDir = (
-	profile: string | undefined,
-	machine: string | undefined,
+	profile: Environment,
+	machine: Environment,
 	home: string,
-) => profile ?? machine ?? `${home}/.claude`;
+) => profile[CONFIG_DIR] ?? machine[CONFIG_DIR] ?? `${home}/.claude`;
+
+/** What has a CLI keep its state in `configDir`, over its profile's environment. */
+export const inClaudeConfigDir = (
+	configDir: string,
+): Readonly<Record<string, string>> => ({ [CONFIG_DIR]: configDir });
+
+/** The folder of what Claude keeps of each process of its that runs, in a config dir. */
+export const claudeProcesses = (configDir: string) => `${configDir}/sessions`;
+
+/** Process `pid`'s, in that folder. */
+export const claudeProcess = (folder: string, pid: string) =>
+	`${folder}/${pid}.json`;
+
+/** The session a process is in, as its file says; undefined: it names none. */
+export function claudeProcessSession(text: string): SessionId | undefined {
+	try {
+		const value: unknown = JSON.parse(text);
+		const session = isJsonObject(value) ? value["sessionId"] : undefined;
+		return typeof session === "string" && isSessionId(session)
+			? session
+			: undefined;
+	} catch {
+		// Cut off or no JSON: it names none, which the caller says.
+		return undefined;
+	}
+}
 
 /** What `path`, under config dir `configDir`, is the transcript of: a session, or a subagent of one. */
 export function claudeTranscriptOf(
@@ -65,9 +128,17 @@ export function claudeTranscriptOf(
 	const parts = pathBelow(path, claudeProjects(configDir))?.split("/") ?? [];
 	if (parts.length === 2 && parts[1]!.endsWith(CLAUDE_TRANSCRIPT_END))
 		return transcript(parts[1]!.slice(0, -CLAUDE_TRANSCRIPT_END.length));
-	const sub = /^agent-(.+)\.jsonl$/u.exec(parts[3] ?? "");
-	if (parts.length === 4 && parts[2] === "subagents" && sub)
-		return transcript(parts[1]!, sub[1]!);
+	const sub = parts[3] ?? "";
+	if (
+		parts.length === 4 &&
+		parts[2] === "subagents" &&
+		sub.startsWith(SUBAGENT) &&
+		sub.endsWith(CLAUDE_TRANSCRIPT_END)
+	)
+		return transcript(
+			parts[1]!,
+			sub.slice(SUBAGENT.length, -CLAUDE_TRANSCRIPT_END.length),
+		);
 	return undefined;
 }
 

@@ -11,8 +11,8 @@ import { agentCommand } from "./agentAct.js";
 import { NotTheAgentsTurn } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
 import { screenshotRefusal } from "./loginFill.js";
-import { nodeOf, type EvaluateResult } from "./pageHands.js";
-import { documentBox, objectIdOf } from "./pagePoint.js";
+import { nodeOf, thrownWords, type EvaluateResult } from "./pageHands.js";
+import { documentBox, objectOf } from "./pagePoint.js";
 import type { BrowserTab } from "./types.js";
 
 /**
@@ -61,10 +61,9 @@ export async function evaluate(
 			client.send(method, {
 				...("ref" in code
 					? {
-							objectId: await objectIdOf(
-								client.send,
-								await nodeOf(client, code.ref),
-							),
+							objectId: await objectOf(client.send, {
+								backendNodeId: await nodeOf(client, code.ref),
+							}),
 							functionDeclaration: `function(){ return (${code.function})(this); }`,
 						}
 					: { expression: code.expression }),
@@ -74,7 +73,7 @@ export async function evaluate(
 	)) as EvaluateResult;
 	if (exceptionDetails !== undefined)
 		throw new Refusal(
-			`${asked}ページで動かした JavaScript が例外を投げた: ${programSaid(exceptionDetails.exception?.description ?? exceptionDetails.text ?? "例外")}`,
+			`${asked}ページで動かした JavaScript が例外を投げた: ${programSaid(thrownWords(exceptionDetails))}`,
 		);
 	return result.value;
 }

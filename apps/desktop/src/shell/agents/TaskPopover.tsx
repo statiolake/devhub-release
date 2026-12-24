@@ -3,6 +3,7 @@
  * task itself.
  */
 
+import { taskMark } from "../../model/orchestrationIds";
 import { TASK_WORKSPACE_KEY } from "../../model/extensions/manifest";
 import { typesText } from "../typesText";
 import { gitHubItemUrl } from "../../model/github";
@@ -66,7 +67,7 @@ function TaskFacts({
   return (
     <section
       className="orchestrator-popover-places"
-      aria-label={`タスク %${String(task.id)}`}
+      aria-label={`タスク ${taskMark(task.id)}`}
     >
       <TaskPlaceChips
         task={task}

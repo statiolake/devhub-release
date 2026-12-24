@@ -8,9 +8,18 @@
  */
 
 import type { Branch } from "../../model/branch.js";
-import { CHECKOUT_ARGUMENTS, readCheckoutAnswer } from "./folderInGit.js";
-import { posix } from "node:path";
-import { issueFromBranch, type BranchIssue } from "../../model/github.js";
+import {
+	CHECKOUT_ARGUMENTS,
+	notAsAsked,
+	readCheckoutAnswer,
+	readTopAnswer,
+	TOP_ARGUMENTS,
+} from "./folderInGit.js";
+import {
+	issueFromBranch,
+	type BranchIssue,
+	repositoryName,
+} from "../../model/github.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
 import { pastOutsiders, type OutsideWait } from "./gitContention.js";
 import { gitHubRemote, remoteIdentity } from "../../model/remoteIdentity.js";
@@ -25,6 +34,7 @@ import {
 	type GitCommand,
 	runGit,
 	askGit,
+	askGitWhole,
 	GIT_LIMITS,
 	saysNoRepository,
 } from "./git.js";
@@ -207,11 +217,7 @@ export async function readGitChanges(
 	command: GitCommand,
 	directory: string,
 ): Promise<GitChanges | undefined> {
-	const where = await askGit(
-		command,
-		["rev-parse", "--show-prefix", "--show-toplevel"],
-		directory,
-	);
+	const where = await standing(command, directory, IN_WORK_TREE);
 	if (where === undefined) return undefined;
 	const status = await runGit(
 		command,
@@ -239,14 +245,46 @@ export async function readGitChanges(
  * The checkout's root as `directory` is spelt: git answers with real paths,
  * and what is shown knows the Workspace's folder by its own.
  */
-function topOf(directory: string, where: string): string {
-	const lines = where.split("\n");
-	const top = lines.at(-1) ?? directory;
-	const prefix = (lines.length > 1 ? (lines[0] ?? "") : "").replace(/\/$/u, "");
+function topOf(directory: string, where: WorkTreeTop): string {
+	const prefix = where.prefix.replace(/\/$/u, "");
 	if (prefix === "") return directory;
 	return directory.endsWith(`/${prefix}`)
 		? directory.slice(0, -prefix.length - 1) || "/"
-		: top;
+		: where.toplevel;
+}
+
+type WorkTreeTop = NonNullable<ReturnType<typeof readTopAnswer>>;
+
+const IN_WORK_TREE = { asks: TOP_ARGUMENTS, read: readTopAnswer };
+const IN_REPOSITORY = { asks: CHECKOUT_ARGUMENTS, read: readCheckoutAnswer };
+
+/**
+ * Where `directory` stands in git (`folderInGit.ts`), or nothing when it is in
+ * no repository. An answer that does not read is thrown, as every other
+ * failure.
+ */
+async function standing<Place>(
+	command: GitCommand,
+	directory: string,
+	{
+		asks,
+		read,
+	}: {
+		readonly asks: readonly string[];
+		readonly read: (output: string) => Place | undefined;
+	},
+	cancel?: CancellationToken,
+): Promise<Place | undefined> {
+	const output = await askGitWhole(command, asks, directory, cancel);
+	if (output === undefined) return undefined;
+	const place = read(output);
+	if (place === undefined)
+		throw notAsAsked(output, askedAt(command, directory));
+	return place;
+}
+
+function askedAt({ runtime }: GitCommand, directory: string): string {
+	return `${runtime.id}: in ${directory}`;
 }
 
 /** `git status --porcelain=v2 --branch -z`, read. */
@@ -476,13 +514,9 @@ export async function readRepository(
 
 	// Where this checkout starts, which is not where DevHub was asked to look:
 	// the workspace may be any directory inside it.
-	const worktree = await askGit(
-		command,
-		["rev-parse", "--show-toplevel"],
-		directory,
-		cancel,
-	);
-	if (worktree === undefined) return undefined;
+	const where = await standing(command, directory, IN_WORK_TREE, cancel);
+	if (where === undefined) return undefined;
+	const worktree = where.toplevel;
 
 	const branch = await readBranch(command, directory, cancel);
 	const remotes = await remoteNames(command, directory, cancel);
@@ -582,21 +616,8 @@ export async function commonDirectory(
 	directory: string,
 	cancel?: CancellationToken,
 ): Promise<string | undefined> {
-	const output = await askGit(
-		command,
-		["rev-parse", "--path-format=absolute", "--git-common-dir"],
-		directory,
-		cancel,
-	);
-	if (output === undefined) return undefined;
-	// A git before 2.31 does not know the option: it says it back on a line of
-	// its own, and the directory as it was found, relative or through a link.
-	const [first = "", asFound] = output.split("\n");
-	const common =
-		asFound === undefined
-			? first
-			: await command.runtime.realpath(posix.resolve(directory, asFound));
-	return `${command.runtime.id} ${common}`;
+	const where = await standing(command, directory, IN_REPOSITORY, cancel);
+	return where && `${command.runtime.id} ${where.commonDir}`;
 }
 
 /**
@@ -682,7 +703,7 @@ export async function readCheckout(
 	if (place === undefined)
 		return {
 			kind: "unknown",
-			reason: `git rev-parse answered ${JSON.stringify(output)}, not the four lines asked for with absolute paths, which needs git 2.31 or newer (${command.runtime.id}: in ${directory})`,
+			reason: failureText(notAsAsked(output, askedAt(command, directory))),
 		};
 	if (place.bare) return { kind: "not", why: "bare" };
 	if (place.prefix !== "") return { kind: "not", why: "subfolder" };
@@ -788,9 +809,7 @@ function sameBranchIssue(
 	right: BranchIssue | undefined,
 ): boolean {
 	const where = (issue: BranchIssue) =>
-		issue.in === undefined
-			? ""
-			: `${issue.in.owner}/${issue.in.repository}`.toLowerCase();
+		issue.in === undefined ? "" : repositoryName(issue.in).toLowerCase();
 	return (
 		right !== undefined &&
 		left.number === right.number &&

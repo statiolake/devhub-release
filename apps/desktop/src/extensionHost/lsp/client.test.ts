@@ -686,6 +686,42 @@ describe("the LSP client", () => {
     ]);
   });
 
+  it("names the version a rename was asked at where the server's answer names none, whatever was typed before it came", async () => {
+    const { dir, file, record } = project();
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+      workspaceSettings: {},
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 7,
+      text: "main x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    const renamed = page.request("lsp/request", {
+      doc: 1,
+      server: "fake",
+      feature: "rename",
+      at: { pos: { lineNumber: 1, column: 1 }, newName: "unversioned" },
+      token: 1,
+    });
+    page.notify("doc/change", {
+      doc: 1,
+      version: 8,
+      changes: [{ text: "// typed\nmain x\n" }],
+    });
+    expect(await renamed).toMatchObject([
+      { file: { on: "machine", path: file }, version: 7 },
+    ]);
+  });
+
   it("answers references, symbols, formatting and code actions, and a command runs while the server's own edit is applied", async () => {
     const { dir, file, record } = project();
     const { page, heard, edits } = setup({

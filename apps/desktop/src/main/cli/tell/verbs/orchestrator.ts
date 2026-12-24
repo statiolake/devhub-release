@@ -13,7 +13,7 @@ import { forkWaitEnglish } from "../../../../model/forkWait.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { TellCommand } from "../command.js";
 import { refuseMissing } from "../missing.js";
-import { liveAgents } from "../agents.js";
+import { openAgent } from "../agents.js";
 import { countsWords } from "../words/plan.js";
 import { byState } from "../../../../model/taskState.js";
 
@@ -245,10 +245,8 @@ function orchestratorStatus(ports: Ports): TellAnswer {
 	const board = ports.orchestrator.board.wire();
 	const github = ports.orchestratorRow.github();
 	const mode = ports.orchestrator.modes;
-	const agent =
-		board.orchestratorAgentId === undefined
-			? undefined
-			: liveAgents(ports).get(board.orchestratorAgentId);
+	const leader = ports.orchestrator.orchestratorAgentId;
+	const agent = openAgent(ports, leader);
 	const status = agent && ports.drawn(agent).status;
 	const counts = Object.fromEntries(
 		byState(board.tasks).map(({ state, tasks }) => [state, tasks.length]),
@@ -260,14 +258,14 @@ function orchestratorStatus(ports: Ports): TellAnswer {
 				: `orchestrator: ${agent.name} (${agent.id}), ${status}${agent.presentation === "gui" ? "" : ", terminal"}`,
 			`tasks: ${countsWords(board)}`,
 			modeLine(mode),
-			githubPollingLine(github, board.orchestratorAgentId),
+			githubPollingLine(github, leader),
 		].join("\n"),
 		data: {
 			agentId: agent?.id ?? null,
 			status: status ?? null,
 			presentation: agent?.presentation ?? null,
 			counts,
-			paused: board.paused,
+			paused: mode.mode === "off",
 			mode: mode.mode,
 			autoSaving: mode.autoSaving ?? null,
 			github,

@@ -8,6 +8,8 @@
  * buffer's, and the position in it is kept with it.
  */
 
+import { bufferName, bufferOf } from "../session/model";
+import type { ExContext } from "./context";
 import { defineState } from "./registry";
 import type { BufferId, Pos } from "./types";
 
@@ -18,6 +20,16 @@ export const MAX_CHANGES = 100;
 export interface JumpEntry {
   readonly buffer: BufferId;
   readonly pos: Pos;
+}
+
+/** A place as a list shows it (`:marks`, `:jumps`, `:changes`): in the window's own buffer its line's text, else that buffer's name. */
+export function describePlace(ctx: ExContext, place: JumpEntry): string {
+  if (place.buffer !== ctx.buffer.id) {
+    const { state } = ctx.session;
+    return bufferName(state, bufferOf(state, place.buffer));
+  }
+  const line = Math.min(place.pos.lineNumber, ctx.buffer.getLineCount());
+  return ctx.buffer.getLineContent(line).trimStart();
 }
 
 export interface JumpList {

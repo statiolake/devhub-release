@@ -28,9 +28,11 @@
  * session per question: no question carries an earlier one's context.
  */
 
+import { withinDeadline } from "../withDeadline.js";
+import { cutTo } from "../../model/cutText.js";
 import { type AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
-import type { EscalationId } from "../../model/orchestrationIds.js";
+import { taskMark, type EscalationId } from "../../model/orchestrationIds.js";
 import type { AgentMovesPort } from "../agent/agentMoves.js";
 import type { Transcript } from "../../model/conversation.js";
 import { standingOf } from "../../model/conversationStanding.js";
@@ -43,6 +45,29 @@ import { type Reason, Refusal } from "../../model/refusal.js";
  * session's start and answer.
  */
 export const QUICK_ASK_TIMEOUT_MS = 60_000;
+
+/**
+ * The longest who asked a `quick_text` step waits for it (`withinStep`): its
+ * own bound, and time for it to end by that bound with its own words (a run
+ * stopped, a session closed). Only what the step does not bound itself — a
+ * profile's secret being read, a session that never starts — comes to this
+ * one.
+ */
+export const QUICK_STEP_LONGEST_MS = QUICK_ASK_TIMEOUT_MS + 15_000;
+
+/** `step`'s answer, or a refusal once `QUICK_STEP_LONGEST_MS` is over: every step is asked through it, so no asker keeps a bound of its own. */
+export function withinStep<T>(step: () => Promise<T>): Promise<T> {
+	const seconds = String(QUICK_STEP_LONGEST_MS / 1000);
+	return withinDeadline(
+		step,
+		QUICK_STEP_LONGEST_MS,
+		() =>
+			new Refusal(
+				`the quick_text step did not end within ${seconds} s`,
+				`短い問いに ${seconds} 秒以内に答えがありませんでした。`,
+			),
+	);
+}
 
 /** How DevHub runs one question's session. */
 export interface QuickSessionPorts {
@@ -178,7 +203,7 @@ export function relatedPrompt(
 		"Which of these other open escalations might this answer settle or change?",
 		...candidates.map(
 			(one) =>
-				`${escalationRef(one.id)}: %${String(one.taskId)} 「${one.title}」`,
+				`${escalationRef(one.id)}: ${taskMark(one.taskId)} 「${one.title}」`,
 		),
 	].join("\n");
 }
@@ -257,9 +282,6 @@ export function goalVerdict(reply: string): GoalVerdict | undefined {
 	if (reason === "" && kind !== "met") return undefined;
 	return {
 		kind,
-		reason:
-			reason.length > GOAL_REASON_CHARS
-				? `${reason.slice(0, GOAL_REASON_CHARS)}…`
-				: reason,
+		reason: cutTo(reason, GOAL_REASON_CHARS),
 	};
 }

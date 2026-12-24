@@ -17,6 +17,7 @@ import {
 	type ItemSummary,
 	parseGitHubItemUrl,
 	type KnownItem,
+	repositoryName,
 } from "../../model/github.js";
 import { GitHubUnavailable } from "./githubHttp.js";
 import type { ItemAsker, ItemKnown, ItemLearned } from "./githubItemKeeper.js";
@@ -421,7 +422,7 @@ async function seenPull(
 	rest: GitHubRest,
 ): Promise<SeenBranch["pull"]> {
 	const repo = repoPath(reference.owner, reference.repository);
-	const where = `${reference.owner}/${reference.repository}`;
+	const where = repositoryName(reference);
 	const head = `${reference.headOwner}:${reference.remoteBranch}`;
 	let pulls;
 	try {

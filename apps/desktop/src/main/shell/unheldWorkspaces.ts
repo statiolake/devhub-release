@@ -36,7 +36,7 @@
  * for it to be removed. A close refused is said, and not tried again while
  * it stays unheld.
  *
- * The rule is read off the projection each time it changes
+ * The rule is read off the model each time what is drawn changes
  * (`AppController.projectionChanged`), never at one close path, so every
  * way the last agent goes (stopped by the person, by the orchestrator, by
  * a crash, closed from a report) and every way a Workspace leaves the
@@ -44,7 +44,6 @@
  * which only unpins it) reaches it.
  */
 
-import type { WorkspaceSnapshot } from "../../model/appModel.js";
 import type { WorkspaceId } from "../../model/ids.js";
 import {
 	sidebarWorkspaces,
@@ -56,33 +55,37 @@ import { type Reason, reasonIn } from "../../model/refusal.js";
 
 export const UNHELD_CLOSE_DELAY_MS = 60_000;
 
-/** Of a Workspace's snapshot, what the rule reads: what the Sidebar draws it by. */
-export interface HeldWorkspace
-	extends SidedWorkspace,
-		Pick<WorkspaceSnapshot, "label"> {
+/** Of a Workspace, what the rule reads: what the Sidebar draws it by. */
+export interface HeldWorkspace extends SidedWorkspace {
 	readonly agents: readonly SidedAgent[];
 }
 
+/** One to close, by what a line calls it. */
+export interface UnheldWorkspace {
+	readonly id: WorkspaceId;
+	readonly label: string;
+}
+
 /** The Workspaces nothing holds open now, in the order given. */
-export function unheldWorkspaces<W extends HeldWorkspace>(snapshot: {
+export function unheldWorkspaces<W extends HeldWorkspace>(places: {
 	readonly workspaces: readonly W[];
 	readonly scratchWorkspaceId: string;
 	readonly orchestratorWorkspaceId?: string | undefined;
 }): readonly W[] {
-	const sides = sidebarWorkspaces(snapshot);
+	const sides = sidebarWorkspaces(places);
 	const held = new Set<W>([sides.scratch, ...sides.rows]);
 	if (sides.orchestrator !== undefined) held.add(sides.orchestrator);
-	return snapshot.workspaces.filter(
+	return places.workspaces.filter(
 		(workspace) => !held.has(workspace) && workspace.agents.length === 0,
 	);
 }
 
 export interface UnheldClosePorts {
 	/** The Workspaces nothing holds now (`unheldWorkspaces`), none closing. */
-	readonly unheld: () => readonly Pick<HeldWorkspace, "id" | "label">[];
+	readonly unheld: () => readonly UnheldWorkspace[];
 	/** Close it, its folder kept; a refusal says why. */
 	readonly close: (
-		workspace: Pick<HeldWorkspace, "id" | "label">,
+		workspace: UnheldWorkspace,
 	) => Promise<{ readonly problem?: Reason }>;
 	/** A line for the log; `failed`: it did not close, and why, said to the person too. */
 	readonly note: (line: string, failed?: Reason) => void;

@@ -28,16 +28,46 @@ export function joinPath(folder: string, name: string): string {
   return at === "/" ? `/${name}` : `${at}/${name}`;
 }
 
-/** `path` absolute (relative ones are from `root`), with `.` `..` and doubled `/` gone. */
+/** The parts of a path once `.`, `..` and doubled `/` are gone, and whether a `..` of it climbs above where it starts. */
+function settled(path: string): {
+  readonly parts: readonly string[];
+  readonly climbs: boolean;
+} {
+  const parts: string[] = [];
+  let climbs = false;
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") parts.push(part);
+    else if (parts.pop() === undefined) climbs = true;
+  }
+  return { parts, climbs };
+}
+
+/**
+ * `path` absolute (relative ones are from `root`), with `.` `..` and doubled
+ * `/` gone. A `..` above `/` is `/`, as the file system has it: for a path
+ * that is shown, or opened as it was typed. What is told apart, kept or
+ * judged by a path takes `placePath`, or asks `climbsAboveRoot`.
+ */
 export function normalisePath(root: string, path: string): string {
   const full = path.startsWith("/") ? path : `${root}/${path}`;
-  const parts: string[] = [];
-  for (const part of full.split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part === "..") parts.pop();
-    else parts.push(part);
-  }
-  return `/${parts.join("/")}`;
+  return `/${settled(full).parts.join("/")}`;
+}
+
+/**
+ * The same of a path that is to say which folder it is; undefined for one that
+ * says none: not absolute, with a NUL, or climbing above `/`, which nobody
+ * writes of a folder they mean.
+ */
+export function placePath(path: string): string | undefined {
+  if (!path.startsWith("/") || path.includes("\0")) return undefined;
+  const { parts, climbs } = settled(path);
+  return climbs ? undefined : `/${parts.join("/")}`;
+}
+
+/** Whether a `..` of an absolute `path` goes above `/`. */
+export function climbsAboveRoot(path: string): boolean {
+  return path.startsWith("/") && settled(path).climbs;
 }
 
 /** A folder as it is compared: without the slashes at its end. */

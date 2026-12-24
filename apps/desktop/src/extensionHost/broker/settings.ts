@@ -23,7 +23,8 @@ import {
   type SettingValue,
   settingRefusal,
 } from "../../model/settingLayers.js";
-import { refused, type Caller, type Service } from "./access.js";
+import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import type { Service } from "./access.js";
 import type { Subscriptions } from "./subscriptions.js";
 
 /** `#trees`' key for the person's tree (no Workspace id is empty). */

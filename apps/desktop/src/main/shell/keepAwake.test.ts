@@ -1,12 +1,7 @@
-/** The Keep awake switch follows the projection onto the power save blocker. */
+/** The Keep awake switch follows the model onto the power save blocker. */
 
 import { describe, expect, it } from "vitest";
 import { KeepAwake, type PowerBlocker } from "./keepAwake.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
-
-function snapshot(keepAwake: boolean): AppSnapshotWire {
-	return (keepAwake ? { keepAwake: true } : {}) as unknown as AppSnapshotWire;
-}
 
 function fakeBlocker(options: { readonly takes: boolean } = { takes: true }) {
 	const running = new Set<number>();
@@ -32,12 +27,12 @@ describe("KeepAwake", () => {
 	it("starts one blocker when switched on and stops it when switched off", () => {
 		const { blocker, running, calls } = fakeBlocker();
 		const keepAwake = new KeepAwake(blocker);
-		keepAwake.observe(snapshot(false));
-		keepAwake.observe(snapshot(true));
-		keepAwake.observe(snapshot(true));
+		keepAwake.observe(false);
+		keepAwake.observe(true);
+		keepAwake.observe(true);
 		expect(running.size).toBe(1);
-		keepAwake.observe(snapshot(false));
-		keepAwake.observe(snapshot(false));
+		keepAwake.observe(false);
+		keepAwake.observe(false);
 		expect(running.size).toBe(0);
 		expect(calls).toEqual(["start 1", "stop 1"]);
 	});
@@ -45,6 +40,6 @@ describe("KeepAwake", () => {
 	it("throws when the blocker does not take", () => {
 		const { blocker } = fakeBlocker({ takes: false });
 		const keepAwake = new KeepAwake(blocker);
-		expect(() => keepAwake.observe(snapshot(true))).toThrow(/did not start/);
+		expect(() => keepAwake.observe(true)).toThrow(/did not start/);
 	});
 });

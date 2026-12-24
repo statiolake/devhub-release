@@ -127,6 +127,12 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
       if (bufferOf(session, n).file?.path === path) return n;
     return undefined;
   };
+  const setModified = (n: BufferNumber) => {
+    session = withBuffer(session, {
+      ...bufferOf(session, n),
+      text: { empty: false, modified: true } as BufferEntry["text"],
+    });
+  };
   return {
     applier: new EditApplier(target),
     target,
@@ -136,11 +142,13 @@ function page(disk: Record<string, string>, loaded: readonly string[] = []) {
     bufferAt,
     /** `path`'s buffer has unsaved text. */
     modify: (path: string) => {
+      setModified(bufferAt(path) as BufferNumber);
+    },
+    /** The person types `text` at the start of `path`'s buffer. */
+    typed: (path: string, text: string) => {
       const n = bufferAt(path) as BufferNumber;
-      session = withBuffer(session, {
-        ...bufferOf(session, n),
-        text: { empty: false, modified: true } as BufferEntry["text"],
-      });
+      target.edit(n, [[edit(at(1, 1), text)]]);
+      setModified(n);
     },
     buffers,
     versions,
@@ -223,6 +231,62 @@ describe("the edit applier", () => {
     );
     expect(p.textOf("/w/a.ts")).toBe("a");
     expect(p.textOf("/w/b.ts")).toBe("b");
+  });
+
+  it("does not put an edit made from the file on disk into a buffer with unsaved changes", async () => {
+    // The server was never given b.ts: it read `one\ntwo` on disk, and the
+    // person has typed a line above since.
+    const p = page({ "/w/b.ts": "one\ntwo" }, ["/w/b.ts"]);
+    p.typed("/w/b.ts", "zero\n");
+    expect(
+      await p.applier.apply([
+        { file: machine("/w/b.ts"), edits: [edit(at(2, 1, 4), "TWO")] },
+      ]),
+    ).toMatch(/b\.ts .*保存/u);
+    expect(p.textOf("/w/b.ts")).toBe("zero\none\ntwo");
+  });
+
+  it("does not put a versioned edit into a buffer typed in while the edit's other file was read", async () => {
+    const p = page({ "/w/a.ts": "one\ntwo", "/w/b.ts": "b" }, ["/w/a.ts"]);
+    const applied = p.applier.apply([
+      {
+        file: machine("/w/a.ts"),
+        version: 1,
+        edits: [edit(at(2, 1, 4), "TWO")],
+      },
+      { file: machine("/w/b.ts"), edits: [edit(at(1, 1, 2), "B")] },
+    ]);
+    p.typed("/w/a.ts", "zero\n");
+    expect(await applied).toMatch(/a\.ts が変更されました/u);
+    expect(p.textOf("/w/a.ts")).toBe("zero\none\ntwo");
+    expect(p.textOf("/w/b.ts")).toBe("b");
+  });
+
+  it("goes on in the text its own earlier steps left, a file it moved included, but not in one typed in between", async () => {
+    const steps: WorkspaceEdit = [
+      {
+        file: machine("/w/a.ts"),
+        version: 2,
+        edits: [edit(at(2, 1, 4), "ONE")],
+      },
+      { kind: "rename", from: machine("/w/a.ts"), to: machine("/w/b.ts") },
+      { file: machine("/w/b.ts"), edits: [edit(at(1, 1, 5), "ZERO")] },
+      { file: machine("/w/b.ts"), edits: [edit(at(2, 1, 4), "1")] },
+    ];
+    const p = page({ "/w/a.ts": "one" }, ["/w/a.ts"]);
+    p.typed("/w/a.ts", "zero\n");
+    expect(await p.applier.apply(steps)).toBeUndefined();
+    expect(p.textOf("/w/b.ts")).toBe("ZERO\n1");
+
+    const q = page({ "/w/a.ts": "one" }, ["/w/a.ts"]);
+    q.typed("/w/a.ts", "zero\n");
+    const { rename } = q.target;
+    q.target.rename = (from, to) => {
+      q.typed("/w/a.ts", "above\n");
+      return rename(from, to);
+    };
+    expect(await q.applier.apply(steps)).toMatch(/変更されました/u);
+    expect(q.textOf("/w/b.ts")).toBe("above\nzero\nONE");
   });
 
   it("refuses overlapping edits, a range not in the text, a container file and a file that cannot be opened", async () => {

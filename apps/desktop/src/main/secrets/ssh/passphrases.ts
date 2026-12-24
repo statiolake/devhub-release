@@ -23,16 +23,16 @@ import {
 	PASSPHRASE_NAMESPACE,
 	SECRETS_PAGE,
 	type DevhubRef,
-	secretRefName,
 } from "../../../model/secretRef.js";
 import { SecretRecords } from "../secretRecords.js";
-import type { SecretStore } from "../secretStore.js";
+import { putSecret, type SecretStore } from "../secretStore.js";
+import type { SecretValue } from "../secretValue.js";
 import { fingerprint, parsePrivateKey, type HeldKey } from "./sshKeys.js";
 
 /** Which key file a remembered passphrase opens: nothing in it is secret. */
 export interface RememberedPassphrase {
 	/** Where the passphrase is: `devhub://ssh-passphrases/<digest>`. */
-	readonly ref: string;
+	readonly ref: DevhubRef;
 	/** The key's file, an absolute path. */
 	readonly file: string;
 	/** The key's, as `ssh-keygen -l` prints it. */
@@ -45,9 +45,9 @@ export interface RememberedPassphrase {
  */
 export function openKeyFile(
 	file: string,
-	passphrase: string | undefined,
+	passphrase: SecretValue | undefined,
 ): HeldKey {
-	return parsePrivateKey(readFileSync(file, "utf8"), passphrase);
+	return parsePrivateKey(readFileSync(file, "utf8"), passphrase?.reveal("ssh"));
 }
 
 /** Where the passphrase of the key with this public blob is kept. */
@@ -72,12 +72,13 @@ export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
 			{
 				under: "keys",
 				decode: (fields) => ({
-					ref: fields.text("ref"),
+					ref: fields.devhubRef("ref"),
 					file: fields.text("file"),
 					fingerprint: fields.text("fingerprint"),
 				}),
 				unread: `これは、覚えた SSH の鍵のパスフレーズがどの鍵のファイルのものかの記録です。ファイルには手を付けていません。読めるようになるまで、覚えたパスフレーズは使われず (ssh が要るときに尋ねます)、新しく覚えることも消すこともできません。パスフレーズは保存先に残っています。`,
 				anew: `${SECRETS_PAGE}でパスフレーズを登録し直してください。`,
+				encode: (record) => ({ ...record, ref: record.ref.uri }),
 			},
 			onUnread,
 		);
@@ -93,26 +94,26 @@ export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
 	async keep(
 		file: string,
 		key: HeldKey,
-		passphrase: string,
+		passphrase: SecretValue,
 	): Promise<RememberedPassphrase> {
 		const ref = passphraseRef(key.blob);
 		const kept = {
-			ref: ref.uri,
+			ref,
 			file,
 			fingerprint: fingerprint(key.blob),
 		};
 		const before = this.list();
-		await this.#store.set(ref, passphrase);
+		await putSecret(this.#store, ref, passphrase);
 		try {
 			this.change((all) => [...all.filter((one) => one.file !== file), kept]);
 		} catch (failure: unknown) {
-			if (!before.some((one) => one.ref === ref.uri))
+			if (!before.some((one) => one.ref.uri === ref.uri))
 				await this.#store.delete(ref);
 			throw failure;
 		}
 		// The key that was at this path is at no path any more.
 		for (const gone of before)
-			if (gone.file === file && gone.ref !== ref.uri)
+			if (gone.file === file && gone.ref.uri !== ref.uri)
 				await this.#dropValue(gone.ref);
 		return kept;
 	}
@@ -123,18 +124,16 @@ export class PassphraseBook extends SecretRecords<RememberedPassphrase> {
 	 */
 	async remove(ref: DevhubRef): Promise<boolean> {
 		// Read first: nothing is taken away while the record cannot be written.
-		const recorded = this.list().some((one) => one.ref === ref.uri);
+		const recorded = this.list().some((one) => one.ref.uri === ref.uri);
 		const deleted = await this.#store.delete(ref);
 		if (recorded)
-			this.change((all) => all.filter((one) => one.ref !== ref.uri));
+			this.change((all) => all.filter((one) => one.ref.uri !== ref.uri));
 		return deleted || recorded;
 	}
 
 	/** The value at `ref`, unless a record still names it. */
-	async #dropValue(ref: string): Promise<void> {
-		if (this.list().some((one) => one.ref === ref)) return;
-		await this.#store.delete(
-			devhubRef(PASSPHRASE_NAMESPACE, secretRefName(ref)),
-		);
+	async #dropValue(ref: DevhubRef): Promise<void> {
+		if (this.list().some((one) => one.ref.uri === ref.uri)) return;
+		await this.#store.delete(ref);
 	}
 }

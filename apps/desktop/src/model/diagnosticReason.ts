@@ -6,21 +6,28 @@
  */
 
 import type { ConfigDiagnostic, ValidationCode } from "./configError.js";
+import { AGENT_PROFILES } from "./configTables/agentProfiles.js";
 import { AGENTS } from "./configTables/agents.js";
+import { EDITOR } from "./configTables/editor.js";
+import { EXTENSIONS } from "./configTables/extensions.js";
 import { APPEARANCE } from "./configTables/appearance.js";
 import { CLAUDE } from "./configTables/claude.js";
 import { takenSentence } from "./configTables/declare.js";
-import { TMUX_ARGUMENTS } from "./configTables/runtimes.js";
+import { SOCKET_NAME, TMUX_ARGUMENTS } from "./configTables/runtimes.js";
 import { VOICE } from "./configTables/voice.js";
 import {
   WORKSPACE_DEPTH_RULE,
   WORKSPACE_TIMEOUT_RULE,
 } from "./configTables/sourceKeys.js";
-import { reservedProfileIdRule } from "./agentProfile.js";
+import {
+  ENVIRONMENT_NAME_RULE,
+  reservedProfileIdRule,
+} from "./agentProfile.js";
+import { SLUG_WORDS } from "./ids.js";
 import { FONT_FAMILY_RULE } from "./fontFamily.js";
 import { PURPOSES } from "./orchestratorPurposes.js";
 import { PLAINTEXT_KEPT, secretRuleSentence } from "./profileSecrets.js";
-import { MIGRATE_SECRETS, SECRET_NAME_MAX } from "./secretRef.js";
+import { MIGRATE_SECRETS, SECRET_NAME_WORDS } from "./secretRef.js";
 import { SSH_KEYS_RULE } from "./sshKeys.js";
 import type { Wording } from "./notice.js";
 import { joined } from "./japaneseSpacing.js";
@@ -101,11 +108,11 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_runtime":
       return "ランタイムは PATH から探すコマンド名か、絶対パス（または ~/ で始まるパス）です。空にはできません。";
     case "invalid_socket_name":
-      return "tmux のソケット名には英字、数字、ドット、ダッシュ、アンダースコアを使い、64 文字以内で、空にはできません。";
+      return `tmux のソケット名は${SOCKET_NAME}で、空にはできません。`;
     case "forbidden_tmux_argument":
       return `使える tmux のオプションは ${[...TMUX_ARGUMENTS.keys()].join(" と ")} だけです。ほかのオプションでは、DevHub が別のサーバーを向く可能性があります。`;
     case "invalid_id":
-      return "識別子は小文字で始め、小文字、数字、ダッシュ、アンダースコアを使って 64 文字以内にしてください。";
+      return `識別子は${SLUG_WORDS}にしてください。`;
     case "duplicate_identity":
       return "2 つの項目が同じ識別子です。識別子はそれぞれ一意にしてください。";
     case "reserved_profile_id":
@@ -133,7 +140,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_exclusion":
       return "除外する名前は単なるフォルダ名です。スラッシュやワイルドカードは使えません。";
     case "invalid_environment_key":
-      return "変数名は英字かアンダースコアで始め、英字、数字、アンダースコアを使ってください。";
+      return ENVIRONMENT_NAME_RULE;
     case "plaintext_secret":
       return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じです）。設定ファイルにも起動のコマンドラインにも平文で残るためです。${secretRuleSentence()}継承したキーを取り除くだけの空の値は書けます。ファイルにすでにあるキーは書かれたまま残し、設定ウインドウでは「${PLAINTEXT_KEPT}」と表示します。設定ウインドウで変更・移動・追加はできません。プロファイルのキーは「${SETTINGS_SECTION_NAMES.Secrets}」のページで devhub://local/cursor-api-key として登録し、settings.toml のプロファイルの secret_env に参照で書いてください（設定画面では secret_env を編集しません）: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }。Orchestrator の Claude Code には要りません。ほかの場所と同じようにサインインします。`;
     case "plaintext_mark_in_file":
@@ -143,7 +150,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_ssh":
       return SSH_KEYS_RULE;
     case "invalid_secret_reference":
-      return `シークレットの参照は devhub://<名前空間>/<名前>（DevHub の保存先。名前空間と名前は英小文字・数字・. _ - で ${String(SECRET_NAME_MAX)} 文字まで）か op://<保管庫>/<項目>/<フィールド>（1Password）で書いてください。以前の形（名前だけ）は、コマンドラインの「${MIGRATE_SECRETS}」で参照に書き換えられます。`;
+      return `シークレットの参照は devhub://<名前空間>/<名前>（DevHub の保存先。名前空間と名前は${SECRET_NAME_WORDS}）か op://<保管庫>/<項目>/<フィールド>（1Password）で書いてください。以前の形（名前だけ）は、コマンドラインの「${MIGRATE_SECRETS}」で参照に書き換えられます。`;
 
     // Rules no single field owns.
     case "invalid_command":
@@ -157,7 +164,7 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_profile":
       return "エージェントプロファイルには名前が必要で、引数にヌル文字は使えません。";
     case "invalid_profile_kind":
-      return "エージェントプロファイルが実行するのは Codex、Claude、Cursor、または DevHub が状態を読まないその他のものです。";
+      return takenSentence(AGENT_PROFILES, code);
     case "invalid_appearance":
       return takenSentence(APPEARANCE, code);
     case "invalid_theme":
@@ -165,9 +172,9 @@ export function ruleMessage(code: ValidationCode): string {
     case "invalid_mac_option_is_meta":
       return 'DevHub のターミナルで Option を Meta にするなら `true`、左 Option だけなら `"left"`、しないなら `false` です。';
     case "invalid_language_server":
-      return "`[editor.language_servers.<name>]`: 名前には英字、数字、`.`、`_`、`-` を使います。`command` はプログラムとその引数（mason-registry のパッケージ名 `package` があれば省略でき、`version` は空白を含まないパッケージのバージョン）、`languages` は 1 つ以上の言語 ID、`root_markers` はファイル名か 1 つの名前のグロブ（`/` は不可）です。`root_required` には `root_markers` が必要です。`disable` には LSP の機能をそれぞれ 1 回ずつ書きます（`semanticTokens`、`inlayHint`、`codeLens`、`documentHighlight`、…）。";
+      return takenSentence(EDITOR, code);
     case "invalid_extension":
-      return '`[extensions."owner/repo"]` の名前はその GitHub リポジトリ、`version` は空白を含まないリリースタグ、`secrets` の各項目はスロットと DevHub のストアのシークレット名（小文字、数字、`.`、`_`、`-`）、`hosts` は各ホストとそこで許可する機能です。';
+      return takenSentence(EXTENSIONS, code);
     case "invalid_voice_model":
       return takenSentence(VOICE, code);
     case "invalid_web_host":

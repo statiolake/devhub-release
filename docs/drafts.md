@@ -14,7 +14,7 @@ A draft is words and what they are for (`DraftFor`, `model/draft.ts`):
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | an Agent's composer                                                  | the Agent's conversation                                                      |
 | a side question to an Agent (`/btw`), a message to a subagent of its | the Agent's conversation                                                      |
-| what you write to answer a question an Agent asks                    | the question                                                                  |
+| each field you write in to answer a request of an Agent's            | the request                                                                   |
 | a Workspace's group chat                                             | the group, then its folder                                                    |
 | the Orchestrator's board: an answer, an instruction                  | its task; when that ends, main tells the person the words (`leftUnsent.ts`)   |
 | the board: a new request                                             | for good                                                                      |
@@ -27,7 +27,8 @@ Only these three:
 - **It was sent.** The draft goes once whoever it was for has the words: a
   message's stay in the draft until its conversation holds it on disk, and one
   that is refused leaves them in the field.
-- **What it was for is gone.** A question that was answered or withdrawn, a
+- **What it was for is gone.** A request that was answered, wherever, or
+  withdrawn, which main reads off the conversation (`Drafts.asks`), a
   group taken back, a conversation that was deleted.
 - **You cleared the field.**
 
@@ -38,9 +39,11 @@ with that session is given them, each in its field: reopened
 by `/resume`, where they come ahead of what is already in the composer. An Agent
 whose CLI never named a session (it refused to start, or has no sessions) has no
 conversation to go on with, so opening it again is refused: its drafts end with
-it, so closing it asks first and says so (`Agent.draftEnds`). A group chat ends with its Workspace; what you were writing
-in it is kept for the folder and is in the field when the folder is opened
-again. No other close asks about a draft.
+it, so closing it asks first and says so (`Agent.draftEnds`). While its
+conversation has not been read since DevHub started, whether there is a session
+is not known, and the question says no more than that. A group chat ends with its
+Workspace; what you were writing in it is kept for the folder and is in the field
+when the folder is opened again. No other close asks about a draft.
 
 A CLI does not tell DevHub when it deletes a conversation of its own. One found
 to be gone when it is reopened takes its drafts with it, and of all that were

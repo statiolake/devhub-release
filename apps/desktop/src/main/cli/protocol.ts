@@ -229,11 +229,6 @@ export const REQUESTS = {
 		),
 		origin: optional(named),
 		/**
-		 * The asking session's `DEVHUB_CONTEXT`: its role and subject, the
-		 * start-time hint (`orchestrator/sessionContext.ts`).
-		 */
-		context: optional(named),
-		/**
 		 * The asking `devhub`'s controlling terminal (`/dev/pts/3`), as the
 		 * machine names it: the PTY whose terminal it is is the pane
 		 * `pane …` / `term …` read `self` as.
@@ -287,7 +282,6 @@ export const REQUESTS = {
 		cwd: path,
 		/** Who asks, as a `tell`'s. */
 		origin: optional(named),
-		context: optional(named),
 	},
 };
 

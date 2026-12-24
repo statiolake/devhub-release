@@ -103,7 +103,26 @@
   pointer-events: none;
 }
 
-/* The automatic actions' bolt, leading the row. */
+/* What the row is dragged by, leading it: any part of it drags too, but the
+   chips leave little else to take hold of. */
+.smart-buttons-grip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-small);
+  height: var(--control-height-small);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--secondary);
+}
+
+.smart-buttons-grip svg {
+  width: var(--icon-size-small);
+  height: var(--icon-size-small);
+}
+
+/* The automatic actions' bolt. */
 .smart-buttons-header {
   display: flex;
   align-items: center;

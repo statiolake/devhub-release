@@ -14,7 +14,8 @@ import {
   type RpcMessage,
 } from "../../ipc/extensionHost.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import type { Caller, Service } from "./access.js";
+import type { Caller } from "../../ipc/extensionAccess.js";
+import type { Service } from "./access.js";
 import type { SubscriptionView } from "./subscriptions.js";
 import { BrokerEditor } from "./editor.js";
 import { PartFiles } from "./partFiles.js";
@@ -62,9 +63,6 @@ function world() {
         if (filter(s)) published.push([member, [...args], s.id]);
     },
     subscriptionsOf: (_member, filter) => subscriptions.filter(filter),
-    authorize: (one) => {
-      if (one.role === "ui") throw new Error("needs workspaces");
-    },
     page: (workspace) => pages.get(workspace),
     // Every part reaches /work, which a toolchain names /workspace.
     files: new PartFiles({
@@ -379,14 +377,6 @@ describe("a Workspace's editor", () => {
     page("w1");
     await call(caller("machine"), "workspace.editor.read", "w1", "/work/z.rs");
     expect(mainAsked).toHaveLength(1);
-  });
-
-  it("refuses another Workspace's editor to a part without workspaces", async () => {
-    const { page, call } = world();
-    page("w2");
-    await expect(
-      call(caller("ui"), "workspace.editor.documents", "w2"),
-    ).rejects.toThrow("needs workspaces");
   });
 
   it("keeps decorations and diagnostics for a page attached later, and clears them when the extension goes", async () => {

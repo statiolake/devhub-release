@@ -7,7 +7,7 @@
  */
 
 import { isImeComposing } from "../../../model/ime";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type FocusEvent } from "react";
 import type {
   FormField,
   FormNode,
@@ -15,6 +15,8 @@ import type {
 import { actionTitle } from "./actionTitle";
 import { fieldValue, type FormState } from "./formModel";
 import { PAGE_INPUT } from "./List";
+import { mayTakeFocus } from "../../../shell/window/keyboard";
+import { windowBlurred } from "./windowBlurred";
 import type { ExtensionPage } from "./surface";
 
 export function FormView({
@@ -67,16 +69,23 @@ function FieldRow({
   readonly form: FormState;
   readonly current: boolean;
 }) {
-  const editing = form.editing && form.focus === index;
+  const draft = form.focus === index ? form.draft : undefined;
+  const editing = draft !== undefined;
   const press = () => {
     page.pressField(region, index);
+  };
+  const blurred = (event: FocusEvent<Element>) => {
+    page.fieldBlurred(windowBlurred(event.currentTarget));
   };
   const value = fieldValue(form, field);
   const error = "error" in field ? field.error : undefined;
   const errorId = `devhub-page-${page.id}-${region}-${String(index)}-error`;
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   useEffect(() => {
-    if (editing) inputRef.current?.focus();
+    const input = inputRef.current;
+    // Drawn again with what was being typed (a UI host started again), it
+    // takes the keys from nowhere else.
+    if (editing && input !== null && mayTakeFocus(input)) input.focus();
   }, [editing]);
   const disabled = field.kind === "button" ? field.disabled : undefined;
   return (
@@ -105,7 +114,8 @@ function FieldRow({
             {field.label}
           </span>
           <div className="devhub-extension-page-field-control">
-            {editing && (field.kind === "text" || field.kind === "number") ? (
+            {draft !== undefined &&
+            (field.kind === "text" || field.kind === "number") ? (
               field.kind === "text" && field.multiline === true ? (
                 <textarea
                   ref={(element) => {
@@ -116,12 +126,13 @@ function FieldRow({
                   aria-label={field.label}
                   aria-invalid={error === undefined ? undefined : true}
                   aria-describedby={error === undefined ? undefined : errorId}
-                  value={form.draft}
+                  value={draft.text}
                   rows={4}
                   spellCheck={false}
                   onChange={(event) => {
                     page.typeField(event.target.value);
                   }}
+                  onBlur={blurred}
                   onKeyDown={(event) => {
                     if (isImeComposing(event.nativeEvent)) return;
                     if (event.key === "Escape") {
@@ -140,11 +151,12 @@ function FieldRow({
                   aria-invalid={error === undefined ? undefined : true}
                   aria-describedby={error === undefined ? undefined : errorId}
                   inputMode={field.kind === "number" ? "decimal" : undefined}
-                  value={form.draft}
+                  value={draft.text}
                   spellCheck={false}
                   onChange={(event) => {
                     page.typeField(event.target.value);
                   }}
+                  onBlur={blurred}
                   onKeyDown={(event) => {
                     if (isImeComposing(event.nativeEvent)) return;
                     if (event.key === "Enter" || event.key === "Escape") {

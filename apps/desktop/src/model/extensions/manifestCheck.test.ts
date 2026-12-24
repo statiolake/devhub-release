@@ -683,8 +683,8 @@ describe("no when on the extension side", () => {
       }),
     ).toEqual([
       "command.fileTree[2].when.pathIs: file か folder にしてください",
-      "command.fileTree[0].id: open はこのマニフェストの command.palette、command.task か command.fileTree で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
-      "command.fileTree[1].id: diff はこのマニフェストの command.palette、command.task か command.fileTree で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
+      "command.fileTree[0].id: open はこのマニフェストの command.palette、command.task、command.fileTree のどれかで既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
+      "command.fileTree[1].id: diff はこのマニフェストの command.palette、command.task、command.fileTree のどれかで既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
     ]);
   });
 
@@ -707,7 +707,7 @@ describe("no when on the extension side", () => {
       "command.task[5].when.taskHas: workspace か pr にしてください",
       "command.task[6].when.workspaceHas: ここに置けるキーではありません（置けるキー: taskHas）",
       "command.task[6].when.taskHas: workspace か pr にしてください",
-      "command.task[3].id: open はこのマニフェストの command.palette、command.task か command.fileTree で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
+      "command.task[3].id: open はこのマニフェストの command.palette、command.task、command.fileTree のどれかで既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
       "command.task[2].key: d は既に別の command.task の項目のキーです",
     ]);
     expect(

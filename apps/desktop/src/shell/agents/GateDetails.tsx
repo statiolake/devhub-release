@@ -2,6 +2,7 @@
  * What a gate's popover holds.
  */
 
+import { refWords, type NodeRef } from "../../model/plan";
 import { gitHubItemUrl } from "../../model/github";
 import type { GraphNode } from "./planGraph";
 import { Titled } from "./orchestratorTitles";
@@ -22,7 +23,7 @@ function NodeLinks({
   onMove,
   now,
 }: {
-  readonly refs: readonly string[];
+  readonly refs: readonly NodeRef[];
   readonly nodes: ReadonlyMap<string, GraphNode>;
   readonly now: number;
   readonly onMove: (ref: string) => void;
@@ -35,9 +36,7 @@ function NodeLinks({
           <li key={ref}>
             {node === undefined ? (
               <span>
-                <span className="orchestrator-card-id">
-                  {ref.replace(/^g/u, "gate ").replace(/^t/u, "%")}
-                </span>{" "}
+                <span className="orchestrator-card-id">{refWords(ref)}</span>{" "}
                 （完了）
               </span>
             ) : (

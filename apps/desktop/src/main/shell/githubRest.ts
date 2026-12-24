@@ -531,3 +531,15 @@ export const gitHubRest = new GitHubRest();
 export function repoPath(owner: string, repository: string): string {
 	return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}`;
 }
+
+/** What REST files a Project's owner under: an organisation, or a user. */
+export const PROJECT_OWNER_KINDS = ["orgs", "users"] as const;
+export type ProjectOwnerKind = (typeof PROJECT_OWNER_KINDS)[number];
+
+/** `/orgs/{owner}/projectsV2/{number}`, encoded; a user's under `/users`. */
+export function projectPath(
+	kind: ProjectOwnerKind,
+	project: { readonly owner: string; readonly number: number },
+): string {
+	return `/${kind}/${encodeURIComponent(project.owner)}/projectsV2/${String(project.number)}`;
+}

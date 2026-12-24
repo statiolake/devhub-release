@@ -22,7 +22,6 @@ function world() {
 			meta: {
 				known: () => new Map([["s1", { meta: { role: "review" } }]]),
 			},
-			saved: { current: { session_names: [] } },
 			folderOpens: {
 				ask: async ({
 					location,
@@ -85,6 +84,6 @@ describe("a session gone on with from the command line", () => {
 		expect(sessions.knownSession("gone", sessionId("s1"))).toEqual({});
 		expect(() =>
 			sessions.setSessionMeta("gone", sessionId("s1"), "role", "x"),
-		).toThrow("'gone' というエージェントのプロファイルはありません");
+		).toThrow("「gone」というエージェントプロファイルはありません");
 	});
 });

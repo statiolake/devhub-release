@@ -39,7 +39,7 @@ import {
   type WindowId,
 } from "../session/model";
 import { editorWindowOf, type OpenWay } from "../session/open";
-import type { SplitSide } from "../session/windows";
+import { sideOf } from "../session/windows";
 import type { LayoutDirection } from "../../model/layoutPlaces";
 import { placeIn } from "../../shell/pane/paneDrop";
 import {
@@ -135,14 +135,6 @@ function wayOf(
   return at === undefined || at.middle ? undefined : at.side;
 }
 
-/** A side of the tree's, as the Editor's windows name it. */
-const SIDE_OF: Readonly<Record<LayoutDirection, SplitSide>> = {
-  left: "left",
-  right: "right",
-  up: "above",
-  down: "below",
-};
-
 /**
  * How Editor window `window` takes files: the tree's when the window
  * shows the file tree (`showsTree`, read at each drag), else an open.
@@ -186,7 +178,7 @@ export function editorWindowDrop(
           window,
           drop.entries,
           drop.source === "os" ? remote : undefined,
-          side === undefined ? "edit" : SIDE_OF[side],
+          side === undefined ? "edit" : sideOf(side),
         );
       },
     },

@@ -21,6 +21,7 @@
  * what is left to that is a filter, a driver or a remote's own program.
  */
 
+import { OLDEST_GIT } from "./folderInGit.js";
 import { machineScript } from "../runtime/machineScript.js";
 import { shellQuote } from "../../model/shellQuote.js";
 
@@ -144,7 +145,7 @@ const HELPER = /^credential\.(?:.+\.)?helper$/su;
 
 /**
  * The exit of a reading whose git does not take what it is told in its
- * environment (before 2.31): said, or it would run the repository's programs.
+ * environment (before `OLDEST_GIT`): said, or it would run the repository's programs.
  */
 export const TOO_OLD = 97;
 
@@ -182,7 +183,7 @@ function read(answer: string): {
 	const hooks: string[] = [];
 	if (parts.pop() !== "" || parts.length % 2 !== 0)
 		throw new Error(
-			`git config --list --show-scope -z answered what DevHub cannot read (${String(parts.length)} parts); it needs git 2.31 or newer`,
+			`git config --list --show-scope -z answered what DevHub cannot read (${String(parts.length)} parts); it needs git ${OLDEST_GIT} or newer`,
 		);
 	for (let at = 0; at < parts.length; at += 2) {
 		const scope = parts[at]!;

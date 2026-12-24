@@ -73,12 +73,13 @@ export const PICKER_CALLS = family("picker", {
 		[AgentId, string, string]
 	>({
 		heard: takes(["agentId", agent], ["injectionId", text], ["text", text]),
+		phone: "acts",
 	}),
 	/** Drop the intent without sending it. The agent keeps running. */
 	cancelInjection: call<
 		(agentId: string, injectionId: string) => AppOutcomeWire,
 		[AgentId, string]
-	>({ heard: takes(["agentId", agent], ["injectionId", text]) }),
+	>({ heard: takes(["agentId", agent], ["injectionId", text]), phone: "acts" }),
 	/**
 	 * Answer the three-way question about a worktree main is closing.
 	 *
@@ -94,6 +95,7 @@ export const PICKER_CALLS = family("picker", {
 			["workspaceId", workspace],
 			["answer", oneOf("close", "delete")],
 		),
+		phone: "acts",
 	}),
 	/**
 	 * Answer the trust question (`trust-review`): the keys of the rows that
@@ -157,7 +159,7 @@ export const PICKER_CALLS = family("picker", {
 	 * cancels whatever is in flight when a new lookup arrives — so the page only
 	 * has to say this for the case where no new question follows.
 	 */
-	cancelPickerLookup: call<() => void>({ heard: nothing }),
+	cancelPickerLookup: call<() => void>({ heard: nothing, phone: "acts" }),
 	/**
 	 * List a Workspace's files, for a question that offers them
 	 * (`QuickPickRequestWire.files`): the Editor's own search, told through
@@ -189,6 +191,7 @@ export const PICKER_CALLS = family("picker", {
 	 */
 	missingAgentClis: call<() => Readonly<Record<string, string>>>({
 		heard: nothing,
+		phone: "reads",
 	}),
 	/**
 	 * The earlier sessions of a profile's CLI that ran in `place`, newest
@@ -198,7 +201,7 @@ export const PICKER_CALLS = family("picker", {
 	 */
 	listAgentSessions: call<
 		(place: RequestedLocation, profileId: string) => readonly PastSessionWire[]
-	>({ heard: takes(["place", place], ["profileId", text]) }),
+	>({ heard: takes(["place", place], ["profileId", text]), phone: "reads" }),
 	/** The last exchanges of one listed session, read on demand. */
 	previewAgentSession: call<
 		(
@@ -214,6 +217,7 @@ export const PICKER_CALLS = family("picker", {
 			["session", session],
 			["cwd", text],
 		),
+		phone: "reads",
 	}),
 	/**
 	 * Resume a listed session that ran in another worktree of the place's
@@ -223,5 +227,6 @@ export const PICKER_CALLS = family("picker", {
 	 */
 	resumeSessionElsewhere: call<(request: ResumeElsewhere) => AppOutcomeWire>({
 		heard: takes(["request", resumeElsewhere]),
+		phone: "acts",
 	}),
 });

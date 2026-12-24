@@ -239,14 +239,6 @@ export function concatenate(chunks: readonly Float32Array[]): Float32Array {
   return out;
 }
 
-/** The loudness of a chunk, 0 to 1, for the button's pulse: RMS, scaled so speech fills it. */
-export function level(samples: Float32Array): number {
-  if (samples.length === 0) return 0;
-  let sum = 0;
-  for (const sample of samples) sum += sample * sample;
-  return Math.min(1, Math.sqrt(sum / samples.length) * 6);
-}
-
 /**
  * `text` with `words` put in place of `[start, end)`, and where the caret
  * goes after them. A space is added at a seam only where `needsSpace` says

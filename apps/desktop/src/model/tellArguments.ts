@@ -9,30 +9,31 @@
  * (`Refusal`). Pure.
  */
 
+import { parseInterval } from "./interval.js";
 import {
-  gateId as gate,
   type GateId,
   type TaskId,
   type EscalationId,
   type TroubleId,
+  parseGateId,
+  parseTaskId,
 } from "./orchestrationIds.js";
 import { parseMetaPair } from "./agentMeta.js";
 import { modelProblem } from "./agentModel.js";
 import { AGENT_NAME_PROBLEMS, agentNameProblem } from "./agentName.js";
 import type { FlagParameter, Parameter, Signature } from "./commandLine.js";
 import { readRaised } from "./raised.js";
-import {
-  duration,
-  GateTermError,
-  parseGateTerm,
-  type GateTerm,
-} from "./gateTerms.js";
-import { parseNodeRef, type NodeRef, parseTaskId } from "./plan.js";
+import { GateTermError, parseGateTerm, type GateTerm } from "./gateTerms.js";
+import { parseNodeRef, type NodeRef } from "./plan.js";
 import type { Schema } from "./schema.js";
 import { Refusal } from "./refusal.js";
 
 /** What an argument's text is: `named` is how the line names the argument (`--last`). */
-export type ReadsText<T> = (text: string, named: string) => T;
+export interface ReadsText<T> {
+  (text: string, named: string): T;
+  /** The words it takes, where it takes some words only: `--help` shows them. */
+  readonly allowed?: readonly string[];
+}
 
 /** What the texts of an argument given any number of times are, together. */
 export type GathersTexts<T> = (texts: readonly string[], named: string) => T;
@@ -41,6 +42,10 @@ export type GathersTexts<T> = (texts: readonly string[], named: string) => T;
 export interface TellPositional extends Parameter {
   /** How a refusal names it; none: `<name>`. */
   readonly shown?: string;
+  /** How a form of the verb shows it, where that is shorter; none: as a refusal names it. */
+  readonly brief?: string;
+  /** The words it may be, where what reads them says a refusal of its own. */
+  readonly values?: readonly string[];
   /** What its text is; none: the text, as it is written. */
   readonly reads?: ReadsText<unknown>;
   /** The field's value where it is not given; none: no field. */
@@ -58,6 +63,10 @@ export type Unsaid = "gone" | "wrong turn" | "DevHub's ssh gives it";
 
 /** A verb's flag. */
 export interface TellFlag extends FlagParameter {
+  /** What its value is called in a form of the verb; none: the words it may be, else `<name>`. */
+  readonly shown?: string;
+  /** The words it may be, where what reads them says a refusal of its own. */
+  readonly values?: readonly string[];
   /** The command's field it fills; none: its name in camel case. */
   readonly key?: string;
   /** What its text is; none: the text, as it is written. */
@@ -69,22 +78,25 @@ export interface TellFlag extends FlagParameter {
   /** The field's value where the flag is not given; none: no field. */
   readonly absent?: unknown;
   /** The line is refused with this where the flag is not given. */
-  readonly required?: string;
+  readonly required?: Said;
   /** Why `--help` does not say it of this verb; none: it says it. */
   readonly unsaid?: Unsaid;
 }
+
+/** What a refusal says; a function: made with how the verb is typed (`synopsisOf`, `verbForms.ts`). */
+export type Said = string | ((synopsis: string) => string);
 
 /** What a verb takes. */
 export interface TellSignature extends Signature {
   readonly positionals?: readonly TellPositional[];
   readonly flags?: readonly TellFlag[];
   /**
-   * The whole form, for a verb that takes text: a word left over is refused
-   * as text given in a positional place, with it (`TEXT_RULE`).
+   * Set on a verb that takes text: a word left over is refused as text given
+   * in a positional place, with how the verb is typed (`TEXT_RULE`).
    */
-  readonly form?: string;
+  readonly text?: true;
   /** Said where the positionals are not as declared, in place of which one. */
-  readonly wants?: string;
+  readonly wants?: Said;
   /** Its words are the `:` line's, read by its own reader (`pane`, `term`). */
   readonly own?: true;
 }
@@ -150,13 +162,14 @@ export function toggle(name: string, options?: object): unknown {
 export function oneOf<const T extends string>(
   allowed: readonly T[],
 ): ReadsText<T> {
-  return (text, named) => {
+  const reads = (text: string, named: string) => {
     if (!(allowed as readonly string[]).includes(text))
       throw new Refusal(
         `${named} には ${allowed.join("、")} のどれかを渡してください。`,
       );
     return text as T;
   };
+  return Object.assign(reads, { allowed });
 }
 
 /** Every text, in order. */
@@ -198,13 +211,12 @@ export function typedEscalationId(text: string): EscalationId {
 
 /** A gate: `g3`, `gate=3`, `3`. */
 export function gateId(text: string): GateId {
-  const match = /^(?:g|gate=)?(\d{1,9})$/u.exec(text.trim());
-  const id = match === null ? 0 : Number(match[1]);
-  if (id < 1)
+  const id = parseGateId(text);
+  if (id === undefined)
     throw new Refusal(
       `${JSON.stringify(text)} はゲートではありません (g3、gate=3 のように)。`,
     );
-  return gate(id);
+  return id;
 }
 
 /** A trouble's number, as `trouble <verb>` takes it. */
@@ -282,7 +294,7 @@ export function priorityValue(text: string): number {
 export function expectation(
   text: string,
 ): { readonly expectMs: number } | { readonly expectAt: number } {
-  const ms = duration(text);
+  const ms = parseInterval(text);
   if (ms !== undefined) return { expectMs: ms };
   try {
     return { expectAt: isoTime(text, "--expect") };

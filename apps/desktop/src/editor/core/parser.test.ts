@@ -45,7 +45,8 @@ const keymap = tableKeymap({
     S: {
       kind: "action",
       id: "changeSurround",
-      chars: (got) => (/^[0-9 ]*$/u.test(got.join("")) ? got.length + 1 : 1),
+      chars: ({ chars }) =>
+        /^[0-9 ]*$/u.test(chars.join("")) ? chars.length + 1 : 1,
     },
   },
   textObject: {

@@ -18,9 +18,8 @@
 import { failureText } from "../../model/failure.js";
 import { electron } from "../electron.js";
 import { handedOut } from "../secrets/handedOut.js";
-import type { DevHubMethod } from "./debuggerMux.js";
-import { DEVHUB_WORLD } from "./elementIdentity.js";
-import type { PageSender } from "./pagePoint.js";
+import { devhubWorld, handOf, type DevHubHand } from "./devhubWorlds.js";
+import { framesOf } from "./pagePoint.js";
 
 /** How long a press lets a page copy (Chromium's transient activation, 5 s), and a little. */
 const COPIES_FOR_MS = 6_000;
@@ -71,35 +70,12 @@ const STOP_COPIES_SOURCE = `function(forMs) {
     }, true);
 }`;
 
-interface FrameTree {
-	readonly frame: { readonly id: string };
-	readonly childFrames?: readonly FrameTree[];
-}
-
-/** The page's debugger, as DevHub's own hand sends to it (`DebuggerMux.devhub`). */
-interface KeptPage {
-	readonly devhub: PageSender<DevHubMethod>;
-}
-
-async function stopCopies(page: KeptPage, forMs: number): Promise<void> {
-	const { frameTree } = (await page.devhub("Page.getFrameTree", {})) as {
-		frameTree: FrameTree;
-	};
-	const frames = (tree: FrameTree): readonly string[] => [
-		tree.frame.id,
-		...(tree.childFrames ?? []).flatMap(frames),
-	];
+async function stopCopies(page: DevHubHand, forMs: number): Promise<void> {
+	const send = handOf(page);
 	await Promise.all(
-		frames(frameTree).map(async (frameId) => {
-			const { executionContextId } = (await page.devhub(
-				"Page.createIsolatedWorld",
-				{
-					frameId,
-					worldName: DEVHUB_WORLD,
-				},
-			)) as { executionContextId: number };
-			await page.devhub("Runtime.callFunctionOn", {
-				executionContextId,
+		(await framesOf(send)).map(async (frameId) => {
+			await send("Runtime.callFunctionOn", {
+				executionContextId: await devhubWorld(send, frameId, "comments"),
 				functionDeclaration: STOP_COPIES_SOURCE,
 				arguments: [{ value: forMs }],
 			});
@@ -108,10 +84,10 @@ async function stopCopies(page: KeptPage, forMs: number): Promise<void> {
 }
 
 /** The look at the clipboard under way: until when, for which page, and whether the person ended it. */
-let looking: { until: number; page: KeptPage; ended: boolean } | undefined;
+let looking: { until: number; page: DevHubHand; ended: boolean } | undefined;
 
 /** An Agent's input goes to a page a secret was filled into: called before it is sent. */
-export async function keepClipboard(page: KeptPage): Promise<void> {
+export async function keepClipboard(page: DevHubHand): Promise<void> {
 	await stopCopies(page, COPIES_FOR_MS).catch((error: unknown) => {
 		// A frame that went meanwhile, mostly: the look below is there still.
 		console.error(
@@ -165,7 +141,7 @@ export async function keepClipboard(page: KeptPage): Promise<void> {
 }
 
 /** The person presses on that page: what it copies from here on is theirs. */
-export async function letPersonCopy(page: KeptPage): Promise<void> {
+export async function letPersonCopy(page: DevHubHand): Promise<void> {
 	if (looking?.page !== page) return;
 	looking.ended = true;
 	looking = undefined;

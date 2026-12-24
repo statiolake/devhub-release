@@ -26,6 +26,7 @@ import type {
 	AgentSessionCommand,
 	CancellationToken,
 } from "../terminal/ports.js";
+import type { ContainerTerminal } from "../terminal/containerTerminal.js";
 import type { Key } from "../../model/vimKeys.js";
 
 /** Whose a PTY is: what DevHub's model accounts for it by. */
@@ -68,11 +69,12 @@ export interface PtySpec {
 	readonly title?: string;
 	/**
 	 * Where its program's things live when that is not the PTY's machine:
-	 * the Workspace's container, for a terminal whose shell runs in it.
-	 * Kept with the PTY (`PtyInfo.context`), so a terminal opened from it
-	 * starts there too.
+	 * the Workspace's container, for a terminal whose shell runs in it, as
+	 * that terminal was made. Kept with the PTY, so what runs in it can be
+	 * asked, and a terminal opened from it starts there too
+	 * (`PtyInfo.context`).
 	 */
-	readonly context?: "container";
+	readonly context?: ContainerTerminal;
 }
 
 export interface PtySize {

@@ -1,3 +1,4 @@
+import { shortId } from "../../model/idNames.js";
 import { taskRef } from "../../model/plan.js";
 import { type CardHeads } from "./cardHeads.js";
 import { READ_NOTICES, loopReads } from "../../model/taskMoment.js";
@@ -9,7 +10,7 @@ import { PRIMARY_MEMBER } from "../../model/primaryMember.js";
 import { noProgressFact } from "./memberMessages.js";
 import { clockTime } from "../../model/clockTime.js";
 import { escalationState } from "../../model/escalations.js";
-import { type Task, cleanupHeld } from "../../model/tasks.js";
+import { type Task, cleanupHeld, leftoverLine } from "../../model/tasks.js";
 import { primaryOf, type TaskAgent } from "../../model/taskAgents.js";
 import { presenceOf, resumes } from "../../model/taskPresence.js";
 import { obstacleSaid } from "../../model/resumeObstacle.js";
@@ -20,7 +21,6 @@ import type { Finding } from "../../model/row.js";
 import { screenerLine } from "../../model/ruleCards.js";
 import type { QuestionAsk } from "../../model/conversationReadings.js";
 import type { TaskStore } from "./taskStore.js";
-import { shortId } from "./eventWords.js";
 import { InvariantWatch } from "./invariantWatch.js";
 import { injected } from "../../model/injectedTexts.js";
 import { digestOf, cleanupMarks } from "./taskEndings.js";
@@ -127,7 +127,9 @@ export class LeaderNotices {
 					TASK: String(task.id),
 					WHAT: hold.what,
 					WHY: hold.why,
-					LEFTOVERS: hold.leftovers.map((one) => `- ${one}`).join("\n"),
+					LEFTOVERS: hold.leftovers
+						.map((one) => `- ${leftoverLine(one)}`)
+						.join("\n"),
 				}),
 			});
 		const own = loopCondition(moment);
@@ -263,7 +265,7 @@ export class LeaderNotices {
 					}).brief;
 		const model = agent.runs?.model ?? agent.model;
 		return [
-			`${agent.name} (${agent.agentId.slice(0, 8)})`,
+			`${agent.name} (${shortId(agent.agentId)})`,
 			state,
 			...(model === undefined ? [] : [`モデル ${model}`]),
 			...(agent.workedAt === undefined

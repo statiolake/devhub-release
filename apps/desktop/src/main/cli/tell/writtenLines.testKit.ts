@@ -19,7 +19,6 @@
  */
 
 import { anAgentId } from "../../../model/ids.testKit.js";
-import { parseGitHubItemUrl } from "../../../model/github.js";
 import type { TaskId } from "../../../model/orchestrationIds.js";
 import ts from "typescript";
 import { takeArgs } from "../../../model/commandLine.js";
@@ -100,8 +99,7 @@ function madeText(node: ts.Expression): string | undefined {
 }
 
 /**
- * Every text of the source `text`, and the line of the file it begins on. A
- * card's `synopsis` is none: it is the form of its verb, not a line.
+ * Every text of the source `text`, and the line of the file it begins on.
  */
 export function textsOf(
 	path: string,
@@ -118,8 +116,6 @@ export function textsOf(
 	);
 	const found: { at: number; text: string }[] = [];
 	const look = (node: ts.Node): void => {
-		if (ts.isPropertyAssignment(node) && node.name.getText(tree) === "synopsis")
-			return;
 		const made = ts.isExpression(node) ? madeText(node) : undefined;
 		if (made !== undefined)
 			found.push({
@@ -509,20 +505,17 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 		orchestrator: {
 			orchestratorAgentId:
 				command.verb === "orchestrator-start" ? undefined : "leader",
-			board: {
-				taskWires: () => [
-					{
-						id: names.task,
-						state: { kind: "checking" },
-						plan: { after: [], before: [] },
-						agents: [],
-						issue: issue === undefined ? undefined : parseGitHubItemUrl(issue),
-						pulls: pull ? [parseGitHubItemUrl(names.url)!] : [],
-					},
-				],
-			},
-			members: { beginStart: () => () => undefined },
+			tasks: { plan: () => ({ pending: () => [], preds: () => [] }) },
+			members: { agentsOf: () => [], beginStart: () => () => undefined },
 			memberWords: { runBackground: begun },
+		},
+		taskStore: {
+			task: () => ({
+				id: names.task,
+				agents: [],
+				...(issue === undefined ? {} : { issue }),
+				pulls: pull ? [names.url!] : [],
+			}),
 		},
 		forks: { isFork: () => false },
 		orchestratorRow: { configuredRoot: () => undefined, start: begun },

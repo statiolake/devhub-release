@@ -18,6 +18,7 @@ import type { JsonStateStore } from "../storage/stateStore.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { BoardNotice } from "./noticeBoard.js";
 import { noticesInto } from "./notices.testKit.js";
+import { StateFile } from "../storage/stateFile.js";
 import { SavedState } from "./savedState.js";
 import { fakeOf } from "../../model/fake.testKit.js";
 
@@ -38,25 +39,21 @@ function world(save: () => Promise<void> = async () => undefined) {
 			workspaceLocation({ kind: "ssh", host: "example.com", path: "/srv/api" }),
 		),
 	);
-	const loaded = freshState();
-	const saved: SavedState = new SavedState(loaded, {
-		store: fakeOf<JsonStateStore>("JsonStateStore", {
-			path: "/state.json",
-			saveState: async (state: PersistedAppState) => {
-				did.push("written");
-				written.push(state);
-				await save();
-			},
-		}),
+	const store = fakeOf<JsonStateStore>("JsonStateStore", {
+		path: "/state.json",
+		saveState: async (state: PersistedAppState) => {
+			did.push("written");
+			written.push(state);
+			await save();
+		},
+	});
+	const saved = new SavedState(new StateFile(store, freshState()), {
 		model: () => model,
 		snapshot: () => model.snapshot(),
 		notices: noticesInto(noted),
 		accept: (event) => accepted.push(event),
-		beforeTaken: () => {
-			did.push(saved.current === loaded ? "before" : "before, too late");
-		},
 		taken: () => {
-			did.push(saved.current === loaded ? "taken, too early" : "taken");
+			did.push("taken");
 		},
 	});
 	return { saved, did, accepted, noted, written };
@@ -65,10 +62,10 @@ function world(save: () => Promise<void> = async () => undefined) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("a save the model asks for", () => {
-	it("takes the model into the state between those told before and after, then writes it", async () => {
+	it("takes the model into the state tells that it is, then writes it", async () => {
 		const { saved, did, accepted, written } = world();
 		await saved.persist({ kind: "persist_state", token: TOKEN });
-		expect(did).toEqual(["before", "taken", "written"]);
+		expect(did).toEqual(["taken", "written"]);
 		expect(accepted).toEqual([{ type: "state_persisted", token: TOKEN }]);
 		// The machines DevHub has had sessions on are in it.
 		expect(written[0]?.session_machines).toEqual(

@@ -8,6 +8,7 @@
  * ex line is one undo step however many cursors there are.
  */
 
+import { parseAddress } from "../parse";
 import { keysOfText } from "../../keys";
 import {
   fromEnds,
@@ -15,30 +16,25 @@ import {
   mergeSharing,
   mergeTouching,
 } from "../../lineSpans";
-import { LineReader } from "../../../../model/lineHead";
+import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { vimError } from "../../../../model/vimErrors";
 import { failureText } from "../../../../model/failure";
-import type { ExCommand, ExContext, Pos, Range } from "../../context";
+import type { ExCommand, ExContext, AfterEdits } from "../../context";
 import { onEachLine } from "../../eachLine";
 import { setIndent, shiftLines } from "../../indents";
 import { expandtab, shiftwidth, tabstop } from "../../options/indent";
+import { startOfLine } from "../../options/startofline";
 import { textwidth } from "../../options/textwidth";
 import { formatSettings } from "../../options/formatoptions";
 import { indentOfCells, joinRules, joinStep } from "../../textFormat";
-import { ignorecase, smartcase } from "../../options/search";
 import { defineEx, type ExEntry } from "../../registry";
-import { patternOf, searchMatchCase } from "../../search";
+import { compiled, patternOf, matchCaseFor } from "../../search";
 import { vcolOf, indentOf } from "../../text";
 import type { Key } from "../../types";
-import {
-  exSpans,
-  primarySpan,
-  parseExCommand,
-  resolveCommand,
-} from "../dispatch";
+import { exSpans, primarySpan, resolveCommand } from "../dispatch";
 import { editLines, firstNonBlankOf } from "../../targets";
 
-/** `:{n}`: a line that is only a range goes to its last line, keeping the column ('nostartofline'). */
+/** `:{n}`: a line that is only a range goes to its last line (`startOfLine`). */
 export const gotoLine = defineEx({
   name: "",
   title: "その行に移動する",
@@ -50,7 +46,7 @@ export const gotoLine = defineEx({
     const line = Math.min(Math.max(last, 1), ctx.buffer.getLineCount());
     const primary = ctx.cursors.cursors[ctx.cursors.primary];
     ctx.markJump();
-    ctx.placeCursors([{ lineNumber: line, x: primary.wantX }], 0);
+    ctx.placeCursors([{ lineNumber: line, x: startOfLine(ctx, primary) }], 0);
   },
 });
 
@@ -107,9 +103,7 @@ export const del = defineEx({
     const places = spans.map((span) => {
       const line = span.start - removed;
       removed += span.end - span.start + 1;
-      return (after: {
-        buffer: { getLineCount(): number; getLineContent(n: number): string };
-      }) => {
+      return (after: AfterEdits) => {
         const at = Math.min(line, after.buffer.getLineCount());
         return firstNonBlankOf(after.buffer, at);
       };
@@ -147,12 +141,7 @@ function destinations(
   entry: ExEntry,
   address: string,
 ): number[] | undefined {
-  // Only the address is read: no command's name is looked for after it.
-  const stub = { ex: () => undefined, exMatches: () => [] };
-  const parsed = parseExCommand(
-    address,
-    stub as unknown as Parameters<typeof parseExCommand>[1],
-  );
+  const parsed = parseAddress(address);
   const range = parsed.range;
   if (parsed.error !== undefined || !range || range.addresses.length !== 1) {
     ctx.error(vimError.lineRange);
@@ -212,13 +201,10 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
     for (const group of mergeTouching(moved))
       editLines(ctx, group.start, group.end, []);
   }
-  const wantX = ctx.cursors.cursors[ctx.cursors.primary].wantX;
+  const x = startOfLine(ctx, ctx.cursors.cursors[ctx.cursors.primary]);
   const places = pairs.map(({ span, dest }, i) => {
     const edit = inserted[i];
-    return (after: {
-      rangeOf(e: { index: number }): Range;
-      map(p: Pos): Pos;
-    }) => {
+    return (after: AfterEdits) => {
       let line: number;
       if (edit) {
         const range = after.rangeOf(edit);
@@ -226,7 +212,7 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
       } else {
         line = after.map({ lineNumber: span.end, column: 1 }).lineNumber;
       }
-      return { lineNumber: line, x: wantX };
+      return { lineNumber: line, x };
     };
   });
   ctx.placeCursors(
@@ -368,10 +354,10 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
     ),
     delta,
   );
-  // The cursor goes to the last line, keeping its column.
-  const wantX = ctx.cursors.cursors[ctx.cursors.primary].wantX;
+  // The cursor goes to the last line, always at its first non-blank (`>>` asks
+  // `startOfLine`; Neovim's `:>` does not).
   ctx.placeCursors(
-    spans.map((s) => ({ lineNumber: s.end, x: wantX })),
+    spans.map((s) => ({ lineNumber: s.end, x: "nonBlank" as const })),
     primarySpan(ctx, spans),
   );
 }
@@ -523,7 +509,7 @@ function parseSortArgs(args: string): SortOptions | string {
         return vimError.argument();
       }
       number = c;
-    } else if (!/[A-Za-z0-9"|]/u.test(c)) {
+    } else if (mayDelimit(c)) {
       // a pattern between two of `c`
       const r = new LineReader(args, i + 1);
       const { text, closed } = r.delimited(c);
@@ -566,12 +552,8 @@ export const sort = defineEx({
         ctx.error(wanted.error);
         return;
       }
-      const matchCase = searchMatchCase(
-        wanted,
-        ctx.option(ignorecase),
-        ctx.option(smartcase),
-      );
-      regex = new RegExp(wanted.pattern, matchCase ? "u" : "iu");
+      const matchCase = matchCaseFor(ctx, wanted);
+      regex = compiled(wanted.pattern, matchCase, "first");
     }
     const spans = exSpans(ctx, command, "%");
     let first: number | undefined;

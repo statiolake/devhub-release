@@ -43,7 +43,7 @@ describe("a gate's conditions (task gate new --until)", () => {
   it("refuses the checks, listing the kinds a gate takes", () => {
     for (const text of ["checks-passed:acme/web#7", "checks-failed:acme/web#7"])
       expect(() => condition(text)).toThrow(
-        /はなくなりました。PR のチェック.*ゲートに使えるのは cmd:、external:、time:、changed: です。/u,
+        /はなくなりました。PR のチェック.*ゲートに使えるのは cmd:、time:、external:、changed: です。/u,
       );
   });
 
@@ -196,6 +196,7 @@ describe("a gate's conditions (task gate new --until)", () => {
   it("names who satisfies a gate: a task, an agent, a party, the clock", () => {
     expect(parseSatisfier("%7")).toEqual({ kind: "task", task: 7 });
     expect(parseSatisfier("#7")).toEqual({ kind: "task", task: 7 });
+    expect(parseSatisfier("T7")).toEqual({ kind: "task", task: 7 });
     expect(parseSatisfier("agent=1a2b3c4d")).toEqual({
       kind: "agent",
       named: "1a2b3c4d",

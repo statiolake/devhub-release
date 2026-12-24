@@ -2,6 +2,7 @@
  * `devhub --tell agent wait`: one Agent, any of them, all of them.
  */
 
+import { anAgentId } from "../../../../model/ids.testKit.js";
 import { AgentMoves } from "../../../agent/agentMoves.js";
 import type { TellAnswer } from "../ports.js";
 import { describe, expect, it } from "vitest";
@@ -73,14 +74,14 @@ describe("agent wait", () => {
 				answer = told;
 			});
 			await new Promise((resolve) => setImmediate(resolve));
-			moves.moved("another");
+			moves.moved(anAgentId("another"));
 			await new Promise((resolve) => setImmediate(resolve));
 			expect(answer).toBeUndefined();
 
 			withAgent(ports, "aaaa1111-0000", { status: "idle" });
 			conversation.state = "none";
 			conversation.log = [...conversation.log, said("e9")];
-			moves.moved("aaaa1111-0000");
+			moves.moved(anAgentId("aaaa1111-0000"));
 			await waiting;
 			expect(answer?.data).toMatchObject({ reached: true });
 			expect(now()).toBe(0);

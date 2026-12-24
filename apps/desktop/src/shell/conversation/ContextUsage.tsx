@@ -14,17 +14,8 @@
 
 import type { CSSProperties } from "react";
 import { tokenCount } from "../../model/amounts";
-import type { Usage } from "../../model/usage";
+import { contextPercent, type Usage } from "../../model/usage";
 import { usageLevel } from "../usageLevel";
-
-/** How full the context window is, when the CLI has said: 0–100, or undefined. */
-export function contextPercent(usage: Usage): number | undefined {
-  return usage.contextTokens !== undefined &&
-    usage.contextWindow !== undefined &&
-    usage.contextWindow > 0
-    ? Math.round((usage.contextTokens / usage.contextWindow) * 100)
-    : undefined;
-}
 
 export function ContextUsage({ usage }: { readonly usage: Usage | undefined }) {
   if (usage?.contextTokens === undefined) return null;

@@ -30,11 +30,9 @@ import { svgDataUrl } from "./diagramSvg";
 import { useDrawn, type Renderer } from "./kept";
 import { drawnMarp, renderMarp, type MarpDeck, type MarpResult } from "./marp";
 import type { PreviewProps } from "./Preview";
-import {
-  headerLanguage,
-  PreviewFigure,
-  type PreviewMenuItem,
-} from "./PreviewFigure";
+import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
+import { openLinkMenu, type LinkMenuItem } from "./linkMenu";
+import { frontMatter } from "./previewKinds";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon } from "./icons";
 import { Lightbox, opensLightbox } from "./Lightbox";
 
@@ -48,7 +46,7 @@ export const SAVE_MENU = [
 /** The items a right-click on a slide offers, in order. */
 export const SLIDE_MENU = [
   { id: "copy-slide", label: "スライドの画像をコピー" },
-  { id: "copy-source", label: "ソースをコピー" },
+  COPY_SOURCE,
   ...SAVE_MENU,
 ] as const;
 
@@ -57,7 +55,7 @@ type SlideMenuId = (typeof SLIDE_MENU)[number]["id"];
 /** The name a saved deck is given: its front matter's `title:`, else "slides". */
 export function deckName(source: string): string {
   const title = /^title[ \t]*:[ \t]*["']?(.+?)["']?[ \t]*$/mu.exec(
-    /^---\r?\n([\s\S]*?)\r?\n---/u.exec(source)?.[1] ?? "",
+    frontMatter(source) ?? "",
   )?.[1];
   return title?.trim() || "slides";
 }
@@ -144,7 +142,7 @@ function SlideViewer({
       });
     },
   };
-  const menu: PreviewMenuItem[] = SLIDE_MENU.map(({ id, label }) => ({
+  const menu: LinkMenuItem[] = SLIDE_MENU.map(({ id, label }) => ({
     id,
     label,
     run: run[id],
@@ -170,16 +168,12 @@ function SlideViewer({
       aria-haspopup="menu"
       onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
-        void showContextMenu({
-          items: SAVE_MENU.map(({ id, label }) => ({ id, label })),
-          at: { x: box.left, y: box.bottom },
-        })
-          .then((chosen) =>
-            chosen !== undefined && Object.hasOwn(run, chosen)
-              ? run[chosen as SlideMenuId]()
-              : undefined,
-          )
-          .catch(reportFailure);
+        openLinkMenu(
+          SAVE_MENU.map(({ id, label }) => ({ id, label, run: run[id] })),
+          { x: box.left, y: box.bottom },
+          showContextMenu,
+          reportFailure,
+        );
       }}
     >
       <DownloadIcon />

@@ -1,8 +1,12 @@
 import type { Ledger } from "./ledger.js";
-import type { GateId, TaskId } from "../../model/orchestrationIds.js";
+import {
+	gateMark,
+	taskMark,
+	type GateId,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
 import { isItemOpen, type KnownItem } from "../../model/github.js";
 import { failureText } from "../../model/failure.js";
-import type { Task } from "../../model/tasks.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
 import {
 	gateRef,
@@ -11,7 +15,7 @@ import {
 	taskRef,
 	type Gate,
 } from "../../model/plan.js";
-import type { NewGate } from "../../model/gateRules.js";
+import { type NewGate, gateNote } from "../../model/gateRules.js";
 import type { TaskStore } from "./taskStore.js";
 import { itemsByKey } from "./invariant.js";
 import {
@@ -82,6 +86,7 @@ export class Gates {
 	readonly #commands = new Map<
 		string,
 		{
+			readonly gate: GateId;
 			timer: { cancel(): void } | undefined;
 			run: { cancel(): void } | undefined;
 			unmet?: UnmetRun;
@@ -101,7 +106,7 @@ export class Gates {
 
 	/** `task gate pass`: the orchestrator says the gate's condition came. */
 	passGate(id: GateId, note: string | undefined): Gate {
-		const how = `リーダーが通した${note === undefined || note.trim() === "" ? "" : `: ${note.trim().slice(0, 300)}`}`;
+		const how = `リーダーが通した${note === undefined || note.trim() === "" ? "" : `: ${gateNote(note)}`}`;
 		const met = this.ports.store.gateMet(id, how, this.ports.now());
 		this.#stopCommands(id);
 		return met;
@@ -172,8 +177,14 @@ export class Gates {
 					const task = this.ports.store.task(taskId);
 					if (task === undefined || task.done !== undefined) continue;
 					if (this.ports.store.gate(id) === undefined) break;
-					const why = this.#gateViolation(task, cards);
-					if (why !== undefined) this.#takeGateOff(gate, [taskId], why, false);
+					const no = cards ? plan.cardsRefuse(taskId) : undefined;
+					if (no?.read === true)
+						this.#takeGateOff(
+							gate,
+							[taskId],
+							`カードがもうブロックされていない: ${no.why}`,
+							false,
+						);
 				}
 			}
 		} finally {
@@ -183,29 +194,6 @@ export class Gates {
 
 	#removingGates = false;
 
-	/** Why a gate may not stand before `task`, as far as its cards tell. */
-	#gateViolation(task: Task, read: boolean): string | undefined {
-		const cards = this.ports.cards.cardsOf(task);
-		if (cards.tree.cards.length === 0) return undefined;
-		if (!read) return undefined;
-		if ([...cards.classes.values()].some((one) => one === undefined))
-			return undefined;
-		// A step not read yet says nothing: it is being read.
-		if (cards.state.kind === "unknown") return undefined;
-		if (cards.state.kind === "blocked") return undefined;
-		return `カードがもうブロックされていない (${
-			cards.state.kind === "workable"
-				? "作業できるカードがある"
-				: cards.state.kind === "held"
-					? `工程「${cards.state.state}」が paused`
-					: cards.state.kind === "closed"
-						? "ワークフローが完了"
-						: cards.state.kind === "undecided"
-							? "工程が未確定 (ステップ未確定)"
-							: "カードがない"
-		})`;
-	}
-
 	/** Take `gate` off `tasks` (or out of the plan, `whole`), and say so. */
 	#takeGateOff(
 		gate: Gate,
@@ -213,8 +201,7 @@ export class Gates {
 		why: string,
 		whole: boolean,
 	): void {
-		const id = String(gate.id);
-		const words = `gate=${id} (${gate.conditions.map(termWords).join("; ")}) を ${tasks.map((one) => `%${String(one)}`).join(", ") || "計画"} から外しました (${why})`;
+		const words = `${gateMark(gate.id)} (${gate.conditions.map(termWords).join("; ")}) を ${tasks.map(taskMark).join(", ") || "計画"} から外しました (${why})`;
 		this.ports.host.log(`[devhub] orchestrator: ${words}`);
 		// The notice is kept before the gate goes: a crash cannot lose it.
 		this.ports.ledger.addOneOff("gate_removed", [words]);
@@ -339,10 +326,11 @@ export class Gates {
 		for (const [key, { gate, condition }] of wanted) {
 			if (this.#commands.has(key)) continue;
 			const entry: {
+				readonly gate: GateId;
 				timer: { cancel(): void } | undefined;
 				run: { cancel(): void } | undefined;
 				unmet?: UnmetRun;
-			} = { timer: undefined, run: undefined };
+			} = { gate: gate.id, timer: undefined, run: undefined };
 			this.#commands.set(key, entry);
 			const arm = () => {
 				entry.timer = this.ports.host.setTimer(condition.everyMs, () => {
@@ -415,7 +403,7 @@ export class Gates {
 	/** Stop the `cmd:` conditions of gate `id`. */
 	#stopCommands(id: GateId): void {
 		for (const [key, entry] of [...this.#commands])
-			if (key.startsWith(`${String(id)}\0`)) {
+			if (entry.gate === id) {
 				entry.timer?.cancel();
 				entry.run?.cancel();
 				this.#commands.delete(key);

@@ -1354,7 +1354,8 @@ export class LspClient {
         };
       let edit: WorkspaceEdit;
       try {
-        edit = workspaceEditOf(params["edit"], ready.paths);
+        // Nothing was asked: what it was last sent is the newest it can have made this for.
+        edit = workspaceEditOf(params["edit"], ready.paths, server.versions());
       } catch (failure: unknown) {
         return { applied: false, failureReason: failureText(failure) };
       }

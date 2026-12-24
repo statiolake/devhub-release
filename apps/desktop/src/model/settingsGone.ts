@@ -6,8 +6,8 @@
  */
 
 import { configDocument, defaultConfig, type Config } from "./config.js";
-import { isTable, isTableList, renderKey } from "./tomlValue.js";
-import type { TomlPath } from "./tomlPath.js";
+import { isTable, isTableList } from "./tomlValue.js";
+import { entryName, tableHeading, type TomlPath } from "./tomlPath.js";
 
 /** Something made in the settings, that a reset of `path` deletes. */
 export interface GoneByReset {
@@ -29,14 +29,16 @@ function madeIn(
   return Object.entries(own).flatMap(([key, value]): readonly GoneByReset[] => {
     const path = [...at, key];
     const there = shipped[key];
-    const whole = path.map(renderKey).join(".");
     if (isTableList(value)) {
-      const known = isTableList(there) ? there.map(({ id }) => id) : [];
+      const known = isTableList(there) ? there.map(entryName) : [];
       return value
-        .filter(({ id }) => id === undefined || !known.includes(id))
+        .filter((one) => {
+          const name = entryName(one);
+          return name === undefined || !known.includes(name);
+        })
         .map((one) => ({
           path,
-          line: called(`[[${whole}]]`, calledBy(one)),
+          line: called(tableHeading(path, true), calledBy(one)),
         }));
     }
     if (!isTable(value)) return [];
@@ -44,7 +46,7 @@ function madeIn(
     // A place that holds only tables is not itself something made: each in it is.
     return Object.values(value).every(isTable)
       ? madeIn(value, {}, path)
-      : [{ path, line: called(`[${whole}]`, calledBy(value)) }];
+      : [{ path, line: called(tableHeading(path), calledBy(value)) }];
   });
 }
 

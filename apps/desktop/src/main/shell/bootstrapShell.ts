@@ -314,7 +314,7 @@ export function startPlan({ userDataPath, start, roads, doors }: StartParts) {
 				},
 			})
 			.step({
-				name: "オーケストレーターの開始",
+				name: "Orchestrator の開始",
 				run: ({ controller }) => {
 					controller.beginOrchestrating();
 				},

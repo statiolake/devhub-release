@@ -18,7 +18,6 @@
  * Pure: the Settings window reads the declarations too.
  */
 
-import { isRecord } from "../record.js";
 import type { ValidationCode } from "../configError.js";
 import {
   checkValue,
@@ -41,17 +40,24 @@ export interface ValueRefusal {
   readonly hint?: string;
 }
 
+/** A table of the file, or of the settings read of it. */
+export type TableOfValues = Readonly<Record<string, unknown>>;
+
 /** What a declaration says beside the schema, of a setting whose values are `V`. */
 export interface SettingFields<V> {
-  /** The value without the key; absent: the key may be unset, and what that means is in `means`. */
+  /** The value without the key; absent: the key may be unset, and what that means is in `means` or the row's `help`. */
   readonly default?: V;
   /** The key cannot be left out: there is no value that would be what its author meant. */
   readonly required?: true;
   /** What a key that is left out of the values is, and one that says just that: `false` of a switch few entries have. */
   readonly unsaid?: V;
-  /** What it does, for an Agent: one or two sentences of the reference. */
-  readonly means: string;
-  /** What its type is that the schema does not say, after the type: `(seconds)`. */
+  /**
+   * What it does that its row's `help` does not say, for an Agent: the
+   * reference is this and then the `help`, so each thing is said in one of
+   * them.
+   */
+  readonly means?: string;
+  /** What its type is that the schema, `takes` and the row's `unit` do not say, after the type. */
   readonly typeNote?: string;
   /** A value it may take, for the reference. */
   readonly example: V;
@@ -62,9 +68,12 @@ export interface SettingFields<V> {
    * number out of its bounds, a word that is not one of an enumeration's), or
    * by its `rule`, which names the code itself; absent: `invalid_type`, as
    * another kind of value always is. A function: the refusal of any value the
-   * schema does not take, for a key whose refusal says more than its code.
+   * schema does not take, for a key whose refusal says more than its code;
+   * `beside`: the table the key is in, where the whole of it is read.
    */
-  readonly refused?: ValidationCode | ((value: unknown) => ValueRefusal);
+  readonly refused?:
+    | ValidationCode
+    | ((value: unknown, beside?: TableOfValues) => ValueRefusal);
   /** A list the file may give as its one entry alone: `in = "global"`. */
   readonly alone?: true;
   /** What it takes, as its refusal says it (`takenSentence`): a noun phrase, where the schema says too little of it. */
@@ -119,15 +128,6 @@ export interface PermissionFields<V> {
   readonly said: string;
   /** What it lets do with no value, for a key with no `default`: what a question says it becomes. */
   readonly unset?: string;
-}
-
-/**
- * What a permission's `means` says of a value DevHub cannot read, when its
- * strictest value is one value: that one, not the default. `value` as TOML,
- * `effect` what it does.
- */
-export function unreadableValueWords(value: string, effect: string): string {
-  return `キーがあるのに読み取れない値のあいだは、既定を使わず ${value} として扱う（${effect}。既定に戻すならキーを消す）。`;
 }
 
 /** The entries of a list written in one field, divided by commas: `a, b ,c`. */
@@ -209,6 +209,10 @@ export interface Section {
 /** The keys of a table, in the order they are written. */
 export interface TableKeys extends Section {
   readonly keys: Readonly<Record<string, DeclaredKey | RefusedKey>>;
+  /** The table may be left out: the values have none then, and its rule asks nothing of it. */
+  readonly optional?: true;
+  /** What is said of a key that is none of `keys`; undefined, or absent: that DevHub does not know it. */
+  stray?(key: string): ValueRefusal | undefined;
   /** Why values each key takes are refused together: a rule between keys of the table. */
   rule?(values: never, path: TomlPath): ValueRefusal | undefined;
 }
@@ -235,6 +239,8 @@ export interface Entries extends Section {
   readonly entry: TableKeys | OwnValue<unknown>;
   /** What there is without the key; absent: nothing. */
   readonly default?: readonly unknown[];
+  /** The list cannot be left out: an empty one means something, and is written. */
+  readonly required?: true;
   rule?(values: never, path: TomlPath): ValueRefusal | undefined;
 }
 
@@ -289,14 +295,16 @@ export type ValuesOf<D> = D extends { readonly schema: infer S }
 /** Whether the values leave a key declared as `D` out while it is unset. */
 type MayBeUnset<D> = D extends { readonly unsaid: unknown }
   ? true
-  : D extends
-        | { readonly default: unknown }
-        | { readonly required: true }
-        | { readonly keys: unknown }
-        | { readonly each: unknown }
-        | { readonly entry: unknown }
-    ? false
-    : true;
+  : D extends { readonly optional: true }
+    ? true
+    : D extends
+          | { readonly default: unknown }
+          | { readonly required: true }
+          | { readonly keys: unknown }
+          | { readonly each: unknown }
+          | { readonly entry: unknown }
+      ? false
+      : true;
 
 /** The keys of `K` that may be unset (`true`) or never are (`false`), its retired ones in neither. */
 type KeysOf<K, Unset extends boolean> = {
@@ -415,7 +423,8 @@ export function eachKey(
 /** What `one` is without its key; undefined where it may be unset. */
 export function defaultOf(one: DeclaredKey): unknown {
   if ("schema" in one) return one.default;
-  if ("keys" in one) return eachKey(one, defaultOf);
+  if ("keys" in one)
+    return one.optional === true ? undefined : eachKey(one, defaultOf);
   if ("each" in one) return one.unsaid === undefined ? {} : undefined;
   return "entry" in one ? (one.default ?? []) : undefined;
 }
@@ -432,6 +441,7 @@ export function settingValueRefusal(
   setting: ConfigSetting,
   value: unknown,
   path: TomlPath = [],
+  beside?: TableOfValues,
 ): ValueRefusal | undefined {
   if (value === undefined && setting.default === undefined)
     return setting.required === undefined
@@ -450,7 +460,7 @@ export function settingValueRefusal(
       : { ...refusal, hint: takesSentence(setting) };
   }
   const { refused = "invalid_type" } = setting;
-  if (typeof refused === "function") return refused(value);
+  if (typeof refused === "function") return refused(value, beside);
   return {
     code: isOfKind(setting.schema, value) ? refused : "invalid_type",
     hint: takesSentence(setting),
@@ -462,34 +472,31 @@ function takesSentence({ takes, schema }: ConfigSetting): string {
   return joined("書けるのは", takes ?? describeSchema(schema), "です。");
 }
 
+/** The table `path` is, as the file heads it. */
+function headerOf(path: KeyPath): string {
+  const named = (steps: KeyPath) =>
+    steps.map((step) => (step === ANY_NAME ? "<name>" : step)).join(".");
+  return path.at(-1) === ANY_ENTRY
+    ? `[[${named(path.slice(0, -1))}]]`
+    : `[${named(path)}]`;
+}
+
 /**
  * What the settings of `table` that are refused by `code` take, table by
  * table: what a refusal says the rule was, whichever of them was wrong.
  */
-export function takenSentence(
-  table: ConfigTable,
-  code: ValidationCode,
-): string {
+export function takenSentence(table: ConfigPart, code: ValidationCode): string {
   const byTable = new Map<string, string[]>();
   for (const [path, one] of settingsOf(table)) {
     if (one.refused !== code) continue;
-    const at = path.slice(0, -1).join(".");
+    const at = headerOf(path.slice(0, -1));
     const key = `\`${path[path.length - 1]}\``;
     const takes = joined(key, "は", one.takes ?? describeSchema(one.schema));
     byTable.set(at, [...(byTable.get(at) ?? []), takes]);
   }
   return [...byTable]
-    .map(([at, keys]) => joined(`\`[${at}]\``, "の", keys.join("、"), "です。"))
+    .map(([at, keys]) => joined(`\`${at}\``, "の", keys.join("、"), "です。"))
     .join("");
-}
-
-/** What `document` has at `path`; undefined: nothing. */
-export function valueAt(document: unknown, path: KeyPath): unknown {
-  return path.reduce<unknown>(
-    (at, key) =>
-      isRecord(at) ? (at as Readonly<Record<string, unknown>>)[key] : undefined,
-    document,
-  );
 }
 
 /**
@@ -500,6 +507,7 @@ export function settledSetting(
   setting: ConfigSetting,
   written: unknown,
   path: TomlPath = [],
+  beside?: TableOfValues,
 ): { readonly value: unknown } | { readonly refusal: ValueRefusal } {
   const given =
     setting.alone === true && !Array.isArray(written) ? [written] : written;
@@ -510,6 +518,6 @@ export function settledSetting(
       : setting.kept === undefined
         ? checked.value
         : setting.kept(checked.value);
-  const refusal = settingValueRefusal(setting, value, path);
+  const refusal = settingValueRefusal(setting, value, path, beside);
   return refusal === undefined ? { value } : { refusal };
 }

@@ -16,9 +16,16 @@ import { createTask, linkPull, syncPulls } from "./tasks.js";
 const I = (n: number) => `https://github.com/acme/app/issues/${String(n)}`;
 const P = (n: number) => `https://github.com/acme/app/pull/${String(n)}`;
 
+const made = (issue: string | undefined) =>
+  createTask(
+    taskId(1),
+    { title: "x", ...(issue === undefined ? {} : { issue }) },
+    0,
+  );
+
 describe("a task's card tree", () => {
   it("is its Issue and that Issue's pull requests, nothing else", () => {
-    const tree = cardTreeOf(I(1), [P(10), P(20), P(10)]);
+    const tree = cardTreeOf({ ...made(I(1)), pulls: [P(10), P(20), P(10)] });
     expect(tree.issue).toBe(I(1));
     expect(tree.prs).toEqual([P(10), P(20)]);
     expect(tree.cards).toEqual([I(1), P(10), P(20)]);
@@ -27,13 +34,13 @@ describe("a task's card tree", () => {
   });
 
   it("is empty for a task with no Issue", () => {
-    expect(cardTreeOf(undefined, [])).toEqual({
+    expect(cardTreeOf(made(undefined))).toEqual({
       prs: [],
       cards: [],
       roots: [],
     });
     // A pull request is never a task's Issue.
-    expect(cardTreeOf(P(10), []).cards).toEqual([]);
+    expect(cardTreeOf({ ...made(I(1)), issue: P(10) }).cards).toEqual([]);
   });
 
   it("gets its pull requests from syncPulls and task link, and never an Issue later", () => {

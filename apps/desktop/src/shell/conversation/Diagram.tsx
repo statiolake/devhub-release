@@ -47,7 +47,7 @@ import { useDrawn, type Renderer } from "./kept";
 import { drawnMermaid, renderMermaid } from "./mermaid";
 import { drawnVegaLite, renderVegaLite } from "./vegaLite";
 import type { PreviewProps } from "./Preview";
-import { headerLanguage, PreviewFigure } from "./PreviewFigure";
+import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
 import { Refusal } from "../../model/refusal";
 
@@ -55,7 +55,7 @@ import { Refusal } from "../../model/refusal";
 export const DIAGRAM_MENU = [
   { id: "copy-image-transparent", label: "画像をコピー（透過）" },
   { id: "copy-image-white", label: "画像をコピー（白背景）" },
-  { id: "copy-source", label: "ソースをコピー" },
+  COPY_SOURCE,
 ] as const;
 
 /** The picture drawn for pasting elsewhere: in `COPY_THEME`, not the screen's. */

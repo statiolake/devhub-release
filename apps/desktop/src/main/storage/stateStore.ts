@@ -15,6 +15,7 @@
  */
 
 import { isRecord } from "../../model/record.js";
+import { namedSessions, type NamedSession } from "../../model/sessionMeta.js";
 import { isNewer, keepAside as keepFileAside, setAside } from "./jsonFile.js";
 import { constants } from "node:fs";
 import { copyFile, readFile, stat } from "node:fs/promises";
@@ -78,6 +79,8 @@ export interface LoadMetadata {
 
 export interface StateLoad {
 	readonly state: PersistedAppState;
+	/** The names of CLI sessions the file has still, for `session-meta.json` (`SessionMetaFile.load`). */
+	readonly sessionNames: readonly NamedSession[];
 	readonly metadata: LoadMetadata;
 }
 
@@ -127,6 +130,7 @@ type Decoded =
 	| {
 			kind: "state";
 			state: PersistedAppState;
+			sessionNames: readonly NamedSession[];
 			migrated: boolean;
 			migrationNotes: readonly string[];
 			mends: readonly Mend[];
@@ -207,6 +211,11 @@ function decodeParsed(
 		return {
 			kind: "state",
 			state: readState(object, mends),
+			sessionNames: namedSessions(
+				"session_names",
+				object["session_names"],
+				mends,
+			),
 			migrated,
 			migrationNotes,
 			mends,
@@ -305,6 +314,7 @@ export class JsonStateStore {
 		// than the value.
 		return {
 			state: decoded.state,
+			sessionNames: decoded.sessionNames,
 			metadata: {
 				origin: "primary",
 				...(await this.mendedAt(decoded.mends, [])),
@@ -326,6 +336,7 @@ export class JsonStateStore {
 		if (backup.kind === "missing") {
 			return {
 				state: freshState(),
+				sessionNames: [],
 				metadata: {
 					origin: "fresh",
 					recoveryReason: reason,
@@ -344,6 +355,7 @@ export class JsonStateStore {
 			const backupAside = quarantine(this.backupPath);
 			return {
 				state: freshState(),
+				sessionNames: [],
 				metadata: {
 					origin: "fresh",
 					recoveryReason: "corrupt_primary_and_backup",
@@ -357,6 +369,7 @@ export class JsonStateStore {
 		this.loaded = { path: this.backupPath, bytes: backup.bytes };
 		return {
 			state: decoded.state,
+			sessionNames: decoded.sessionNames,
 			metadata: {
 				origin: "backup",
 				recoveryReason: reason,

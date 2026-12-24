@@ -5,9 +5,15 @@
  * `shownEscalations.ts`'s.
  */
 
+import { shortId } from "../../model/idNames.js";
+import { pullKeysOf } from "../../model/cardTree.js";
 import { type AgentId } from "../../model/ids.js";
 import { raisedRef, escalationRef } from "../../model/raised.js";
-import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
+import {
+	taskMark,
+	type TaskId,
+	type EscalationId,
+} from "../../model/orchestrationIds.js";
 import {
 	gitHubUrlKey,
 	linkName,
@@ -19,7 +25,7 @@ import type { PlanReview } from "./planReview.js";
 import { hasVisual, type VisualRule } from "../../model/escalationVisuals.js";
 import { noVisualRefusal } from "./escalationRefusals.js";
 import { PRIMARY_MEMBER } from "../../model/primaryMember.js";
-import { workflowSteps } from "../../model/projectWorkflow.js";
+import { workflowSteps } from "../../model/configTables/workflows.js";
 import { EscalationError } from "../../model/escalationChecks.js";
 import {
 	escalationState,
@@ -52,12 +58,12 @@ import {
 	withdrawRefusal,
 } from "../../model/escalationRules.js";
 import type { TaskStore } from "./taskStore.js";
-import { shortId } from "./eventWords.js";
 import { injected } from "../../model/injectedTexts.js";
 import { Refusal } from "../../model/refusal.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import type { TaskCards } from "./taskCards.js";
 import type { Ledger } from "./ledger.js";
+import type { LeaderLines } from "./leaderLines.js";
 import type { LeaderTurns } from "./leaderTurns.js";
 import type { MemberWords } from "./memberWords.js";
 
@@ -98,6 +104,7 @@ export interface EscalationsPorts {
 	readonly reviews: PlanReview;
 	readonly ledger: Ledger;
 	readonly memberWords: MemberWords;
+	readonly lines: Pick<LeaderLines, "tellLeader">;
 	readonly publish: () => void;
 	readonly observe: () => void;
 }
@@ -109,6 +116,44 @@ export interface EscalationsPorts {
  */
 export class Escalations {
 	constructor(private readonly ports: EscalationsPorts) {}
+
+	/**
+	 * A question asked of the person about task `id`, already done, which has
+	 * no board to show it on: never refused, its leader is given it, to decide
+	 * what comes of it. `by`: who asks, in words. False: the task is open, and
+	 * the question is raised on it (`raise`).
+	 */
+	askedOfDone(
+		id: TaskId,
+		asked: Pick<
+			NewEscalation,
+			"title" | "markdown" | "step" | "options" | "links"
+		> & {
+			readonly by: string;
+			readonly suppress?:
+				| { readonly event: string; readonly pr?: string }
+				| undefined;
+		},
+	): boolean {
+		if (this.ports.store.requireTask(id).done === undefined) return false;
+		const { step, suppress, options, links = [] } = asked;
+		this.ports.lines.tellLeader(
+			id,
+			[
+				`${asked.by} が、完了した ${taskMark(id)} についてマスターへの問いを上げようとしました。続きの作業ならタスクを作り (task new)、マスターに聞くことならそのタスクで上げてください。`,
+				`題: ${asked.title}`,
+				...(step === undefined ? [] : [`工程: ${step}`]),
+				...(suppress === undefined
+					? []
+					: [`止める通知: ${suppress.event} ${suppress.pr ?? ""}`.trim()]),
+				...(options === undefined ? [] : [`ボタン: ${options.join("、")}`]),
+				...(links.length === 0 ? [] : [`リンク: ${links.join(" ")}`]),
+				"本文:",
+				asked.markdown,
+			].join("\n"),
+		);
+		return true;
+	}
 
 	/**
 	 * An agent's raise (`escalation new`, `task done`): the task's draft,
@@ -204,7 +249,7 @@ export class Escalations {
 		};
 		const raised = this.ports.store.raise(asked, this.ports.now());
 		this.ports.host.log(
-			`[escalation] ${escalationRef(raised.id)} (%${String(taskId)}, ${raised.kind}) raised as a draft${raisedBy === undefined ? "" : ` by ${shortId(raisedBy)}`}: shown once its raiser stops`,
+			`[escalation] ${escalationRef(raised.id)} (${taskMark(taskId)}, ${raised.kind}) raised as a draft${raisedBy === undefined ? "" : ` by ${shortId(raisedBy)}`}: shown once its raiser stops`,
 		);
 		this.ports.publish();
 		return raised;
@@ -241,13 +286,10 @@ export class Escalations {
 				);
 			subject = key;
 			if (task !== undefined) {
-				const pulls = new Set([
-					...this.ports.cards.cardsOf(task).tree.prs,
-					...task.pulls.flatMap((link) => gitHubUrlKey(link) ?? []),
-				]);
-				if (!pulls.has(key))
+				const pulls = pullKeysOf(task);
+				if (!pulls.includes(key))
 					checks.push(
-						`${key} は %${String(taskId)} の PR ではありません${pulls.size === 0 ? " (PR がありません)" : ` (${[...pulls].join(", ")})`}。止めたい通知はこのタスクのものですか？`,
+						`${key} は ${taskMark(taskId)} の PR ではありません${pulls.length === 0 ? " (PR がありません)" : ` (${pulls.join(", ")})`}。止めたい通知はこのタスクのものですか？`,
 					);
 			}
 		}
@@ -259,7 +301,7 @@ export class Escalations {
 			);
 		if (notStanding)
 			checks.push(
-				`${what} はいま %${String(taskId)} で知らせていません。止める通知が合っているか確かめてください。`,
+				`${what} はいま ${taskMark(taskId)} で知らせていません。止める通知が合っているか確かめてください。`,
 			);
 		const muted = task?.suppressed?.find(
 			(one) => one.event === checked.event && one.subject === subject,
@@ -355,21 +397,21 @@ export class Escalations {
 		if (agents.length === 0)
 			return agentId === undefined
 				? undefined
-				: `%${String(taskId)} にはエージェントがいません。--agent はタスクのエージェントを指すので、先に付けるか始めるか、--agent を外してください。`;
+				: `${taskMark(taskId)} にはエージェントがいません。--agent はタスクのエージェントを指すので、先に付けるか始めるか、--agent を外してください。`;
 		if (agentId === undefined && !required) return undefined;
 		const names = agents
 			.map((one) => `${one.agentId} (${one.name})`)
 			.join(", ");
 		if (agentId === undefined) {
 			const primary = this.ports.store.pickAgent(taskId)?.agent;
-			return `--agent を付けてください: この問いを出し、答えを受けるエージェントで、%${String(taskId)} の次のどれかです: ${names}。${
+			return `--agent を付けてください: この問いを出し、答えを受けるエージェントで、${taskMark(taskId)} の次のどれかです: ${names}。${
 				primary === undefined
 					? "タスクに主担当はいません。"
 					: `${PRIMARY_MEMBER}: ${primary.agentId}。`
 			}${CONTACT_RULE}。`;
 		}
 		if (!agents.some((one) => one.agentId === agentId))
-			return `${agentId} は %${String(taskId)} のエージェントではありません。--agent には ${names} のどれかを渡してください。`;
+			return `${agentId} は ${taskMark(taskId)} のエージェントではありません。--agent には ${names} のどれかを渡してください。`;
 		return undefined;
 	}
 
@@ -402,13 +444,6 @@ export class Escalations {
 					);
 		if (refused !== undefined) throw new EscalationError(refused);
 		this.checkNotTyping(id);
-		// DevHub's own stands on its condition: only the person's answer or
-		// its condition read false takes it down, never a turn (a CLI's
-		// prompt answered around the person, `agent answer`).
-		if (asked?.condition !== undefined || asked?.origin === "devhub")
-			throw new EscalationError(
-				`${escalationRef(id)} は DevHub が見たことから上げたもの (${asked.condition?.kind ?? asked.kind}) です。答えるのはマスターだけで、そうでなければ元のことが終わると消えます。それまでにすることをメンバーに伝えてください (agent send)。`,
-			);
 		return this.ports.store.withdraw(id, note, this.ports.now()).escalation;
 	}
 
@@ -447,7 +482,7 @@ export class Escalations {
 		// never a refusal.
 		const done = store.release(id, given.by, why, this.ports.now());
 		this.ports.host.log(
-			`[screen] ${escalationRef(id)} (%${String(asked.taskId)}): release by ${shortId(given.by)}: ${why}`,
+			`[screen] ${escalationRef(id)} (${taskMark(asked.taskId)}): release by ${shortId(given.by)}: ${why}`,
 		);
 		this.ports.observe();
 		return done;
@@ -468,7 +503,7 @@ export class Escalations {
 	#approvalStep(taskId: TaskId, step: string): string {
 		const task = this.ports.store.task(taskId);
 		if (task === undefined) return step;
-		const name = `%${String(taskId)}`;
+		const name = taskMark(taskId);
 		const workflow = this.ports.cards.taskWorkflow(task);
 		if (workflow === undefined && this.ports.cards.issueUnread(task))
 			throw new EscalationError(
@@ -627,7 +662,7 @@ export class Escalations {
 			now,
 		);
 		this.ports.host.log(
-			`[escalation] ${escalationRef(one.id)} (%${String(task.id)}) withdrawn${isHeld(one) ? " (held)" : ""}: ${why.kind === "running" ? "its member runs" : why.kind === "recheck" ? "the person re-checks" : why.fact}`,
+			`[escalation] ${escalationRef(one.id)} (${taskMark(task.id)}) withdrawn${isHeld(one) ? " (held)" : ""}: ${why.kind === "running" ? "its member runs" : why.kind === "recheck" ? "the person re-checks" : why.fact}`,
 		);
 		if (one.origin === "devhub") return;
 		this.tellRaiser(

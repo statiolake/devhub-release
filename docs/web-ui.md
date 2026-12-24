@@ -111,8 +111,8 @@ selection does not move the phone: the page's router is its selection.
 **What the phone asks does exactly what the desktop does.** A call on the
 list is never refused because it came from the phone (a command line other
 than the phone's commands is: below). A call whose effect is drawn on the
-desktop — a sheet (`openModal`) or the quick pick (choosing a container,
-dropping an Orchestrator fork with the person's words), a native dialog
+desktop — the quick pick (choosing a container, dropping an Orchestrator fork
+with the person's words), a native dialog
 (saving slides), a
 file in the Editor, an Agent's CLI opened in a terminal — runs there, the
 desktop shows it, and the phone says that it happened on the desktop. The
@@ -167,7 +167,13 @@ On the list:
   in the desktop's DevHub, and that ordinary messages still go from the phone: the
   phone is given no capability it does not need. How both
   stand is still drawn, without the buttons (`useStandingRequests`).
-- **Sidebar and Agents' pages**: `openModal`, `closeWorkspace`,
+- **Sheets** (`PICKER_CALLS`, `WORKSPACE_OPENING_CALLS`, `findWorkspaces`):
+  what the sheets the phone opens ask ("Sheets", below): the profiles that can
+  start, earlier sessions, folders, branches and clones, opening a Workspace,
+  assigning an Issue, and the answers to a close, a restart and a reviewed
+  message. A Workspace opened from the phone is opened as from the window, and
+  selected there.
+- **Sidebar and Agents' pages**: `closeWorkspace`,
   `openCliInTerminal` (on the desktop), `attachContainer`, `runAgentAction`, `answerAgentFailure`
   (a remedy on an Agent's failure notice), `devhubSessionAgent`,
   `openLinkedFile`, saving slides (`saveSlidesPdf`, `saveSlideImages`).
@@ -185,8 +191,8 @@ On the list:
 - **A press's command** (`runCommandLine`): the buttons of the pages the
   phone shares run their commands (`shell/window/runCommandLine.ts`), and
   the phone's line runs only those of `model/phoneCommands.ts`, each the
-  act of a call above (the Workspace picker and the Issue assignment on the
-  desktop, the Orchestrator's start, its re-check and its modes), named alone. Any other
+  act of a call above (the Workspace picker and the Issue assignment, whose
+  sheets the page opens without asking, the Orchestrator's start, its re-check and its modes), named alone. Any other
   line — another command, words, a range, `--help` — is refused, saying
   so, before anything is read or run: the line gives the phone nothing it
   did not have.
@@ -195,9 +201,7 @@ On the list:
 - A call that may stop to ask on the desktop says on the phone that DevHub
   asks there. One that is held until the answer (choosing a container,
   deleting a task, dropping a fork holding the person's words, saving
-  slides) says so for as long as it is asked (`mayAskOnDesktop`); one that
-  only opens the question (closing a Workspace with work in it, the
-  Workspace picker) says it once.
+  slides) says so for as long as it is asked (`mayAskOnDesktop`).
 
 Not on it — answered by the page itself, or with no way to the phone yet:
 
@@ -207,6 +211,26 @@ Not on it — answered by the page itself, or with no way to the phone yet:
 - a terminal (an Agent's or the Workspace's) and dictation: see "Not done
   yet";
 - making a sign-in code: only DevHub's own window does.
+
+## Sheets
+
+**What the phone asked is asked and answered on the phone.** A new Agent, a
+Workspace to open, an Issue to assign, a name to change, an Agent's actions:
+the page opens the window's own sheet (`shell/picker`) over itself
+(`PhoneSheets.tsx`, `phoneModals.ts`), and the window shows nothing. An Agent
+started from one is opened on the phone.
+
+**So is what DevHub has to ask first.** Closing or restarting something at
+work, or sending a message that is reviewed before it goes, raises a question
+in main. Raised while a phone's call is carried out, it goes back with the
+call's answer (`CallAnswerWire.asks`, `main/shell/phoneAsks.ts`) and is drawn
+by the same sheet there.
+
+Still the desktop's alone: whether to trust a folder, an import of cookies and
+passwords, voice input's download, and the system's own dialog for a folder
+(the Workspace picker's その他…, which the phone does not offer: a path can be
+typed). The phone's Workspace picker lists no branches, which are of the
+desktop's selection.
 
 ## Menus, files and the desktop
 

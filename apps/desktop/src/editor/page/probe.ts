@@ -25,7 +25,7 @@ import {
 } from "../session/windows";
 import type { EditorController } from "./controller";
 import { floatParts } from "./floatParts";
-import type { FileTree } from "./fileTree/tree";
+import { TREE_ELEMENT_CLASS, type FileTree } from "./fileTree/tree";
 import type { Pickers } from "./picker/pickers";
 import { featuresProbe } from "./probeFeatures";
 import { floatArea } from "./pageFloat";
@@ -560,16 +560,9 @@ export function installProbe(options: ProbeOptions): void {
     float: () => {
       const el = floats.querySelector<HTMLElement>(".devhub-editor-float");
       if (!el) return null;
-      const r = el.getBoundingClientRect();
-      const p = page.getBoundingClientRect();
       const shown = c.chrome.now().float;
       return {
-        rect: {
-          x: r.left - p.left,
-          y: r.top - p.top,
-          width: r.width,
-          height: r.height,
-        },
+        rect: rectIn(el),
         side: el.dataset.side,
         visible: getComputedStyle(el).visibility !== "hidden",
         active: document.activeElement === el,
@@ -617,7 +610,9 @@ export function installProbe(options: ProbeOptions): void {
     }),
     /** The file tree: open, whether it has the keys (the DOM's focus), its rows as drawn, the cursor's. */
     tree: () => {
-      const pane = document.querySelector<HTMLElement>(".devhub-editor-tree");
+      const pane = document.querySelector<HTMLElement>(
+        `.${TREE_ELEMENT_CLASS}`,
+      );
       const view = options.tree.view();
       return {
         open: options.tree.open,

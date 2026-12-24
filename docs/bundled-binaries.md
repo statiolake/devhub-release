@@ -48,7 +48,6 @@ The versions in brackets are the ones `apps/desktop/product.json` pins.
 | the `devhub` command (Go)                                                                                                                                                                                              | `out/cli/<os>-<arch>/devhub`, exec'd by the launcher                                                                                                                                                                                                                                                           | delivered, `~/.devhub-server/devhub/<digest>`                                                                                                                                                                              |
 | libghostty-vt                                                                                                                                                                                                          | `out/vt/ghostty-vt.wasm`                                                                                                                                                                                                                                                                                       | —                                                                                                                                                                                                                          |
 | node-pty                                                                                                                                                                                                               | its N-API prebuild in `node_modules`                                                                                                                                                                                                                                                                           | —                                                                                                                                                                                                                          |
-| Claude Code of the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`, pinned in `apps/desktop/package.json`)                                                                                                          | its platform package in `node_modules`, `@anthropic-ai/claude-agent-sdk-<os>-<arch>/claude` (darwin-arm64 in the app; darwin-x64, linux-x64 where built there), resolved by the SDK itself                                                                                                                     | — (the SDK backend is this Mac's only)                                                                                                                                                                                     |
 | helpers                                                                                                                                                                                                                | `out/native/devhub-exec-clean`, `devhub-footprint`, `devhub-input-source` (C, built by `build:native`)                                                                                                                                                                                                         | —                                                                                                                                                                                                                          |
 | speech recogniser (whisper.cpp v1.9.4, ~9 MB)                                                                                                                                                                          | `Resources/whisper/devhub-whisper{,-server}`; its model is **not** bundled — see below                                                                                                                                                                                                                         | —                                                                                                                                                                                                                          |
 
@@ -325,23 +324,6 @@ the speech model, below.
   by about 247 MB for Node: linux-x64 64 (glibc-217) + 63 (musl) MB,
   linux-arm64 58 + 62 MB, still gzip, since a host's `tar` may not read xz. Nothing is
   unpacked for this Mac: here DevHub's Node is Electron's, run as Node.
-- **The Agent SDK's Claude Code.** The Claude Agent SDK ships the Claude
-  Code it drives as an optional dependency per platform
-  (`@anthropic-ai/claude-agent-sdk-darwin-arm64`, `-darwin-x64`,
-  `-linux-x64`, `-linux-arm64`, and `-musl` builds), and finds it itself
-  from its own directory (it would take `pathToClaudeCodeExecutable` only
-  to run another). pnpm installs the one for the machine it runs on;
-  packaging (`scripts/package-nightly.py`, `claude_sdk_executable`) copies
-  that platform's package next to the SDK in `Resources/app/node_modules`,
-  and fails the build when it is not installed. The smoke test's layout
-  check requires it (`check_app_layout`). It is not the person's `claude`: it is
-  the version the SDK is
-  built against, it is DevHub's to carry like every other binary, and the
-  SDK backend works whether or how the person installed Claude Code. It is
-  large (about 370 MB on disk for linux-x64 at 0.3.326); the person's `claude` stays
-  what the CLI backend runs. The SDK backend's bridge itself runs on DevHub's
-  Electron as Node (`ELECTRON_RUN_AS_NODE=1`, set by a `/bin/sh` bootstrap
-  for that one process; `docs/claude-billing.md`).
 - **Built with the app.** The `devhub` command (Go, `cli/`) is cross-compiled
   by every app build (`build:devhub-cli`) and is not one of these tools. It
   talks to the app it came with over the app's socket, and its version on a
@@ -510,7 +492,7 @@ or delivers, or **the system's** or **the person's**, and why.
 | `gh`                                                                                        | `shell/ghCli.ts`                                                    | the person's GitHub sign-in                                                                                                                                                                                            |
 | `op` (`runtimes.op`)                                                                        | `secrets/sources/op.ts`                                             | the person's 1Password CLI: their 1Password accounts and its app integration, which authorizes it (`docs/secrets.md`, "1Password")                                                                                     |
 | `go` (resolved on the place, `resolveProgram("go", PATH)`)                                  | `languageServers/golang.ts`                                         | builds a mason `pkg:golang` language server on the place it runs on (`language-servers.md`, "Language servers from mason-registry"): the person's Go, which a Go server's place has by definition; DevHub carries none |
-| the Agent CLIs (`claude`, `codex`, a profile's `command`), their usage readers, MCP sign-in | `agentHosts.ts`, `hostCommand.ts`, `lineProcess.ts`, `mcpSignIn.ts` | the programs the person chose and keeps up to date; DevHub runs them by the path it resolved. A Claude Agent on its Agent SDK backend runs the SDK's bundled Claude Code instead (above)                               |
+| the Agent CLIs (`claude`, `codex`, a profile's `command`), their usage readers, MCP sign-in | `agentHosts.ts`, `hostCommand.ts`, `lineProcess.ts`, `mcpSignIn.ts` | the programs the person chose and keeps up to date; DevHub runs them by the path it resolved, on the API key too (`docs/claude-billing.md`). DevHub ships no Claude Code                                               |
 | a picker's command source (`[[workspace_sources]] command`)                                 | `workspacePicker.ts`                                                | the person's own command, by their configuration                                                                                                                                                                       |
 
 ## Node on a host
@@ -594,9 +576,6 @@ being passed unstarted.
 
 ## Checked
 
-`scripts/package_nightly_test.py` (the SDK's Claude Code for this platform
-resolves from the installed SDK), `src/main/agent/conversation/claude/sdkBridge.realSdk.test.ts`
-(the SDK spawns its own platform package's `claude`),
 `src/main/bundledBinaries.test.ts` (the guard, which also fails on a runtime
 source that names a download URL), `runtime/toolDelivery.test.ts` (the
 bundle a host is given, and this build's `out/host-tools` against

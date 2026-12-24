@@ -54,7 +54,10 @@ function quote(sentence: string, said: string): NoticeLine {
 }
 
 const GOES_ON = "会話はこのまま続けられます。";
-const COPY = "内容は「詳細をコピー」で確認できます。";
+/** The one label of the action that copies a notice's detail, on the board and in a transcript. */
+export const COPY_DETAIL_LABEL = "詳細をコピー";
+
+const COPY = `内容は「${COPY_DETAIL_LABEL}」で確認できます。`;
 
 export const NOTICE_WORDS = {
   // ------------------------------------------------ what DevHub could not read
@@ -302,8 +305,6 @@ export const NOTICE_WORDS = {
   reviewDone: (review: string) => say(`レビュー完了: ${review}`),
 } as const;
 
-/** The one label of the action that copies a notice's detail, on the board and in a transcript. */
-export const COPY_DETAIL_LABEL = "詳細をコピー";
 /** The one label of an action that runs the failed operation again. */
 export const RETRY_LABEL = "再試行";
 /** The one label of an action that takes back what the notice says was done. */

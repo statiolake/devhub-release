@@ -1,8 +1,9 @@
+import { TROUBLE_SCREENING_TAG } from "../../model/orchestratorEvents.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import { describe, expect, it } from "vitest";
 import { escalationState } from "../../model/escalations.js";
 import { type OrchestratorServicePorts } from "./orchestratorService.js";
-import { TROUBLE_READING_MS } from "./troubles.js";
+import { QUICK_STEP_LONGEST_MS } from "./quickAsk.js";
 import { troubleOpen, TROUBLE_SCREENING_MS } from "../../model/troubles.js";
 import {
 	readBack,
@@ -13,6 +14,7 @@ import {
 	settle,
 	issue,
 	ISSUE_URL,
+	raisedNow,
 } from "./orchestratorWorld.testKit.js";
 
 describe("never swallowed: a DevHub bug is the person's, as a rule-based escalation", () => {
@@ -220,7 +222,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 			run.service.troubles.trouble(report.id)?.screening?.released,
 		).toBeUndefined();
 		expect(
-			run.sent.filter((one) => one.includes("[trouble_screening]")),
+			run.sent.filter((one) => one.includes(`[${TROUBLE_SCREENING_TAG}]`)),
 		).toHaveLength(1);
 		expect(run.sent.join("\n")).toContain(
 			`trouble screen ${String(report.id)} answer --text`,
@@ -271,14 +273,16 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 		await tick();
 		const row = run.store.rows().find((one) => one.kind === "no_progress")!;
 		expect(row).toBeDefined();
-		const report = run.service.troubles.raiseByDevhub({
-			taskId: task.id,
-			blocking: true,
-			origin: "devhub",
-			title: "誰も解消できなかった",
-			markdown: "body",
-			condition: { subject: row.subject, kind: row.kind, marks: row.marks },
-		})!;
+		const report = raisedNow(
+			run.service.troubles.raiseByDevhub({
+				taskId: task.id,
+				blocking: true,
+				origin: "devhub",
+				title: "誰も解消できなかった",
+				markdown: "body",
+				condition: { subject: row.subject, kind: row.kind, marks: row.marks },
+			}),
+		);
 		const resolve = () =>
 			run.service.troubles.answerTrouble(report.id, {
 				by: "leader",
@@ -456,7 +460,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		await tick();
 		const raised = report()!;
 		await settle();
-		run.pass(TROUBLE_READING_MS - 1);
+		run.pass(QUICK_STEP_LONGEST_MS - 1);
 		await tick();
 		expect(alerts).toEqual([]);
 		run.pass(1);
@@ -544,15 +548,16 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 		);
 		await settle();
 		expect(asked).toHaveLength(1);
-		const waiting = ["別の失敗", "もう一つの失敗"].map(
-			(title) =>
+		const waiting = ["別の失敗", "もう一つの失敗"].map((title) =>
+			raisedNow(
 				run.service.troubles.raiseByDevhub({
 					taskId: 0 as const,
 					blocking: false,
 					origin: "devhub",
 					title,
 					markdown: title,
-				})!,
+				}),
+			),
 		);
 		run.service.troubles.handleTrouble(waiting[0]!.id, "close");
 		answers[0]!("説明");

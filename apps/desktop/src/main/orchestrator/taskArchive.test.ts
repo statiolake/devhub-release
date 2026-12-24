@@ -34,6 +34,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const order: string[] = [];
 		const io: TaskStoreIo = {
 			exists: existsSync,
+			names: () => [],
 			read: (path) => {
 				reads.push(path);
 				return readFileSync(path, "utf8");
@@ -123,7 +124,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			kind: "codex",
 		});
 		const place = () => ({ machine: THIS_MACHINE, folder: "/projects/app_12" });
-		store.observe([seen], place, 3, new Set(["a"]));
+		store.observe([seen], place, 3, new Set([anAgentId("a")]));
 		expect(store.agentRanIn(THIS_MACHINE, "/projects/app_12")).toBe(true);
 		store.complete(task.id, undefined, 100);
 		expect(store.tasks()).toEqual([]);
@@ -154,7 +155,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 			session: sessionId("s1"),
 		});
 		const place = () => ({ machine: THIS_MACHINE, folder: "/projects/app_12" });
-		store.observe([seen], place, 3, new Set(["a"]));
+		store.observe([seen], place, 3, new Set([anAgentId("a")]));
 		store.observe([], place, 4, new Set());
 		// `agent resume` puts the new id in its place before the start asks.
 		store.succeed(task.id, "a", { agentId: anAgentId("b"), name: "worker" }, 5);

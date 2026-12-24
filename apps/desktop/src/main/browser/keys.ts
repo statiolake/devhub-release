@@ -36,6 +36,13 @@ export const MODIFIER_BITS: Readonly<Record<Modifier, number>> = {
 	Shift: 8,
 };
 
+/** The modifiers in a CDP command's `modifiers`. */
+export function modifiersIn(bits: number): readonly Modifier[] {
+	return (Object.keys(MODIFIER_BITS) as Modifier[]).filter(
+		(one) => (bits & MODIFIER_BITS[one]) !== 0,
+	);
+}
+
 /** A key as Playwright names one: `Enter`, `a`, `Control+a`, `Shift+ArrowLeft`. */
 export function parseKey(spec: string): {
 	readonly key: KeyDefinition;

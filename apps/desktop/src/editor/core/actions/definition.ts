@@ -12,7 +12,7 @@
 
 import type { ChangeContext } from "../context";
 import type { Feature, RequestFeature } from "../../../model/languageRequests";
-import { noLanguageServer } from "../languageFeatures";
+import { FEATURE_WORDS, noLanguageServer } from "../languageFeatures";
 import { jumpOf, showLocationList } from "../locations";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
@@ -21,13 +21,6 @@ type Jumping = Extract<
   RequestFeature,
   "definition" | "declaration" | "typeDefinition" | "implementation"
 >;
-
-const WORDS: Readonly<Record<Jumping, string>> = {
-  definition: "定義",
-  declaration: "宣言",
-  typeDefinition: "型定義",
-  implementation: "実装",
-};
 
 interface Options {
   /** Open the target in a split above (`CTRL-W ]`). */
@@ -48,13 +41,15 @@ function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
     pending,
     (after, locations) => {
       if (locations.length === 0) {
-        after.error(`E: ${pending.server}: ${WORDS[feature]}が見つかりません`);
+        after.error(
+          `E: ${pending.server}: ${FEATURE_WORDS[feature]}が見つかりません`,
+        );
         return;
       }
       if (locations.length > 1 && options.list === true) {
         showLocationList(
           after,
-          `${WORDS[feature]}: ${String(locations.length)} 箇所`,
+          `${FEATURE_WORDS[feature]}: ${String(locations.length)} 箇所`,
           locations,
         );
         return;

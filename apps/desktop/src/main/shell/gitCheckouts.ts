@@ -278,6 +278,38 @@ export interface WorktreeOptions extends WorktreeTerms {
 	readonly stays?: (path: string, reason: string) => void;
 }
 
+/** The branch asked for, by name. */
+function askedBranch(branch: string): string {
+	const name = branch.trim();
+	if (name.length === 0) {
+		throw workspaceFailure("ブランチ名を入力してください。");
+	}
+	return name;
+}
+
+/**
+ * The repository `directory` is of, to check a branch out from. One with no
+ * commit has nothing to check out: git answers "invalid reference" for
+ * whatever base it is given. Refused here, in a sentence that says what would
+ * fix it, rather than letting git refuse it in terms that describe the
+ * argument DevHub built instead of the thing the person asked for.
+ */
+async function checkedOutFrom(command: GitCommand, directory: string) {
+	const [repository, common] = await Promise.all([
+		readRepository(command, directory),
+		commonDirectory(command, directory),
+	]);
+	if (!repository || common === undefined) {
+		throw workspaceFailure(`${directory} は Git リポジトリではありません。`);
+	}
+	if (repository.unborn) {
+		throw workspaceFailure(
+			`${baseName(repository.mainWorktree)} にはまだコミットがないため、チェックアウトするものがありません。最初のコミットをプッシュしてから再試行してください。`,
+		);
+	}
+	return { repository, common };
+}
+
 /**
  * The worktree for a piece of work's branch, made if it is not there yet.
  *
@@ -309,33 +341,14 @@ export async function ensureWorktree(
 	options: WorktreeOptions = {},
 ): Promise<string> {
 	const asked = thisMoment();
-	const name = branch.trim();
-	if (name.length === 0) {
-		throw workspaceFailure("ブランチ名を入力してください。");
-	}
+	const name = askedBranch(branch);
 	const { folder, says, cancel } = options;
 	if (
 		folder !== undefined &&
 		(await command.runtime.stat(folder)) === "directory"
 	)
 		return folder;
-	const [repository, common] = await Promise.all([
-		readRepository(command, directory),
-		commonDirectory(command, directory),
-	]);
-	if (!repository || common === undefined) {
-		throw workspaceFailure(`${directory} は Git リポジトリではありません。`);
-	}
-	// A worktree is a second checkout of a commit, and this repository has no
-	// commit to check out: `git worktree add` answers "invalid reference" for
-	// whatever base it is given. Refused here, in a sentence that says what
-	// would fix it, rather than letting git refuse it in terms that describe
-	// the argument DevHub built instead of the thing the person asked for.
-	if (repository.unborn) {
-		throw workspaceFailure(
-			`${baseName(repository.mainWorktree)} にはまだコミットがないため、ワークツリーにチェックアウトするものがありません。最初のコミットをプッシュしてから再試行してください。`,
-		);
-	}
+	const { repository, common } = await checkedOutFrom(command, directory);
 
 	const named = newWorktreeDirectory(repository.mainWorktree, {
 		...options,
@@ -579,22 +592,8 @@ export async function switchRootBranch(
 	options: WorktreeOptions = {},
 ): Promise<string> {
 	const asked = thisMoment();
-	const name = branch.trim();
-	if (name.length === 0) {
-		throw workspaceFailure("ブランチ名を入力してください。");
-	}
-	const [repository, common] = await Promise.all([
-		readRepository(command, directory),
-		commonDirectory(command, directory),
-	]);
-	if (!repository || common === undefined) {
-		throw workspaceFailure(`${directory} は Git リポジトリではありません。`);
-	}
-	if (repository.unborn) {
-		throw workspaceFailure(
-			`${baseName(repository.mainWorktree)} にはまだコミットがありません。最初のコミットをプッシュしてから再試行してください。`,
-		);
-	}
+	const name = askedBranch(branch);
+	const { repository, common } = await checkedOutFrom(command, directory);
 	const root = repository.mainWorktree;
 	const startOf = branchStart(command, root, work, name, options);
 	return inRepositoryTurn(common, asked, (turn) =>

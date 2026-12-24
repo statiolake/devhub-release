@@ -71,10 +71,10 @@ import {
 	type SecretRef,
 	vaultOf,
 } from "../../model/secretRef.js";
-import type { AuditEntry, AuditHistory, AuditLog } from "../browser/audit.js";
-import { matchLogins, recordRef, type LoginBook } from "./logins.js";
+import type { AuditedAct, AuditHistory, AuditLog } from "../browser/audit.js";
+import { matchLogins, type LoginBook, type LoginRecord } from "./logins.js";
 import type { SecretResolver } from "./resolver.js";
-import type { SecretValue } from "./secretValue.js";
+import { SecretValue } from "./secretValue.js";
 import type { OpLogin } from "./sources/op.js";
 import { Refusal } from "../../model/refusal.js";
 import { timeLength } from "../../model/amounts.js";
@@ -459,35 +459,26 @@ export class Credentials {
 				unread.push(`${source}: ${bookUnread}`);
 				continue;
 			}
-			const mine = records.flatMap((record) => {
-				const ref = recordRef(record);
-				return ref !== undefined && sourceOf(ref) === source
-					? [{ ...record, password: ref }]
-					: [];
+			const mine = records.filter(({ ref }) => sourceOf(ref) === source);
+			const candidate = (
+				{ ref, user, hints }: LoginRecord,
+				origin: string,
+				exact: boolean,
+			): LoginCandidate => ({
+				source,
+				item: ref.uri,
+				title: ref.name,
+				user,
+				hints,
+				origin,
+				exact,
+				password: ref,
 			});
 			const found = matchLogins(mine, pageUrl);
 			for (const { item, origin, exact } of found.matches)
-				candidates.push({
-					source,
-					item: item.ref,
-					title: item.password.name,
-					user: item.user,
-					hints: item.hints,
-					origin,
-					exact,
-					password: item.password,
-				});
+				candidates.push(candidate(item, origin, exact));
 			for (const item of found.insecure)
-				insecure.push({
-					source,
-					item: item.ref,
-					title: item.password.name,
-					user: item.user,
-					hints: item.hints,
-					origin: item.origins[0] ?? "",
-					exact: false,
-					password: item.password,
-				});
+				insecure.push(candidate(item, item.origins[0] ?? "", false));
 		}
 		// Exact origins first, whichever source.
 		candidates.sort((a, b) => Number(b.exact) - Number(a.exact));
@@ -833,7 +824,10 @@ export class Credentials {
 		readonly index: number;
 		readonly via: ApprovedVia;
 		/** What the person typed with the row, when it is the input's. */
-		readonly typed?: { readonly text: string; readonly remember: boolean };
+		readonly typed?: {
+			readonly value: SecretValue;
+			readonly remember: boolean;
+		};
 	}> {
 		const approver = this.#ports.approver;
 		const touch = asking.plain !== true && approver.touchId();
@@ -862,7 +856,10 @@ export class Credentials {
 			return {
 				index,
 				via: "dialog",
-				typed: { text: answer.text, remember: answer.remember === true },
+				typed: {
+					value: new SecretValue(answer.text),
+					remember: answer.remember === true,
+				},
 			};
 		}
 		if (touch) {
@@ -1087,8 +1084,8 @@ export class Credentials {
 
 	// ------------------------------------------------------------------- log
 
-	record(entry: Omit<AuditEntry, "at">): void {
-		this.#ports.audit.record(entry);
+	record(entry: Omit<AuditedAct, "kept">): void {
+		this.#ports.audit.record({ ...entry, kept: true });
 	}
 
 	/** The latest lines of the log, oldest first, every Agent's. */

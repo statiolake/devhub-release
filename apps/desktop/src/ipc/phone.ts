@@ -8,9 +8,10 @@
  * members say, and a member that does not say is not, in a family that is.
  *
  * The rule it keeps: **what the phone asks does what the desktop does**. A
- * call whose effect is drawn on the desktop (a sheet, a native dialog, a file
- * in the Editor) runs there all the same, and the page says it happened on the
- * desktop; no call here is refused because it came from the phone, but a
+ * sheet it opens and a question it raises are the phone's own to draw and
+ * answer (`main/shell/phoneAsks.ts`). A call whose effect is drawn on the
+ * desktop (a native dialog, a file in the Editor) runs there all the same, and
+ * the page says it happened on the desktop; no call here is refused because it came from the phone, but a
  * command line that is no phone command (`PHONE_PAGE_CALLS`). Not here are an
  * Agent's goal, for the phone gains no capability the desktop added after it;
  * what the window's pages ask about themselves (their layout, tooltips,
@@ -36,15 +37,16 @@ import { PHONE_CONVERSATION_CALLS, PHONE_EDIT_CALLS } from "./conversation.js";
 import { DRAFT_CALLS } from "./drafts.js";
 import { ESCALATION_EMBED_CALLS } from "./escalationEmbeds.js";
 import { LINK_CALLS } from "./links.js";
-import { MODAL_CALLS } from "./modals.js";
 import { ORCHESTRATOR_CALLS } from "./orchestrator.js";
 import { ORCHESTRATOR_BOARD_CALLS } from "./orchestratorBoard.js";
 import { PAGE_CALLS } from "./page.js";
+import { PICKER_CALLS } from "./picker.js";
 import { REPOSITORY_STATUS_CALLS } from "./repositoryStatus.js";
 import { ROW_CALLS } from "./rows.js";
 import { SLIDE_CALLS } from "./slides.js";
 import { USAGE_LIMIT_CALLS } from "./usageLimits.js";
 import { PHONE_PAGE_CALLS, PHONE_STREAM_CALLS } from "./webWire.js";
+import { WORKSPACE_OPENING_CALLS } from "./workspaceOpening.js";
 
 export const PHONE_FAMILIES = [
 	AGENT_ACTION_CALLS,
@@ -53,7 +55,6 @@ export const PHONE_FAMILIES = [
 	DRAFT_CALLS,
 	ESCALATION_EMBED_CALLS,
 	LINK_CALLS,
-	MODAL_CALLS,
 	ORCHESTRATOR_BOARD_CALLS,
 	ORCHESTRATOR_CALLS,
 	PAGE_CALLS,
@@ -62,11 +63,13 @@ export const PHONE_FAMILIES = [
 	PHONE_INTENT_CALLS,
 	PHONE_PAGE_CALLS,
 	PHONE_STREAM_CALLS,
+	PICKER_CALLS,
 	PROJECTION_CALLS,
 	REPOSITORY_STATUS_CALLS,
 	ROW_CALLS,
 	SLIDE_CALLS,
 	USAGE_LIMIT_CALLS,
+	WORKSPACE_OPENING_CALLS,
 ] as const satisfies readonly Family<
 	Readonly<Record<string, unknown>>,
 	"stream" | "phone" | undefined

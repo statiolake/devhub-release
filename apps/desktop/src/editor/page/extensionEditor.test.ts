@@ -9,7 +9,7 @@ import { machineFile } from "../../model/workspaceFile";
 import { oneWindow } from "../core/tree.testKit";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceEdit } from "../../model/languageRequests";
-import { appendList, updateBuffer } from "../session/buffers";
+import { appendList } from "../session/buffers";
 import {
   currentWindow,
   ok,
@@ -39,6 +39,7 @@ function world() {
   const appended: [BufferNumber, string][] = [];
   const bufferSettings: [BufferNumber, string, unknown][] = [];
   let changed = 0;
+  let refusal: string | undefined;
   const diagnostics = new ExtensionDiagnostics(() => (changed += 1));
   const editor = new ExtensionEditor({
     get session() {
@@ -52,7 +53,7 @@ function world() {
     version: (buffer) => versions.get(buffer),
     applyEdit: (edit) => {
       applied.push(edit);
-      return Promise.resolve(undefined);
+      return Promise.resolve(refusal);
     },
     diagnostics,
     appendToList: (buffer, text) => {
@@ -77,6 +78,7 @@ function world() {
     get session() {
       return session;
     },
+    refuse: (words: string) => (refusal = words),
     setSession: (s: Session) => (session = s),
     changes: () => changed,
   };
@@ -132,24 +134,20 @@ describe("an extension's editor on the page", () => {
     }).toThrow("E: copilot.nope has no buffer value");
   });
 
-  it("edits at the version through the edit applier, and refuses another version, no buffer, and E21", async () => {
+  it("edits at the version through the edit applier, refused in its words, and refuses a file with no buffer", async () => {
     const w = world();
     const edits = [{ range, text: "pub fn" }];
     await w.editor.edit("/work/src/a.rs", edits, 4);
     expect(w.applied).toEqual([
       [{ file: { on: "machine", path: "/work/src/a.rs" }, version: 4, edits }],
     ]);
-    await expect(w.editor.edit("/work/src/a.rs", edits, 3)).rejects.toThrow(
-      "E: /work/src/a.rs changed since the edit was made (version 3, now 4): nothing was changed",
-    );
     await expect(w.editor.edit("/work/src/b.rs", edits, 1)).rejects.toThrow(
       "E: /work/src/b.rs is not open in the Editor",
     );
-    w.setSession(updateBuffer(w.session, w.a, { readOnly: true }));
-    await expect(w.editor.edit("/work/src/a.rs", edits, 4)).rejects.toThrow(
-      "E21: 読み取り専用のため変更できません",
+    w.refuse("E: 編集の作成後に変更されました");
+    await expect(w.editor.edit("/work/src/a.rs", edits, 3)).rejects.toThrow(
+      "E: 編集の作成後に変更されました",
     );
-    expect(w.applied).toHaveLength(1);
   });
 
   it("keeps each extension's decorations apart and answers their hovers at a position", () => {

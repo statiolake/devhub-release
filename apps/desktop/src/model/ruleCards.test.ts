@@ -36,6 +36,7 @@ import {
   verdictsTable,
 } from "./ruleCards.js";
 import {
+  helpEntriesOf,
   VERB_CARDS,
   verbsTable,
   type CardedVerb,
@@ -142,11 +143,13 @@ describe("the verb cards", () => {
     const told = (head: string) =>
       TELL_USAGE.includes(`\n  ${head}`) || TELL_USAGE.includes(`\n${head}`);
     expect(
-      CARDS.filter(([, { help }]) =>
+      CARDS.filter(([verb, { help }]) =>
         "in" in help
           ? !told(help.in)
           : help.length === 0 ||
-            !help.every((one) => told(one.synopsis.split("\n")[0]!)),
+            !helpEntriesOf(verb).every((one) =>
+              told(one.synopsis.split("\n")[0]!),
+            ),
       ).map(([verb]) => verb),
     ).toEqual([]);
   });
@@ -157,13 +160,11 @@ describe("the verb cards", () => {
     const teller = (card: VerbCard): VerbCard | undefined => {
       const { help } = card;
       return "in" in help
-        ? CARDS.map(([, one]) => one).find(
-            (one) =>
-              !("in" in one.help) &&
-              one.help.some(({ synopsis }) =>
-                synopsis.split("\n").some((line) => line.startsWith(help.in)),
-              ),
-          )
+        ? CARDS.find(([verb]) =>
+            helpEntriesOf(verb).some(({ synopsis }) =>
+              synopsis.split("\n").some((line) => line.startsWith(help.in)),
+            ),
+          )?.[1]
         : card;
     };
     const lines = new Map<string, { said: Set<string>; taken: Set<string> }>();
@@ -182,10 +183,9 @@ describe("the verb cards", () => {
       if ("takes" in card)
         for (const flag of card.takes.flags ?? [])
           if (flag.unsaid === undefined) flags.taken.add(`--${flag.name}`);
-      if (!("in" in card.help))
-        for (const { synopsis } of card.help)
-          for (const [flag] of synopsis.matchAll(/--[a-z][a-z-]*/gu))
-            flags.said.add(flag);
+      for (const { synopsis } of helpEntriesOf(verb))
+        for (const [flag] of synopsis.matchAll(/--[a-z][a-z-]*/gu))
+          flags.said.add(flag);
     }
     expect(lines.size).toBeGreaterThan(100);
     for (const [line, { said, taken }] of lines)

@@ -4,6 +4,7 @@ import {
   parseDevhubRef,
   parseSecretRef,
   secretRef,
+  secretRefProblem,
   secretSourceProblem,
   sourceOf,
 } from "./secretRef.js";
@@ -92,5 +93,9 @@ describe("a secret reference", () => {
       "ソースではありません",
     );
     expect(secretSourceProblem("work")).toBeDefined();
+    // One of no scheme may be the key itself.
+    for (const problem of [secretSourceProblem, secretRefProblem])
+      for (const text of ["value-of-a-key", "vault://value-of-a-key"])
+        expect(problem(text)).not.toContain("value-of-a-key");
   });
 });

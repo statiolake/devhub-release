@@ -225,7 +225,7 @@ describe("containers", () => {
 			).rejects.toThrow(/はあなたのコンテナではない/);
 			await expect(
 				view.openTab("about:blank", { named: "a b" }),
-			).rejects.toThrow(/コンテナの名前に使えるのは/);
+			).rejects.toThrow(/コンテナの名前に使えるのは.*始めは英字か数字/);
 		});
 
 		it("never sees another Agent's containers nor the person's secret ones, even with Full Session; the person sees every tab, each saying whose it is", async () => {
@@ -536,13 +536,18 @@ describe("a tab's first page", () => {
 		vi.spyOn(one.mux, "devhub").mockImplementation(async (method) =>
 			sent.push(method),
 		);
+		const asks = async () => {
+			impl.reload(one);
+			await vi.waitFor(() =>
+				expect(impl.dialogs.of(one)).toMatchObject({ type: "resend" }),
+			);
+		};
 		const by = { kind: "person" } as const;
-		impl.reload(one);
-		expect(impl.dialogs.of(one)).toMatchObject({ type: "resend" });
-		impl.reload(one);
+		await asks();
+		await asks();
 		impl.dialogs.answer(one, false, undefined, by);
 		expect(sent).toEqual([]);
-		impl.reload(one);
+		await asks();
 		impl.dialogs.answer(one, true, undefined, by);
 		expect(sent).toEqual(["Page.reload"]);
 	});

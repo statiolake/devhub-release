@@ -13,7 +13,7 @@
  * nothing at all, which on a phone in dark mode is a black screen.
  */
 
-import { NOT_REACHED, noAnswerIn } from "./linkWords";
+import { NOT_REACHED, noAnswerBut, noAnswerIn } from "./linkWords";
 import {
   NOT_SIGNED_IN,
   NO_STREAM,
@@ -115,8 +115,7 @@ function notAnswered(
   return {
     kind: "unreachable",
     message:
-      message ??
-      `DevHub が応答しませんでした（HTTP ${String(response.status)}）。再起動中かもしれません。`,
+      message ?? `${noAnswerBut(response.status)}再起動中かもしれません。`,
   };
 }
 

@@ -11,7 +11,12 @@
 
 import { clockTime } from "./clockTime.js";
 import type { Unusable } from "./orchestratorPurposes.js";
-import { NO_PLAN_LIMITS, usageWindowWords, windowAt } from "./usage.js";
+import {
+  NO_PLAN_LIMITS,
+  usageShareWords,
+  usageWindowWords,
+  windowAt,
+} from "./usage.js";
 
 /** One profile the Agent can be switched to. */
 export interface AgentProfileChoice {
@@ -79,7 +84,7 @@ export function profileLeftWords(
         now,
       );
       parts.push(
-        `${usageWindowWords(one.window)} 残り${usedPercent === undefined ? "不明" : ` ${String(Math.round(100 - usedPercent))}%`}${resetsAt === undefined ? "" : `（${clockTime(resetsAt, now)} にリセット）`}`,
+        `${usageWindowWords(one.window)} 残り ${usageShareWords(usedPercent === undefined ? undefined : 100 - usedPercent)}${resetsAt === undefined ? "" : `（${clockTime(resetsAt, now)} にリセット）`}`,
       );
     }
   if (

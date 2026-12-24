@@ -70,6 +70,7 @@
  * `linePartsOf`, and a `dispatch` where it happens. See `docs/orchestrator.md`, "What goes to the leader, and how".
  */
 
+import { type AgentId } from "../../model/ids.js";
 import type { Task } from "../../model/tasks.js";
 import type { NeedsActionKind } from "../../model/condition.js";
 import type {
@@ -89,7 +90,7 @@ import {
 
 /** An agent, as an event names it: its id (to address it by) and its name. */
 export interface EventAgent {
-	readonly id: string;
+	readonly id: AgentId;
 	readonly name?: string;
 }
 
@@ -447,7 +448,7 @@ export interface AgentHandover {
 /** Each pair changed order in the graph, with the higher priority first. */
 export type PriorityChange = {
 	readonly type: "person.changed_priority";
-	readonly pairs: readonly (readonly [higher: number, lower: number])[];
+	readonly pairs: readonly (readonly [higher: TaskId, lower: TaskId])[];
 };
 
 /** The person handed an agent over. */

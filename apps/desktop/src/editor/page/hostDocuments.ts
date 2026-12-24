@@ -10,7 +10,7 @@ import type { RpcPeer } from "../../ipc/extensionHost";
 import { settingSourceLabel, sourceWords } from "../../model/settingCommands";
 import type { LspInfoView } from "../core/context";
 import type { OptionStore } from "../core/optionStore";
-import { order, range } from "../core/types";
+import { isVisual, order, range } from "../core/types";
 import { MonacoBuffer } from "../monaco/buffer";
 import type { monaco } from "../monaco/load";
 import {
@@ -176,7 +176,7 @@ export class HostDocuments {
         mode:
           m.engine.awaitedLine !== undefined
             ? "cmdline"
-            : mode === "visualLine" || mode === "visualBlock"
+            : isVisual(mode)
               ? "visual"
               : mode,
         settings: this.extensionSettingsIn(m.buffer, m.window),

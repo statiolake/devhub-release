@@ -294,5 +294,15 @@ describe("the group's draft", () => {
     expect(acts).toEqual([]);
     rename("Enter", "other");
     expect(acts).toEqual([{ kind: "rename", agentId, handle: "other" }]);
+    // Left for elsewhere, what was typed is the handle too.
+    fireEvent.doubleClick(screen.getByText(handle));
+    const field = screen.getByLabelText(`${handle} のハンドル`);
+    fireEvent.change(field, { target: { value: "third" } });
+    act(() => {
+      field.blur();
+    });
+    expect(acts.slice(1)).toEqual([
+      { kind: "rename", agentId, handle: "third" },
+    ]);
   });
 });

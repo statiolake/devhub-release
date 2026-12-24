@@ -25,9 +25,10 @@
  * screen cells (`text.ts` `cellWidth`: CJK is two).
  */
 
+import type { EditorSettingValue } from "../../model/editorSettings";
 import { GRAPHEMES } from "../../model/graphemes";
 import type { Language } from "./languageFeatures";
-import { cellsOf, cellWidth, indentOf, isBlank } from "./text";
+import { cellsAt, cellsOf, indentOf, isBlank, isBlankLine } from "./text";
 
 // ---- the settings -------------------------------------------------------------------
 
@@ -43,7 +44,8 @@ export interface BreakRules {
   readonly afterSingleSpacedPeriod: boolean;
 }
 
-export type JoinMultibyte = "always" | "unless_both" | "unless_either";
+export type JoinMultibyte =
+  EditorSettingValue<"editor.join_space_at_multibyte">;
 
 /** The settings in effect (`options/formatoptions.ts` `formatSettings`). */
 export interface FormatSettings {
@@ -325,11 +327,7 @@ class Cells {
     const v = this.before[this.before.length - 1];
     this.starts.push(s.index);
     this.texts.push(s.segment);
-    this.before.push(
-      s.segment === "\t"
-        ? v + this.tabSize - (v % this.tabSize)
-        : v + cellWidth(s.segment),
-    );
+    this.before.push(v + cellsAt(s.segment, v, this.tabSize));
   }
 
   at(k: number): string | undefined {
@@ -624,7 +622,7 @@ export function formatLines(
   for (const line of lines) {
     const leader = leaderOf(line);
     const body = line.slice(leader?.end ?? 0);
-    if (body.trim() === "") {
+    if (isBlankLine(body)) {
       flush();
       out.push(line);
       continue;

@@ -77,6 +77,7 @@ import {
   matchPlace,
   type GrepQuery,
 } from "./grep";
+import { cutShortWords } from "./fileRow";
 import type { ItemPreviewTarget } from "./preview";
 
 /** How long the live grep waits after a keystroke before it searches. */
@@ -471,10 +472,7 @@ export class Pickers {
     this.controller.runStep(step);
     if (isFailed(step)) return;
     // The list is on screen; that it was cut short is not.
-    if (capped)
-      this.controller.say(
-        `一致が多いため、見つかった順に ${matches.length.toLocaleString()} 件で止めました。`,
-      );
+    if (capped) this.controller.say(cutShortWords("一致", matches.length));
   }
 
   /**

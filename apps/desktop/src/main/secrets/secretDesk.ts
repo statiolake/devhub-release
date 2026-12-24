@@ -33,7 +33,8 @@ import {
 	PASSPHRASE_NAMESPACE,
 	REGISTER_SECRET,
 	parseDevhubRef,
-	parseSecretRef,
+	secretRef,
+	type SecretRef,
 	reservedRefProblem,
 	secretRefName,
 	sourceOf,
@@ -52,7 +53,6 @@ import type { BoardNotice } from "../shell/noticeBoard.js";
 import {
 	keepTypedLogin,
 	parseLoginOrigin,
-	recordRef,
 	removeLogin,
 	typedLoginName,
 	type LoginBook,
@@ -65,6 +65,7 @@ import {
 	type StoreLabel,
 } from "./secretStore.js";
 import type { SecretUsed } from "./secretUsed.js";
+import { SecretValue } from "./secretValue.js";
 import {
 	openKeyFile,
 	passphraseRef,
@@ -76,7 +77,7 @@ import { expandHome } from "../../model/homePath.js";
 
 /** One place that names a secret. */
 export interface NamedSecret {
-	readonly ref: string;
+	readonly ref: SecretRef;
 	readonly use: SecretUse;
 }
 
@@ -121,14 +122,14 @@ export interface SecretDeskPorts {
 /** What the person was sent to the page for. */
 interface Asked {
 	/** Absent: a new secret. */
-	readonly ref?: string;
+	readonly ref?: DevhubRef;
 	/** What goes on once it is registered. */
 	readonly then?: (() => unknown) | undefined;
 	/** The window was opened for this, and closes with it. */
 	readonly opened?: boolean;
 }
 
-const noticeKey = (ref: string): string => `secret-missing:${ref}`;
+const noticeKey = (uri: string): string => `secret-missing:${uri}`;
 
 /** The passphrase namespace's own: no setting names one, and no notice is about one. */
 function isPassphrase(ref: DevhubRef): boolean {
@@ -141,8 +142,8 @@ export class SecretDesk {
 	/** Which sending to the page `#asked` is (`SecretsWire.asked`). */
 	#serial = 0;
 	/** The references said to be missing (`missing`), until one is registered. */
-	readonly #missing = new Set<string>();
-	/** What the person last asked for and could not have for want of each. */
+	readonly #missing = new Map<string, DevhubRef>();
+	/** What the person last asked for and could not have for want of each, by its reference as written. */
 	readonly #waiting = new Map<string, () => unknown>();
 	readonly #listeners = new Listeners<() => void>();
 
@@ -160,7 +161,7 @@ export class SecretDesk {
 	missing(ref: string): void {
 		const parsed = parseDevhubRef(ref);
 		if ("problem" in parsed || isPassphrase(parsed)) return;
-		this.#missing.add(ref);
+		this.#missing.set(ref, parsed);
 		const { title, without } = this.#words(ref);
 		this.#ports.notices.report({
 			key: noticeKey(ref),
@@ -200,7 +201,7 @@ export class SecretDesk {
 		const reserved = reservedRefProblem(parsed);
 		if (reserved !== undefined) throw new Refusal(reserved);
 		this.#ask({
-			ref,
+			ref: parsed,
 			then: then ?? this.#waiting.get(ref),
 			opened: !this.#ports.page.isOpen(),
 		});
@@ -232,14 +233,9 @@ export class SecretDesk {
 	 */
 	async storeChanged(): Promise<void> {
 		this.#tell();
-		for (const ref of [...this.#missing]) {
-			const parsed = parseDevhubRef(ref);
-			if (
-				"problem" in parsed ||
-				(await this.#ports.store.has(parsed).catch(() => true))
-			)
-				this.#registered(ref);
-		}
+		for (const ref of [...this.#missing.values()])
+			if (await this.#ports.store.has(ref).catch(() => true))
+				this.#registered(ref.uri);
 	}
 
 	#registered(ref: string): void {
@@ -260,9 +256,7 @@ export class SecretDesk {
 	}
 
 	async list(): Promise<SecretsWire> {
-		const stored = new Map(
-			(await this.#ports.store.list()).map((ref) => [ref.uri, ref]),
-		);
+		const stored = byUri(await this.#ports.store.list());
 		const logins = this.#ports.logins.look();
 		const passphrases = this.#ports.passphrases.look();
 		const uses = this.#ports.uses();
@@ -270,23 +264,24 @@ export class SecretDesk {
 		// Every reference of DevHub's own store that is one of: named by the
 		// settings or an Agent, a login's, asked for, wanted by Claude's API
 		// switch, or there.
-		const keys = new Set([
-			...(this.#ports.claudeKeys().length === 0 ? [DEFAULT_API_KEY] : []),
+		const keys = byUri<SecretRef>([
+			...(this.#ports.claudeKeys().length === 0
+				? [secretRef(DEFAULT_API_KEY)]
+				: []),
 			...uses.map((one) => one.ref),
 			...(asked?.ref === undefined ? [] : [asked.ref]),
-			...stored.keys(),
+			...stored.values(),
 		]);
-		const loginRefs = new Set(logins.records.map((one) => one.ref));
+		const loginRefs = byUri(logins.records.map((one) => one.ref));
 		const rows: SecretRowWire[] = [];
-		for (const uri of keys) {
-			const ref = parseSecretRef(uri);
-			if ("problem" in ref || loginRefs.has(uri)) continue;
+		for (const [uri, ref] of keys) {
+			if (loginRefs.has(uri)) continue;
 			if (ref.scheme === "op") rows.push(this.#onePassword(uri, uses));
 			else if (!isPassphrase(ref))
 				rows.push(this.#key(uri, stored.has(uri), logins.unread));
 		}
 		for (const record of logins.records)
-			rows.push(this.#login(record, stored.has(record.ref)));
+			rows.push(this.#login(record, stored.has(record.ref.uri)));
 		rows.push(
 			...this.#passphrases(
 				passphrases,
@@ -311,7 +306,7 @@ export class SecretDesk {
 				: {
 						asked: {
 							serial: this.#serial,
-							...(asked.ref === undefined ? {} : { ref: asked.ref }),
+							...(asked.ref === undefined ? {} : { ref: asked.ref.uri }),
 						},
 					}),
 			...(problems.length === 0 ? {} : { problem: problems.join("") }),
@@ -322,10 +317,10 @@ export class SecretDesk {
 	async save(request: SecretSaveWire): Promise<string> {
 		if (request.value.trim() === "")
 			throw new Refusal("値が空です。何も保存していません。");
-		const ref = await this.#keep(request);
+		const ref = await this.#keep(request, new SecretValue(request.value));
 		const asked = this.#asked;
 		const answered =
-			asked !== undefined && (asked.ref === undefined || asked.ref === ref);
+			asked !== undefined && (asked.ref === undefined || asked.ref.uri === ref);
 		if (answered) this.#asked = undefined;
 		this.#registered(ref);
 		this.#ports.changed();
@@ -371,14 +366,14 @@ export class SecretDesk {
 	// --------------------------------------------------------------- keep
 
 	/** Where the value went. */
-	async #keep(request: SecretSaveWire): Promise<string> {
+	async #keep(request: SecretSaveWire, value: SecretValue): Promise<string> {
 		switch (request.kind) {
 			case "login":
-				return this.#keepLogin(request);
+				return this.#keepLogin(request, value);
 			case "passphrase":
 				return this.#keepPassphrase(
 					expandHome(request.file.trim(), this.#ports.home),
-					request.value,
+					value,
 				);
 			case "key": {
 				const ref = this.#devhub(request.ref.trim());
@@ -389,24 +384,24 @@ export class SecretDesk {
 					throw new Refusal(
 						`${ref.uri} にはもう値が登録されています。何も変えていません。入れ替えるなら、一覧でそれを選んで入力してください。`,
 					);
-				return this.#keepValue(ref, request.value);
+				return this.#keepValue(ref, value);
 			}
 			case "row": {
 				const ref = this.#devhub(request.ref);
-				if (!isPassphrase(ref)) return this.#keepValue(ref, request.value);
+				if (!isPassphrase(ref)) return this.#keepValue(ref, value);
 				const record = this.#ports.passphrases
 					.list()
-					.find((one) => one.ref === ref.uri);
+					.find((one) => one.ref.uri === ref.uri);
 				if (record === undefined)
 					throw new Refusal(
 						"どの鍵のパスフレーズかの記録がないので、入れ替えられません。何も変えていません。削除して、鍵のファイルを指定して登録し直してください。",
 					);
-				return this.#keepPassphrase(record.file, request.value);
+				return this.#keepPassphrase(record.file, value);
 			}
 		}
 	}
 
-	async #keepValue(ref: DevhubRef, value: string): Promise<string> {
+	async #keepValue(ref: DevhubRef, value: SecretValue): Promise<string> {
 		// A Claude API key is used once `[claude] api_keys` names it: the first
 		// one registered is named there too. The settings file is asked first,
 		// so that no key is kept that then is not used.
@@ -420,6 +415,7 @@ export class SecretDesk {
 
 	async #keepLogin(
 		request: Extract<SecretSaveWire, { kind: "login" }>,
+		value: SecretValue,
 	): Promise<string> {
 		const parsed = parseLoginOrigin(request.site.trim());
 		if ("problem" in parsed)
@@ -436,7 +432,8 @@ export class SecretDesk {
 		const namespace = this.#ports.loginNamespace();
 		if (
 			twin !== undefined &&
-			twin.ref !== devhubRef(namespace, typedLoginName(parsed.origin, user)).uri
+			twin.ref.uri !==
+				devhubRef(namespace, typedLoginName(parsed.origin, user)).uri
 		)
 			throw new Refusal(
 				`${parsed.origin} に ${user} でログインする情報はもうあります。何も変えていません。入れ替えるなら、一覧でそれを選んで入力してください。`,
@@ -447,7 +444,7 @@ export class SecretDesk {
 			namespace,
 			parsed.origin,
 			user,
-			request.value,
+			value,
 		);
 		if (request.hints.length > 0)
 			this.#ports.logins.edit(ref, { hints: request.hints });
@@ -455,7 +452,10 @@ export class SecretDesk {
 	}
 
 	/** Only one that opens the key is kept. */
-	async #keepPassphrase(file: string, passphrase: string): Promise<string> {
+	async #keepPassphrase(
+		file: string,
+		passphrase: SecretValue,
+	): Promise<string> {
 		if (!file.startsWith("/"))
 			throw new Refusal(
 				"鍵のファイルは / か ~/ から始まるパスで書いてください。何も保存していません。",
@@ -486,7 +486,7 @@ export class SecretDesk {
 	#uses(ref: string): readonly SecretUse[] {
 		const uses = this.#ports
 			.uses()
-			.filter((one) => one.ref === ref)
+			.filter((one) => one.ref.uri === ref)
 			.map((one) => one.use);
 		return uses.length === 0 &&
 			ref === DEFAULT_API_KEY &&
@@ -501,7 +501,7 @@ export class SecretDesk {
 		// cannot is a notice of its own.
 		const login = this.#ports.logins
 			.look()
-			.records.find((one) => one.ref === ref);
+			.records.find((one) => one.ref.uri === ref);
 		if (login !== undefined)
 			return {
 				title: `${login.user}（${siteWords(login)}）のパスワード`,
@@ -528,7 +528,9 @@ export class SecretDesk {
 		// There, and named by nothing yet: Claude's own, stored from a
 		// terminal before `[claude] api_keys` names it.
 		const uses =
-			stored && !this.#ports.uses().some((one) => one.ref === ref) ? [] : said;
+			stored && !this.#ports.uses().some((one) => one.ref.uri === ref)
+				? []
+				: said;
 		return {
 			ref,
 			kind: "key",
@@ -558,11 +560,11 @@ export class SecretDesk {
 	}
 
 	#login(record: LoginRecord, stored: boolean): SecretRowWire {
-		const ref = recordRef(record);
-		const searched =
-			ref !== undefined && this.#ports.sources().includes(sourceOf(ref));
+		const { uri } = record.ref;
+		const source = sourceOf(record.ref);
+		const searched = this.#ports.sources().includes(source);
 		return {
-			ref: record.ref,
+			ref: uri,
 			kind: "login",
 			title: siteWords(record),
 			note: record.user,
@@ -570,11 +572,11 @@ export class SecretDesk {
 			...(searched
 				? {}
 				: {
-						unused: `今は使われない。設定ファイルの \`[credentials] sources\`（ログイン情報を探す場所）に \`${ref === undefined ? record.ref : sourceOf(ref)}\` が書かれていないため。`,
+						unused: `今は使われない。設定ファイルの \`[credentials] sources\`（ログイン情報を探す場所）に \`${source}\` が書かれていないため。`,
 					}),
 			without: searched ? loginWithout(record) : [],
 			stored,
-			...this.#lastUsed(record.ref),
+			...this.#lastUsed(uri),
 			login: {
 				origins: record.origins,
 				user: record.user,
@@ -592,12 +594,9 @@ export class SecretDesk {
 			...one,
 			file: abbreviateHome(one.file, this.#ports.home),
 		}));
-		const refs = new Set([
-			...records.map((one) => one.ref),
-			...stored.map((one) => one.uri),
-		]);
-		return [...refs].map((ref) => {
-			const files = records.filter((one) => one.ref === ref);
+		const refs = byUri([...records.map((one) => one.ref), ...stored]);
+		return [...refs.keys()].map((ref) => {
+			const files = records.filter((one) => one.ref.uri === ref);
 			return {
 				ref,
 				kind: "passphrase",
@@ -622,7 +621,9 @@ export class SecretDesk {
 	}
 
 	#onePassword(ref: string, uses: readonly NamedSecret[]): SecretRowWire {
-		const here = uses.filter((one) => one.ref === ref).map((one) => one.use);
+		const here = uses
+			.filter((one) => one.ref.uri === ref)
+			.map((one) => one.use);
 		return {
 			ref,
 			kind: "onepassword",
@@ -679,6 +680,13 @@ const ORPHAN =
 const UNREAD_RECORD =
 	"どの鍵のパスフレーズかの記録を読めないので、今は使われない。記録を読めるようにすれば、また使われる。";
 
+/** `refs`, each once, by itself as it is written. */
+function byUri<R extends SecretRef>(
+	refs: readonly R[],
+): ReadonlyMap<string, R> {
+	return new Map(refs.map((ref) => [ref.uri, ref]));
+}
+
 /** Whether the key at `file` has no passphrase. */
 function isOpen(file: string): boolean {
 	try {
@@ -715,7 +723,7 @@ function placesOf(uses: readonly SecretUse[]): readonly string[] {
 /** `https://console.example.com` as `console.example.com`; an ssh host as `build.example.com（SSH）`. */
 function siteWords(record: LoginRecord): string {
 	const [first] = record.origins;
-	if (first === undefined) return record.ref;
+	if (first === undefined) return record.ref.uri;
 	const host = sshLoginHost(first);
 	return host !== undefined
 		? machineLabel(machineOfHost(host))

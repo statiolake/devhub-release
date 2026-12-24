@@ -22,6 +22,24 @@ describe("composerLineOf", () => {
     expect(composerLineOf("say /goal", GOALS, false)).toBeUndefined();
   });
 
+  it("reads a command that takes no words, typed out whole, as that command chosen", () => {
+    const model = {
+      trigger: "/",
+      name: "model",
+      description: "",
+      argumentHint: undefined,
+      route: "model",
+    } as const;
+    const session = { ...GOALS, commands: [...GOALS.commands, model] };
+    for (const images of [false, true])
+      expect(composerLineOf(" /model\n", session, images)).toEqual({
+        kind: "command",
+        command: model,
+      });
+    expect(composerLineOf("/model opus", session, false)).toBeUndefined();
+    expect(composerLineOf("/model", GOALS, false)).toBeUndefined();
+  });
+
   it("reads a goal, where the session has one", () => {
     expect(composerLineOf("/goal ship it", GOALS, false)).toEqual({
       kind: "goal",

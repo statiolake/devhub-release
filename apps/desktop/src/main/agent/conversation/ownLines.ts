@@ -14,6 +14,7 @@
  * `#ownTake`, which is where it is taken in, live and replayed alike.
  */
 
+import { devhubLine, lineTypeOf } from "./devhubLines.js";
 import type { Aside, AsideOutcome } from "../../../model/aside.js";
 import type { GoalRecord } from "./goalKeeper.js";
 import type { LimitResumeRecord } from "./limitResume.js";
@@ -28,14 +29,6 @@ export type OwnLine =
 	| { readonly type: "devhub_loop"; readonly record: LoopRecord }
 	/** What was decided about going on after a usage limit (`limitResume.ts`): the newest stands. */
 	| { readonly type: "devhub_limit"; readonly record: LimitResumeRecord };
-
-/** The kinds there are: a line of another `devhub_` type is a protocol's own mark. */
-const TYPES: Readonly<Record<OwnLine["type"], true>> = {
-	devhub_aside: true,
-	devhub_goal: true,
-	devhub_loop: true,
-	devhub_limit: true,
-};
 
 /** A side question as its line holds it: why it was not answered is under `why`. */
 type KeptAside = Omit<Aside, "outcome"> & {
@@ -68,22 +61,17 @@ function asideKept({ outcome, ...aside }: KeptAside): Aside {
 	};
 }
 
-const START = '{"type":"devhub_';
-
 export function ownLineText(own: OwnLine): string {
-	// The type first, whatever order it was made in: it is how one is known.
-	const { type, ...body } =
+	return devhubLine(
 		own.type === "devhub_aside" && own.aside !== null
 			? { ...own, aside: keptAside(own.aside) }
-			: own;
-	return JSON.stringify({ type, ...body });
+			: own,
+	);
 }
 
 /** The line of DevHub's own that `line` is, or undefined for one written to the CLI. */
 export function ownLineOf(line: string): OwnLine | undefined {
-	if (!line.startsWith(START)) return undefined;
-	const type = line.slice('{"type":"'.length, line.indexOf('"', START.length));
-	if (!(type in TYPES)) return undefined;
+	if (lineTypeOf("own", line) === undefined) return undefined;
 	const kept = JSON.parse(line) as
 		| Exclude<OwnLine, { readonly type: "devhub_aside" }>
 		| { readonly type: "devhub_aside"; readonly aside: KeptAside | null };

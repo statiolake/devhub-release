@@ -42,14 +42,13 @@
  */
 
 import { isSessionId, type SessionId } from "../../../../model/ids.js";
-import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
+import { AGENT_KIND_NAMES, programOf } from "../../../../model/agentProfile.js";
 import { callTarget } from "../toolTitle.js";
 import {
 	isJsonObject,
 	type JsonObject,
 	type JsonValue,
 } from "../../../../model/jsonValue.js";
-import { asideMessage } from "../aside.js";
 import { unservedError } from "../unserved.js";
 import { AsideSessions, type LeaveMethod } from "./asideSessions.js";
 import {
@@ -64,11 +63,20 @@ import {
 	rpcErrorWords,
 	field,
 	needText,
+	sessionMade,
+	sessionUpdate,
+	stopReason,
 	stringField,
 } from "./wire.js";
-import { toolChange, acpToolOutput, toolStatus } from "./toolCalls.js";
+import {
+	toolChange,
+	acpToolOutput,
+	callEntry,
+	toolStatus,
+} from "./toolCalls.js";
 import { AcpSettings } from "./settings.js";
 import {
+	ASK_PERMISSION,
 	permissionCard,
 	planCard,
 	acpQuestionsCard,
@@ -78,9 +86,12 @@ import {
 } from "./requests.js";
 import { TranscriptWriter } from "../transcriptWriter.js";
 import type { TranscriptFold } from "../../../../model/transcriptFold.js";
-import { OPENCODE_FORK_ARG } from "../sessionArgs.js";
 import {
 	FORK_AT,
+	isOpencodeMessage,
+	OPENCODE_FORK_ARG,
+} from "../opencode/launch.js";
+import {
 	markOf,
 	RESTART_MARK,
 	resumeMark,
@@ -119,7 +130,7 @@ import {
 	type SlashCommand,
 	type Transcript,
 } from "../../../../model/conversation.js";
-import { signInHow, signInSaid } from "../../../../model/providerWords.js";
+import { signInHow } from "../../../../model/providerWords.js";
 import { NO_USAGE, type Usage } from "../../../../model/usage.js";
 import type { AcpStartModes } from "../../../../model/cliDefaults.js";
 
@@ -131,6 +142,23 @@ import type { AcpStartModes } from "../../../../model/cliDefaults.js";
  * says of itself in `initialize`.
  */
 export type AcpAgentKind = "opencode" | "cursor" | "acp";
+
+/** What an agent of each kind does that ACP itself has no request or word for. */
+const BEYOND_ACP: Readonly<
+	Record<
+		AcpAgentKind,
+		{
+			/** A turn's end says what the turn spent. */
+			readonly countsTokens: boolean;
+			/** DevHub lists its past sessions, and cuts one at a message for a rewind. */
+			readonly sessions: boolean;
+		}
+	>
+> = {
+	opencode: { countsTokens: true, sessions: true },
+	cursor: { countsTokens: false, sessions: false },
+	acp: { countsTokens: false, sessions: false },
+};
 
 export interface AcpAdapterOptions {
 	readonly clientVersion: string;
@@ -223,6 +251,10 @@ export class AcpAdapter implements ProtocolAdapter {
 		// One prompt is one turn, from its writing to its answer: the CLI says
 		// of no other that it runs.
 		waits: () => this.prompt !== undefined,
+		signIn: () => this.signIn,
+		// ACP has no word for who pays: a limit is read from words only a
+		// plan's has (`usageLimitSaid`).
+		onPlan: () => true,
 	});
 	private version: string | undefined;
 
@@ -286,13 +318,15 @@ export class AcpAdapter implements ProtocolAdapter {
 	/**
 	 * Whether a turn's end says what the turn spent (`usage` on the prompt's
 	 * answer, which the protocol leaves open): what a goal's budget is kept by.
-	 * OpenCode's does; another's is known once one has.
+	 * Known of an agent beforehand (`BEYOND_ACP`), or once one has.
 	 */
 	private countsTokens: boolean;
+	private readonly beyond: (typeof BEYOND_ACP)[AcpAgentKind];
 	private entries = 0;
 
 	constructor(private readonly options: AcpAdapterOptions) {
-		this.countsTokens = options.kind === "opencode";
+		this.beyond = BEYOND_ACP[options.kind];
+		this.countsTokens = this.beyond.countsTokens;
 		this.reopen =
 			options.resumeSessionId === undefined
 				? { how: "load", session: undefined }
@@ -320,7 +354,6 @@ export class AcpAdapter implements ProtocolAdapter {
 
 	encode(command: ConversationCommand): readonly string[] {
 		return this.writer.lines(() => {
-			this.writer.refuseIfBroken();
 			switch (command.kind) {
 				case "send":
 					return this.send(command.text, command.images, command.origin);
@@ -343,7 +376,7 @@ export class AcpAdapter implements ProtocolAdapter {
 					return this.asides.ask(command.id, {
 						session: this.session,
 						cwd: this.options.cwd,
-						message: asideMessage(command.question, command.history, "none"),
+						message: command.message,
 					});
 			}
 		});
@@ -409,7 +442,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		this.writer.refuseIfSpent();
 		// ACP has no request that takes turns back: OpenCode's is its own
 		// server's fork (`OPENCODE_FORK_SCRIPT`), and no other agent has one.
-		if (this.options.kind !== "opencode")
+		if (!this.beyond.sessions)
 			throw new Error(
 				`${this.name} cannot be rewound: ACP has no request for it`,
 			);
@@ -435,7 +468,7 @@ export class AcpAdapter implements ProtocolAdapter {
 
 	resumeSession(session: SessionId, history: readonly string[]): RewindPlan {
 		// Only OpenCode's past sessions are listed (`../opencode/sessions.ts`).
-		if (this.options.kind !== "opencode")
+		if (!this.beyond.sessions)
 			throw new Error(
 				`DevHub lists no past sessions of ${this.name} to go on with`,
 			);
@@ -532,12 +565,7 @@ export class AcpAdapter implements ProtocolAdapter {
 	/** The agent as it named itself in `initialize`, else its kind's program. */
 	private get name(): string {
 		const base =
-			this.agentName ??
-			(this.options.kind === "cursor"
-				? "cursor-agent"
-				: this.options.kind === "opencode"
-					? "opencode"
-					: "the ACP agent");
+			this.agentName ?? programOf(this.options.kind) ?? "the ACP agent";
 		return this.version === undefined ? base : `${base} ${this.version}`;
 	}
 
@@ -557,10 +585,10 @@ export class AcpAdapter implements ProtocolAdapter {
 			// (`available_commands_update` says so of the goal).
 			commands: sessionCommands(
 				this.commands,
-				this.options.kind === "opencode" ? ["resume", "restart"] : ["restart"],
+				this.beyond.sessions ? ["resume", "restart"] : ["restart"],
 				goals,
 			),
-			canRewind: this.options.kind === "opencode",
+			canRewind: this.beyond.sessions,
 			goals,
 			aside: this.canFork ? { way: "request", tools: "none" } : undefined,
 		};
@@ -904,8 +932,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			case "session/new":
 			case "session/resume":
 			case "session/load": {
-				if (method === "session/new")
-					this.session = needText(body, "sessionId", "session/new");
+				if (method === "session/new") this.session = sessionMade(body, method);
 				else this.session = this.reopen.session;
 				this.loading = false;
 				this.endStreaming();
@@ -923,11 +950,7 @@ export class AcpAdapter implements ProtocolAdapter {
 				return;
 			}
 			case "session/prompt":
-				return this.endTurn(
-					key,
-					stringField(body, "stopReason"),
-					field(body, "usage"),
-				);
+				return this.endTurn(key, stopReason(body), field(body, "usage"));
 			case "session/set_config_option":
 			case "session/set_mode": {
 				const asked = this.cli.asked.get(key);
@@ -1006,11 +1029,11 @@ export class AcpAdapter implements ProtocolAdapter {
 
 	private onError(method: ClientMethod, key: string, error: JsonValue): void {
 		const words = rpcErrorWords(error);
-		// ACP's own signal first (`auth_required`, -32000), else the
-		// provider's words (`signInSaid`).
-		const auth =
-			(isJsonObject(error) && error["code"] === ACP_AUTH_REQUIRED) ||
-			signInSaid(words);
+		// ACP's own signal is `auth_required` (-32000).
+		const auth = this.writer.signInRefused(
+			isJsonObject(error) && error["code"] === ACP_AUTH_REQUIRED,
+			words,
+		);
 		switch (method) {
 			case "initialize":
 			case "authenticate":
@@ -1019,7 +1042,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			case "session/resume":
 				this.endStreaming();
 				return auth
-					? this.writer.notSignedIn(words, this.signIn)
+					? this.writer.notSignedIn(words)
 					: this.writer.breaks(
 							"refused",
 							`${this.name} が \`${method}\` を拒否しました: ${words}`,
@@ -1033,12 +1056,7 @@ export class AcpAdapter implements ProtocolAdapter {
 					auth ? `${words}. ${this.signIn}` : words,
 					error,
 				);
-				this.endTurn(key, "failed", undefined, words);
-				// The provider refused the turn for want of a sign-in: the same
-				// stop as one at the session's opening, which Retry gets past
-				// once the person has signed in again.
-				if (auth) this.writer.notSignedIn(words, this.signIn);
-				return;
+				return this.endTurn(key, "failed", undefined, { words, auth });
 			case "session/set_config_option":
 			case "session/set_mode":
 				this.cli.asked.delete(key);
@@ -1056,7 +1074,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		key: string,
 		stopReason: string | undefined,
 		usage: JsonValue | undefined,
-		detail?: string,
+		refusal?: { readonly words: string; readonly auth: boolean },
 	): void {
 		if (this.prompt !== key) return;
 		const send = this.prompt;
@@ -1093,7 +1111,7 @@ export class AcpAdapter implements ProtocolAdapter {
 			id: entryId(`turn-end/${key}`),
 			outcome,
 			detail:
-				detail ??
+				refusal?.words ??
 				(stopReason === "max_tokens"
 					? "モデルが出力の上限に達しました。"
 					: stopReason === "max_turn_requests"
@@ -1107,6 +1125,8 @@ export class AcpAdapter implements ProtocolAdapter {
 					? undefined
 					: Math.max(0, this.writer.lineAt - this.turnStarted),
 			stopped: undefined,
+			signedOut: refusal?.auth === true,
+			when: "live",
 			// One prompt, one turn: it answers the prompt that started it.
 			answers: [send],
 		});
@@ -1120,7 +1140,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		message: JsonObject,
 	): void {
 		if (typeof id !== "string" && typeof id !== "number") return;
-		if (method === "session/request_permission" && isJsonObject(params)) {
+		if (method === ASK_PERMISSION && isJsonObject(params)) {
 			return this.ask(
 				"permission",
 				id,
@@ -1190,23 +1210,10 @@ export class AcpAdapter implements ProtocolAdapter {
 				return;
 			return this.writer.undrawn(method, params);
 		}
-		if (!isJsonObject(params))
-			throw new ProtocolMismatch(
-				"session/update.params",
-				"an object",
-				undefined,
-			);
+		const { kind, update } = sessionUpdate(params);
 		// The CLI has the prompt's turn open from its first update of the prompt
 		// running — never a session's past read back, which comes with no prompt.
 		if (this.prompt !== undefined) this.writer.turnOpen(true);
-		const update = field(params, "update");
-		if (!isJsonObject(update))
-			throw new ProtocolMismatch(
-				"session/update.params.update",
-				"an object",
-				undefined,
-			);
-		const kind = needText(update, "sessionUpdate", "update");
 		switch (kind) {
 			case "agent_message_chunk":
 				return this.chunk("text", update);
@@ -1280,7 +1287,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		const words = contentText(field(update, "content"));
 		if (words === undefined || words.length === 0) return;
 		const message = stringField(update, "messageId");
-		if (kind === "text" && message?.startsWith("msg_") === true)
+		if (kind === "text" && message !== undefined && isOpencodeMessage(message))
 			this.replyNamed(message);
 		const id =
 			message === undefined
@@ -1360,7 +1367,7 @@ export class AcpAdapter implements ProtocolAdapter {
 		const existing = this.writer.entry(id);
 		const said = existing?.kind === "user" ? existing : undefined;
 		const cut =
-			message?.startsWith("msg_") === true
+			message !== undefined && isOpencodeMessage(message)
 				? `${FORK_AT.user}${message}`
 				: undefined;
 		if (!this.said.some((each) => each.id === id)) this.said.push({ id, cut });
@@ -1381,7 +1388,7 @@ export class AcpAdapter implements ProtocolAdapter {
 
 	private toolCall(update: JsonObject, first: boolean): void {
 		const callId = needText(update, "toolCallId", "tool_call");
-		const id = entryId(`tool/${callId}`);
+		const id = callEntry(callId);
 		const existing = this.writer.entry(id);
 		if (!first && existing?.kind !== "tool") {
 			// An update of a call DevHub never saw start: drawn from what it says.

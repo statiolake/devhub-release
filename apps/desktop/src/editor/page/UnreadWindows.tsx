@@ -12,9 +12,8 @@
  * opened is read again by its button, which takes no keyboard, or by `:e`.
  */
 
-import { useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
-import { baseName } from "../../model/pathNames";
+import { OverWindows } from "./OverWindows";
+import { readingWords } from "./files";
 import { Failure, Waiting } from "../../shell/components/shell/SurfaceState";
 import {
   bufferName,
@@ -29,26 +28,18 @@ export function UnreadWindows({
 }: {
   readonly controller: EditorController;
 }) {
-  // The controller's changes: which windows, which buffer, a file read.
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
   return (
-    <>
-      {[...controller.windows.mounted.values()].map((m) =>
-        createPortal(
-          <Unread
-            controller={controller}
-            window={m.window}
-            buffer={m.buffer}
-          />,
-          m.host,
+    <OverWindows controller={controller}>
+      {(m) => (
+        <Unread
           // Another file is another wait.
-          `unread-${String(m.window)}-${String(m.buffer)}`,
-        ),
+          key={m.buffer}
+          controller={controller}
+          window={m.window}
+          buffer={m.buffer}
+        />
       )}
-    </>
+    </OverWindows>
   );
 }
 
@@ -89,7 +80,7 @@ export function Unread({
       // is answered.
       controller.askedToRead(buffer) ? null : (
         <Waiting
-          label={`${baseName(bufferName(session, bufferOf(session, buffer)))} を読み込み中…`}
+          label={readingWords(bufferName(session, bufferOf(session, buffer)))}
         />
       )}
     </div>

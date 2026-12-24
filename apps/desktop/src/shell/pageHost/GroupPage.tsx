@@ -221,6 +221,17 @@ const Members = memo(function Members({
   readonly act: (action: GroupAction) => void;
 }) {
   const [renaming, setRenaming] = useState<string | undefined>(undefined);
+  /** The field's handle taken, once: Enter also takes the keyboard from it. */
+  const rename = (
+    member: GroupWire["members"][number],
+    field: HTMLInputElement,
+  ) => {
+    const handle = field.value.trim();
+    field.value = member.handle;
+    setRenaming(undefined);
+    if (handle !== "" && handle !== member.handle)
+      act({ kind: "rename", agentId: member.agentId, handle });
+  };
   if (group.members.length === 0 && group.others.length === 0) return null;
   return (
     <div className="group-members" aria-label="メンバー">
@@ -232,17 +243,19 @@ const Members = memo(function Members({
             aria-label={`${member.handle} のハンドル`}
             defaultValue={member.handle}
             autoFocus
-            onBlur={() => setRenaming(undefined)}
+            // What is typed is the handle once the field is left, as a field
+            // of the settings is; Escape puts the member's own back.
+            onBlur={(event) => {
+              rename(member, event.currentTarget);
+            }}
             onKeyDown={(event) => {
               if (event.key !== "Enter" && event.key !== "Escape") return;
               // One an input method takes names nothing.
               if (isImeComposing(event.nativeEvent)) return;
-              const handle = event.currentTarget.value.trim();
+              if (event.key === "Escape")
+                event.currentTarget.value = member.handle;
+              rename(member, event.currentTarget);
               fieldDone(event.currentTarget);
-              setRenaming(undefined);
-              if (event.key === "Escape") return;
-              if (handle !== member.handle)
-                act({ kind: "rename", agentId: member.agentId, handle });
             }}
           />
         ) : (

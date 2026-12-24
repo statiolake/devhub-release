@@ -9,12 +9,13 @@ import {
   type LayoutNode,
   type LayoutTab,
   allPanes,
+  mayBind,
   normal,
   type PaneFixed,
   paneIdsOf,
   type WorkspaceLayout,
 } from "./layoutShape.js";
-import { OWNED, PAGE_KINDS, pageHeld, type PageRef } from "./pageKinds.js";
+import { OWNED, PAGE_KINDS, pageOfRef, type PageRef } from "./pageKinds.js";
 
 function readSize(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0
@@ -73,7 +74,7 @@ export function readLayout(value: unknown): WorkspaceLayout | undefined {
       (node): readonly PageRef[] => [node, ...(node.under ?? [])],
     )) {
       if (!OWNED[one.of]) continue;
-      const key = `${one.of}\u0000${pageHeld(one)}`;
+      const key = pageOfRef(one);
       if (owned.has(key)) return undefined;
       owned.add(key);
     }
@@ -157,12 +158,7 @@ function readNode(value: unknown, seen: Set<string>): LayoutNode | undefined {
     children.push({ node, weight, ...(had === undefined ? {} : { had }) });
   }
   if (v["bound"] !== undefined) {
-    if (
-      v["bound"] !== true ||
-      children.length !== 2 ||
-      children.some((child) => child.node.kind !== "pane")
-    )
-      return undefined;
+    if (v["bound"] !== true || !mayBind(children)) return undefined;
     return { kind: "split", axis: v["axis"], children, bound: true };
   }
   return { kind: "split", axis: v["axis"], children };

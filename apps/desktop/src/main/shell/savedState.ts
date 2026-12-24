@@ -7,14 +7,13 @@
 import type { AppModel, AppSnapshot } from "../../model/appModel.js";
 import type { EffectOf } from "../../model/coordinator.js";
 import type { ProviderEvent } from "../../model/intents.js";
-import { applySnapshot } from "../../model/stateProjection.js";
 import {
-	droppedHeldAgents,
 	droppedHeldNotice,
+	type SnapshotKeysKept,
 } from "../../model/snapshotKeys.js";
-import type { JsonStateStore } from "../storage/stateStore.js";
+import type { StateFile } from "../storage/stateFile.js";
 import { StateError } from "../../model/stateReading.js";
-import type { PersistedAppState } from "../../model/stateRecord.js";
+import type { BesidesModel } from "../../model/stateRecord.js";
 import {
 	errorWireAt,
 	failureText,
@@ -33,19 +32,6 @@ import { workspaceMachines } from "./workspaceMachines.js";
  */
 const STATE_NOT_SAVED = "state_not_saved";
 
-/**
- * What `state.json` keeps that the model does not hold: each is changed where
- * it comes about, through `SavedState` and no other way.
- */
-type BesidesModel =
-	| "agent_aliases"
-	| "recently_closed"
-	| "removed_worktrees"
-	| "session_machines"
-	| "session_names"
-	| "shutdown"
-	| "tmux";
-
 /** The state for one that keeps something of its own in it. */
 export type StateBesidesModel = Pick<
 	SavedState,
@@ -53,23 +39,20 @@ export type StateBesidesModel = Pick<
 >;
 
 export interface SavedStatePorts {
-	readonly store: JsonStateStore;
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
 	/** What of it is saved. */
 	readonly snapshot: () => AppSnapshot;
 	readonly notices: Notices;
 	readonly accept: (event: ProviderEvent) => void;
-	/** The model is about to be taken into the state, which is still what the last save left. */
-	readonly beforeTaken: () => void;
-	/** It is taken: the file is written with what this puts in the state. */
+	/** The model is taken into the state: the file is written with what this puts in the state. */
 	readonly taken: () => void;
 }
 
 /** What `state.json` holds, and each way it is written. */
 export class SavedState {
 	readonly #ports: SavedStatePorts;
-	#current: PersistedAppState;
+	readonly #file: StateFile;
 	/**
 	 * The model's saves, one running and one waiting at most: a burst of
 	 * revisions (a busy Agent round) is one save after the one in progress,
@@ -77,25 +60,30 @@ export class SavedState {
 	 */
 	readonly #saves = new SaveCoalescer(() => this.#takeModel());
 
-	constructor(state: PersistedAppState, ports: SavedStatePorts) {
-		this.#current = state;
+	constructor(file: StateFile, ports: SavedStatePorts) {
+		this.#file = file;
 		this.#ports = ports;
 	}
 
-	/** The state as the next write of the file has it. Changed by `change` alone. */
-	get current(): Readonly<PersistedAppState> {
-		return this.#current;
+	/** What is kept besides the model, as the next write of the file has it. Changed by `change` alone. */
+	get current(): Readonly<BesidesModel> {
+		return this.#file.besides;
+	}
+
+	/** Which keys the Agents' snapshots name now, and which Agents are held for theirs. */
+	get snapshotKeys(): SnapshotKeysKept {
+		return this.#file.snapshotKeys();
 	}
 
 	/**
 	 * What the state keeps besides the model, changed: written with the next
 	 * save, whoever asks for it.
 	 */
-	change<Key extends BesidesModel>(
+	change<Key extends keyof BesidesModel>(
 		key: Key,
-		next: (was: PersistedAppState[Key]) => PersistedAppState[Key],
+		next: (was: BesidesModel[Key]) => BesidesModel[Key],
 	): void {
-		this.#current[key] = next(this.#current[key]);
+		this.#file.change(key, next);
 	}
 
 	/**
@@ -103,13 +91,13 @@ export class SavedState {
 	 * anything. A failure is said under `STATE_NOT_SAVED` with 「再試行」, which
 	 * writes the state as it is then (a whole file, written again).
 	 */
-	changeNow<Key extends BesidesModel>(
+	changeNow<Key extends keyof BesidesModel>(
 		key: Key,
-		next: (was: PersistedAppState[Key]) => PersistedAppState[Key],
+		next: (was: BesidesModel[Key]) => BesidesModel[Key],
 	): void {
-		const was = this.#current[key];
+		const was = this.current[key];
 		this.change(key, next);
-		if (this.#current[key] !== was) this.#said(this.write());
+		if (this.current[key] !== was) this.#said(this.write());
 	}
 
 	/** The model as it is now, saved: once the save in progress is over. */
@@ -143,11 +131,8 @@ export class SavedState {
 
 	async #takeModel(): Promise<void> {
 		noteMainActivity("state save");
-		this.#ports.beforeTaken();
-		const next = applySnapshot(this.#current, this.#ports.snapshot());
 		// A held Agent's record goes with its Workspace: said, once.
-		const dropped = droppedHeldAgents(this.#current, next);
-		this.#current = next;
+		const dropped = this.#file.take(this.#ports.snapshot());
 		if (dropped.length > 0) {
 			const text = droppedHeldNotice(dropped);
 			console.warn(`[devhub] ${text}`);
@@ -175,7 +160,7 @@ export class SavedState {
 		this.change("session_machines", (was) => [
 			...new Set([...was, ...workspaceMachines(this.#ports.model())]),
 		]);
-		await this.#ports.store.saveState(this.#current);
+		await this.#file.write();
 		// Saved: a save that failed before (`STATE_NOT_SAVED`) is over.
 		this.#ports.notices.resolve(STATE_NOT_SAVED);
 	}
@@ -211,8 +196,8 @@ export class SavedState {
 	 */
 	#reasonOf(error: unknown): string {
 		if (error instanceof StateError) {
-			return error.describe(this.#ports.store.path);
+			return error.describe(this.#file.path);
 		}
-		return `${this.#ports.store.path}: ${failureText(error)}`;
+		return `${this.#file.path}: ${failureText(error)}`;
 	}
 }

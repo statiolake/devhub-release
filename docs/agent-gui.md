@@ -149,7 +149,7 @@ profile's own arguments first and its own flags after them, so a
   agent](#any-acp-agent-antigravity) says what it maps to what.
 
 `main/agent/conversation/claude/argv.ts` and `codex/argv.ts` hold these
-(OpenCode's, Cursor's and an ACP agent's are in `hostCommand.ts`). The
+(OpenCode's is in `opencode/launch.ts`, Cursor's in `acp/cursor.ts`). The
 [sources](#sources) are where each flag and message comes from.
 
 ### While it starts
@@ -192,7 +192,8 @@ any other: any GUI Agent can be started from one. "Bare" only takes away:
 the model and effort are the profile's own (its `args`, else
 `[agents.<cli>]`), so put the lowest effort the question needs there
 (`--effort low`, `-c model_reasoning_effort=low`).
-(`main/agent/conversation/bare.ts` holds what follows.)
+(`main/agent/conversation/bare.ts`, and each CLI's own in `claude/bare.ts` and
+`codex/bare.ts`, hold what follows.)
 
 **A bare profile never runs an agent that works.** With no tools it has no
 `devhub` CLI, so a member could never report, a gate checker never read a
@@ -230,8 +231,8 @@ hidden = true
 
 The model and effort are honoured on a bare launch on both CLIs: Claude's
 bare flags come after the profile's own arguments (`claudeStructuredCommand`,
-so `--model` / `--effort` stand, and the Agent SDK backend reads them as
-`model` / `effort`, `sdkOptions.ts`); Codex's profile arguments go before
+so `--model` / `--effort` stand, on the API key too, where the argv is the
+same); Codex's profile arguments go before
 `app-server` (`appServerArgs`), and a bare `thread/start` names no model and
 no `model_reasoning_effort` override, so the server's `-m` / `-c` apply.
 With `--setting-sources ""` a Claude effort set only in the person's
@@ -248,15 +249,11 @@ nothing to trust). Then each CLI, through its public surface only:
       --tools "" --setting-sources "" --strict-mcp-config
       --disable-slash-commands --system-prompt "<the bare prompt>"
 
-  — the CLI's documented flags, and on the Agent SDK backend
-  (`docs/claude-billing.md`) the SDK's documented `query()` options they
-  map to (`sdkOptions.ts`): `tools: []` (no built-in tool),
-  `settingSources: []` (no user, project or local settings: no CLAUDE.md,
-  and no hooks, plugins or permissions from them), `strictMcpConfig: true`
-  with no `mcpServers` (no MCP server), `systemPrompt: "<the bare prompt>"`
-  (a custom string in place of the `claude_code` preset), and
-  `extraArgs: { "disable-slash-commands": null }` (no skills, no slash
-  commands; the SDK has no option of its own for that). `--bare` is still
+  — the CLI's documented flags, the same on the API key
+  (`docs/claude-billing.md`): no built-in tool, no user, project or local
+  settings (no CLAUDE.md, and no hooks, plugins or permissions from them),
+  no MCP server, the bare prompt in place of Claude Code's own system
+  prompt, and no skills or slash commands. `--bare` is still
   never used: it reads an API key only. The session is kept on disk as any
   other (it is what the Token Manager and `/resume` read).
 
@@ -283,7 +280,7 @@ form it asks for, and nothing else; there are no tools.
 `quick_text` step or the screener on a bare profile is its CLI's one-shot
 mode, one process per question (`docs/orchestrator.md`, "quick_text steps"),
 with the same taking-away as above
-(`oneShotArgs`, `bare.ts`): Claude's `-p --output-format json` after the
+(`oneShotArgs`, `bareOneShot.ts`): Claude's `-p --output-format json` after the
 profile's arguments and the bare flags; Codex's `exec --json -` after the
 profile's arguments, with `--ignore-user-config` (the person's
 `config.toml` is not read, so its MCP servers, hooks and instructions are
@@ -319,22 +316,11 @@ with its verbose output off and on.
 What DevHub starts, what it ships and which turns it starts itself, as
 facts; what the vendors say follows.
 
-- **The CLIs are yours.** On the CLI backend DevHub starts whatever the
-  profile's `command` names on your machine, unmodified. It does not ship
-  Codex, and the only Claude Code it ships is the Agent SDK's (next), which
-  the CLI backend never runs.
-- **The Agent SDK is bundled.** The packaged app carries the Claude Agent SDK
-  (`@anthropic-ai/claude-agent-sdk`, pinned in `apps/desktop/package.json`)
-  and the Claude Code executable the SDK ships for the platform
-  (`@anthropic-ai/claude-agent-sdk-<os>-<arch>`), copied as npm installs them
-  (`scripts/package-nightly.py`, `docs/bundled-binaries.md`). Its licence is
-  Anthropic's own, not an open-source one, and its `LICENSE.md` ships beside
-  it (`THIRD-PARTY-NOTICES.txt`). DevHub runs it only on the Agent SDK
-  backend, only with an API key the person gave it
-  (`docs/claude-billing.md`); with no key readable, that backend runs the
-  person's own `claude` instead (`sdkBridgeMain.ts`). The CLI backend does
-  not use the SDK: it speaks the CLI's stream-json with DevHub's own types,
-  written from the published shapes. Codex's protocol types are vendored
+- **The CLIs are yours.** DevHub starts whatever the
+  profile's `command` names on your machine, unmodified, on the
+  subscription and on an API key alike (`docs/claude-billing.md`). It ships
+  neither Claude Code nor Codex. It speaks the CLI's stream-json with
+  DevHub's own types, written from the published shapes. Codex's protocol types are vendored
   from openai/codex, which is Apache-2.0, with its licence and notice.
 - **No sign-in token is touched.** DevHub has no sign-in screen and never
   reads, stores or forwards a subscription's token. Claude signs in through
@@ -342,7 +328,8 @@ facts; what the vendors say follows.
   DevHub never uses the app-server's token-passing sign-in
   (`chatgptAuthTokens`). When a CLI is not signed in, DevHub opens a plain
   terminal to sign in there, which is no Agent (see below). An API key is different: one
-  the person stores in DevHub's secrets is handed to the SDK backend, or to a
+  the person stores in DevHub's secrets is handed to the person's own Claude
+  CLI as `ANTHROPIC_API_KEY` while the subscription is out, or to a
   profile's CLI by `secret_env` (`docs/claude-billing.md`).
 - **Most turns are typed by a person; some are started by DevHub.** A turn
   is what the person typed, or a template injection they set up, except
@@ -398,8 +385,7 @@ What the vendors say about this:
   `app-server` on a ChatGPT plan; the help-centre article on it could not be
   read. The risk is judged low, but that is a judgement, not a quote.
 
-Keep it that way: don't bundle or patch the CLIs the CLI backend runs,
-don't modify the SDK's Claude Code, don't add a sign-in or a token path to DevHub, and don't call
+Keep it that way: don't bundle or patch the CLIs DevHub runs, don't add a sign-in or a token path to DevHub, and don't call
 DevHub's features by the vendors' product names. When what DevHub ships or
 starts changes, change the list above with it.
 
@@ -451,6 +437,12 @@ account's. What one start differs by is its argument: the session it is on,
 whose secret files it reads, and, for the fork, that it moves nothing of the
 Agent's and runs outside its session.
 
+A Codex is told DevHub's own variables (`DEVHUB_*`, and the ssh ones where
+DevHub answers for ssh) once more, as `-c shell_environment_policy.set.…`
+(`codex/commandEnvironment.ts`): it hands its commands only what the person's
+`shell_environment_policy` inherits, and with `inherit = "core"` a `devhub` run
+there would not know its Agent. A person's `include_only` still has the last word.
+
 A CLI started again in place has the host's environment, which is the one
 the host was started in, so a start whose environment is another one is
 made in a host started in its place the same way (`hostStart.ts`): after a
@@ -469,9 +461,10 @@ taken off again as it is made. A terminal already open keeps the environment
 it started with.
 
 Every argv that picks a session is composed by one function, `withSession`
-(`sessionArgs.ts`): a launch that resumes, `/resume` and a rewind take
+(`sessionArgs.ts`, each CLI's words in its own folder): a launch that resumes, `/resume` and a rewind take
 out every argument already picking one (`--resume`, `-r`,
-`--continue`, `-c`, `--resume-session-at`, `--resume-drops-turn`, Codex's
+`--continue`, `-c`, `--resume-session-at`, `--resume-drops-turn`,
+`--fork-session`, `--session-id`, each with its value, Codex's
 `resume <id>` or `resume --last`) and put their own at the end. The CLI is
 never started on two sessions at once, and a rewind
 to the first message really starts a new session.
@@ -601,8 +594,9 @@ line says how many tasks the Agent has working in the background and names them,
 while anything is.
 Opened, the list takes the composer's whole width under that row, and gives
 each task the glyph a running tool call has, its title and its kind
-(シェル, サブエージェント, チームメイト, ワークフロー, or タスク for a kind only
-the CLI has a name for: `taskKind`, `BackgroundTasks.tsx`). A
+(シェル, サブエージェント, チームメイト, ワークフロー, クラウドのエージェント, or
+タスク for a kind DevHub has no word for: `RunningTaskKind`, `TASK_KINDS` in
+`BackgroundTasks.tsx`). A
 task whose call is known opens it, by one rule in a narrow pane and a wide
 one: a subagent (or teammate) fills the pane, with ← back to the
 conversation in its header; any other task's call is brought into view in
@@ -1482,7 +1476,17 @@ same header, mark and ←. What is its own follows from what it is:
   (`skills/changed` is not followed).
 - Read only routes approval requests to the user. Auto allows workspace
   writes and routes approval requests to Codex's automatic reviewer. Full
-  access disables the sandbox and approval requests.
+  access disables the sandbox and approval requests. A turn's sandbox policy
+  takes the place of the configured one whole, so a turn put on Auto is given
+  all of the person's `[sandbox_workspace_write]`: more folders, network, no
+  `/tmp`, no `$TMPDIR`. A thread that opened on workspace-write says it in its
+  opening's `sandbox`. For a Codex started on another sandbox DevHub asks one
+  of its own what the configuration comes to (`config/read`,
+  `codex/workspaceWrite.ts`) at each start; never the Agent's own, whose
+  answer, with an MCP server's keys in it, would be in the journal. Where
+  neither says (it did not answer, or DevHub was started again under a running
+  Agent), the Auto choice says that they are not used and that Restart session
+  reads them again.
 - Not drawn:
   - the whole-turn diff (each file change shows its own);
   - the thread list, archive, rename, queue, projects and environments;
@@ -2087,7 +2091,10 @@ nothing but data: images as the document's first element, every request but
 its own temporary file cancelled, no navigation and no window. Images are
 rasterised by the page at twice the slide's size (or the screen's ratio),
 checked to be PNGs by main, and written as the name chosen for one slide or
-`<name>-01.png`, `<name>-02.png`… beside it for several.
+`<name>-01.png`, `<name>-02.png`… beside it for several. The save dialog asks
+before it replaces the one name it was given; before any other file is
+written over, DevHub asks the same, saying how many are there, and refusing
+goes back to the dialog.
 
 **Loading.** Marp Core is its own chunk, loaded by the first deck.
 
@@ -2424,7 +2431,7 @@ How each CLI takes turns back:
   `opencode acp` starts again, runs `opencode serve` on loopback for a moment,
   with a password of its own (`OPENCODE_SERVER_PASSWORD`, never in an argv),
   forks the session there with `curl`, and stops it (`OPENCODE_FORK_SCRIPT`
-  in `hostCommand.ts`). Its first line says the new session
+  in `opencode/launch.ts`). Its first line says the new session
   (`devhub_forked`), and the adapter goes on with it by `session/resume`, so
   nothing is replayed twice. The session cut is left as it was, and stays in
   the picker. ACP names the replies of a live turn but not your message
@@ -2688,8 +2695,7 @@ asked on the fork's session.
 
 For Claude: that a fork made in the middle of a turn
 is taken, and what it sees of that turn; that its request reads the session's
-cache (`cache_read_input_tokens`); that the hook refuses every tool on the
-Agent SDK's backend too; that a refused call ends the run at `--max-turns`;
+cache (`cache_read_input_tokens`); that the hook refuses every tool; that a refused call ends the run at `--max-turns`;
 what the person's own hooks (`SessionStart`, `Stop`) do in it; that the CLI
 answers and exits with its stdin at an end. Each of these, going wrong, ends
 in a reason under the question.
@@ -2910,7 +2916,7 @@ sent, in one label per origin (`ORIGIN_NOTES`,
 `shell/conversation/UserView.tsx`).
 
 **Smart Buttons.** While a GUI Agent is idle (or done but for something it left
-running in the background), one row — the automatic actions' bolt, then a
+running in the background), one row — a grip, the automatic actions' bolt, then a
 pill per button — stands on its composer's top right edge: what
 the Workspace's repository says could be done next — commit, push, open a
 pull request, get a draft ready, address review comments, fix CI
@@ -2939,7 +2945,7 @@ overshoot, when it is pulled off; carried freely it is exactly under the
 pointer, and under Reduce Motion it never glides) and is dropped _anchored_: remembered as an edge and a distance along it, and
 measured from the composer every time it is drawn, so it rides up as the
 composer grows with a long prompt. Dropped anywhere else it is free:
-an offset from the pane's right and bottom edges. Main remembers the spot for every GUI Agent (`state.json`
+an offset from the pane's right and bottom edges, drawn standing on the composer and its panels while those reach over it. Main remembers the spot for every GUI Agent (`state.json`
 `smart_buttons.gui`:
 `{"anchored": "top" | "side", "along": px}` or `{"right": px, "bottom": px}`;
 absent is the default, anchored on the top edge), and a double-click between
@@ -3723,14 +3729,19 @@ restart of its CLI), the same for every kind of Agent, about two things:
   "could not be told" (not by the wording of the failure, which changes from
   one try to the next), so it asks again once it can be told, not at every
   failed lookup. Arguments, env values and
-  headers are part of the identity, but every header value and every env
-  value or argument that looks like a secret (by its name, `…KEY`, `…TOKEN`,
-  or its shape, a long token or a known key prefix; an argument after a
-  secret-named flag, or written `NAME=value` as `docker run -e` takes it, or
-  `Name: value` as a `--header` takes it) is kept only as a hash
-  salted with a value of `folder-trust.json`'s own, and shown as `‹hidden›`:
-  never in the question, the file or a log. A `${VAR}` reference is kept as
-  written. A server is remembered only together with the trust of its
+  headers are part of the identity, but what may be a secret is neither shown
+  nor stored. One rule says what that is, for the question, Settings, the file,
+  a notice and a log alike (`model/secretShapes.ts`): every header value; what
+  a name of a secret is given (a variable, a flag, a header, a field: `…KEY`,
+  `…TOKEN`); and what is shaped as one (a long token, a known key prefix). It is
+  kept only as a hash salted with a value of `folder-trust.json`'s own, and
+  shown as `‹hidden›`; an address, a command or a longer text is shown with
+  `[redacted]` in the secret's place. A `${VAR}` reference is kept as written,
+  and the default in one is a value like any other: shown or masked as the same
+  value would be alone. What makes a server the same one is its values, not how
+  much of them is shown, so a value that comes to count as a secret later is
+  masked where it is stored (as DevHub next starts) and asks nobody again.
+  A server is remembered only together with the trust of its
   repository or folder.
 
 ### Folders above
@@ -3782,7 +3793,7 @@ this machine; `~/.devhub` and `~/.devhub-server` on every machine).
   Codex what its configuration comes to (`config/read`,
   `codex/workspaceWrite.ts`), once before the question, without the project's
   own, and once the folder is trusted with it. So a turn put on Auto there has
-  them as well, where elsewhere choosing Auto leaves them out. Tried on codex
+  them as well, as one elsewhere does by its sandbox policy. Tried on codex
   0.180.0 on Linux, with a server in the model's place: the folder is written in
   and those are not, through a link too, and after a turn on another mode. On
   macOS it is by its public code. Full Access has no sandbox, there or anywhere.
@@ -3900,8 +3911,7 @@ on the CLI:
   own settings. `--mcp-config` with `--strict-mcp-config` was not used: it
   drops the person's own user and local servers too. A profile whose
   `--settings` is a file cannot be started without some servers (the file is
-  not DevHub's to rewrite), so for it every server is required. The SDK
-  backend takes the same `--settings` (`sdkOptions.ts`).
+  not DevHub's to rewrite), so for it every server is required.
 - **Codex**: `-c 'projects={"<repository top>"={trust_level="trusted"}}'`
   (what marking the project in its config does, keyed by the repository's
   top as Codex keys it, and Codex then loads the top's `.codex/config.toml`
@@ -4444,15 +4454,26 @@ documented word, read by its adapter onto the turn's end
 - **Codex**: the turn failed with `codexErrorInfo` `usageLimitExceeded`,
   which names no reset.
 
+A limit is a plan's, never an API key's own, whose lifting DevHub does not
+wait for: the turn then failed, with the provider's words. The writer every
+adapter draws by holds to it (`TranscriptWriter.turnEnd`), by what each CLI
+says it runs on: Claude's `apiKeySource`, and Codex's `account/read`, for
+Codex says `usageLimitExceeded` of a key out of quota too. ACP does not say
+what an agent runs on: its limits are read from words only a plan's has.
+
 Where the CLI said none of the stop itself, the reset is that of a window it
 reports as used up (100%) and not reset by then (`limitReset`), one reported
 after the turn ended included. That is read once for a stop, as the window
-says another once it has reset, and is what the Agent's reading gives the
-accounts and the billing. Else the reset is that of a window the CLI's usage
-readout has used up, or the time its words name (_try again at 5:18 AM_, _in 2
-hours_): the reading a task's member is gone on with by too (`limitResetAt`).
-Words count from when DevHub saw the turn end, so they say nothing of a turn it
-only read back after a restart; the CLI's own time, come later, replaces them.
+says another once it has reset. Else the reset is the time its words name (_try
+again at 5:18 AM_, _in 2 hours_, `limitResetAt`). Words count from when DevHub
+saw the turn end, so what they came to is kept with what was decided of the
+stop; of a turn it only read back after a restart they say nothing. The CLI's
+own time, come later, replaces them.
+
+When the limit resets, and whether it is over, is known in this one place
+(`LimitResumer.limit`). It is in the Agent's reading (`AgentLimitStop`), said
+once more when the limit is over, and the accounts, the billing and the
+Orchestrator go by that.
 
 A turn the person stopped is never a limit. While such a turn's end is the
 last thing in the conversation — nothing running, written, held or asked
@@ -4477,9 +4498,12 @@ does for one whose reset had already passed when DevHub read it; 「閉じる」
 either away. A write that fails is said on the line, as an error, and is not
 tried again.
 
-A task's member goes on when the Orchestrator has a place for it, not by the
-clock (`LimitResumer.whenTold`), and its line says so
-([orchestrator.md](orchestrator.md), "Usage limits").
+A member of an open task goes on when the Orchestrator has a place for it, not
+by the clock (`LimitOthers.orchestrators`), and its line says so
+([orchestrator.md](orchestrator.md), "Usage limits"). Main says who they are
+whenever it changes; nothing is decided for a stop. Once its task is closed the
+line goes and the clock has it: at the reset, or, where that has passed, not by
+itself, and the line says so.
 
 An Agent moved to another account or to the API stands at a limit that is not
 the new one's (`RestartOptions.limitLifted`): the same message goes at once

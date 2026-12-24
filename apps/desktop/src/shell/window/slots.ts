@@ -11,34 +11,40 @@
  */
 
 import { KeyedListeners } from "../../model/listeners";
-import type { PageKind } from "../../model/pageKinds";
+import type { WorkspaceId } from "../../model/ids";
+import { pageKey, type PageKind } from "../../model/pageKinds";
 
 /** A slot came (an element) or went (undefined). */
 export type SlotListener = (
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   page: string,
   element: HTMLElement | undefined,
 ) => void;
 
-const placed = new Map<string, HTMLElement>();
+const placed = new Map<
+  string,
+  {
+    readonly workspaceId: WorkspaceId;
+    readonly of: PageKind;
+    readonly page: string;
+    readonly element: HTMLElement;
+  }
+>();
 const listeners = new KeyedListeners<PageKind, SlotListener>();
-
-const keyOf = (workspaceId: string, of: PageKind, page: string) =>
-  `${workspaceId}\u0000${of}\u0000${page}`;
 
 /** A page's slot was drawn (`element`) or went (null). */
 export function paneSlot(
-  workspaceId: string,
+  workspaceId: WorkspaceId,
   of: PageKind,
   page: string,
   element: HTMLElement | null,
 ): void {
-  const key = keyOf(workspaceId, of, page);
+  const key = pageKey(workspaceId, of, page);
   if (element === null) {
     if (!placed.delete(key)) return;
   } else {
-    if (placed.get(key) === element) return;
-    placed.set(key, element);
+    if (placed.get(key)?.element === element) return;
+    placed.set(key, { workspaceId, of, page, element });
   }
   listeners.tell(of, workspaceId, page, element ?? undefined);
 }
@@ -49,11 +55,7 @@ export function paneSlot(
  */
 export function watchSlots(of: PageKind, listener: SlotListener): () => void {
   const off = listeners.add(of, listener);
-  const prefix = `\u0000${of}\u0000`;
-  for (const [key, element] of placed) {
-    const at = key.indexOf(prefix);
-    if (at < 0) continue;
-    listener(key.slice(0, at), key.slice(at + prefix.length), element);
-  }
+  for (const one of placed.values())
+    if (one.of === of) listener(one.workspaceId, one.page, one.element);
   return off;
 }

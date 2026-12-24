@@ -34,11 +34,16 @@ import {
   maskPlaintext,
   PLAINTEXT_KEPT,
 } from "./profileSecrets.js";
-import { itemAt } from "./keptEntries.js";
 import { refusedKeysIn, refusal, byKind } from "./retiredKeys.js";
 import { contentLines } from "./settingsDiff.js";
 import { isTable, renderValue, type TomlValue } from "./tomlValue.js";
-import { samePath, spelled, type TomlPath, type TomlStep } from "./tomlPath.js";
+import {
+  itemAt,
+  samePath,
+  spelled,
+  type TomlPath,
+  type TomlStep,
+} from "./tomlPath.js";
 
 /**
  * What a document says, read entry by entry: the settings from every entry

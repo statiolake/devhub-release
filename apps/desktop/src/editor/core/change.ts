@@ -5,7 +5,8 @@
  *
  * A cursor is placed (`ChangeContext.placeCursor`) at a position in the
  * coordinates before the change, which is mapped through it; or on a line
- * at a curswant x, resolved through the view once the text is there; or by
+ * at a curswant x, resolved through the view once the text is there, or at
+ * its first non-blank; or by
  * a function of the text after (`AfterEdits`). A cursor nobody placed is
  * mapped through the edits.
  */
@@ -22,7 +23,8 @@ import type {
   Range,
   TextEdit,
 } from "./types";
-import { order, placesOf } from "./types";
+import { firstNonBlankOf } from "./targets";
+import { isVisual, order, placesOf } from "./types";
 
 /** A curswant not known until the view has the text after (resolved by `resolveWantX`). */
 export const UNRESOLVED = Number.NaN;
@@ -168,9 +170,15 @@ export class Change {
           ? placement(after)
           : mapPlace(placement, edits);
       if ("x" in place) {
-        atX.push({ index, x: place.x });
-        const head = { lineNumber: place.lineNumber, column: 1 };
-        return { head, anchor: head, wantX: place.x };
+        const { lineNumber, x } = place;
+        if (x !== "nonBlank") {
+          atX.push({ index, x });
+          const head = { lineNumber, column: 1 };
+          return { head, anchor: head, wantX: x };
+        }
+        const lines = this.buffer.getLineCount();
+        const head = firstNonBlankOf(this.buffer, Math.min(lineNumber, lines));
+        return { head, anchor: head, wantX: UNRESOLVED as number | "eol" };
       }
       if ("head" in place) {
         return {
@@ -205,8 +213,7 @@ export class Change {
     // Clamp each cursor by the caret rule, then merge: a cursor that is not
     // merged keeps its object, so its at-x placement is found again.
     const xOf = new Map<object, number | "eol">();
-    const visual =
-      mode === "visual" || mode === "visualLine" || mode === "visualBlock";
+    const visual = isVisual(mode);
     const cursors = set.cursors.map((c, i) => {
       const head = clampPos(this.buffer, c.head, mode);
       const cursor = {

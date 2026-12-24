@@ -38,7 +38,7 @@ import type {
   SettingScope,
 } from "../../../../model/settingLayers";
 import type { ExContext, OptionValue } from "../../context";
-import { DEADLINE_MS } from "../../pending";
+import { DEADLINE_MS, askLater } from "../../pending";
 import { defineEx, type ExEntry } from "../../registry";
 
 /** The five commands' declarations over the settings this page has (DevHub's and the extensions'). */
@@ -92,9 +92,8 @@ function run(name: SettingCommand, ctx: ExContext, args: string): void {
     // `:set` writes the global value; `:setlanguage` the language's.
     const written = name === "setlanguage" ? "language" : "global";
     const file = settingFile(info.key);
-    const settled = ctx.options.persist(info.key, value, written);
     ctx.awaitResult(
-      { server: "DevHub", what: file, settled, cancel: () => {} },
+      askLater(file, () => ctx.options.persist(info.key, value, written)),
       (after) => {
         after.message(`${said(info, after)}: ${file} に書きました`);
       },

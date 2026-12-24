@@ -20,7 +20,7 @@
  * Pure.
  */
 
-import { PASS_GAP_MAX_MS } from "./passTimes.js";
+import { passedOn } from "./passTimes.js";
 import { clockTime } from "./clockTime.js";
 import type { Reason, ReasonReader } from "./refusal.js";
 
@@ -227,7 +227,7 @@ export function stillFailing(
   now: number,
 ): FailedAct | undefined {
   return failed !== undefined &&
-    (needsPerson(failed) || now < failed.next + PASS_GAP_MAX_MS)
+    (needsPerson(failed) || passedOn(failed.next, now))
     ? failed
     : undefined;
 }

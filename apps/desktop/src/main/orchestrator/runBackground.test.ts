@@ -1,5 +1,6 @@
 /** The members' runs (`runBackground.ts`): what one that waits holds. */
 
+import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { MemberRuns } from "./runBackground.js";
@@ -29,7 +30,7 @@ describe("the Workspace a start was prepared in", () => {
 		const { limit, runs } = world();
 		const start = Promise.withResolvers<boolean>();
 		runs.accept(taskId(1), "issue-assign", () => start.promise, "start", {
-			workspace: "ws",
+			workspace: aWorkspaceId("ws"),
 		});
 		expect(runs.queued(taskId(1))).toBe(true);
 		expect([...runs.startsIn()]).toEqual([["ws", 1]]);
@@ -46,7 +47,7 @@ describe("the Workspace a start was prepared in", () => {
 	it("is held no longer once its task has ended", () => {
 		const { open, runs } = world();
 		runs.accept(taskId(1), "agent-new", () => Promise.resolve(true), "start", {
-			workspace: "ws",
+			workspace: aWorkspaceId("ws"),
 		});
 		open.delete(1);
 		expect([...runs.startsIn()]).toEqual([]);

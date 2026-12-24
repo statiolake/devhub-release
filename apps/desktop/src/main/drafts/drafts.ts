@@ -46,8 +46,9 @@
 import type { SessionId } from "../../model/ids.js";
 import type { EscalationId } from "../../model/orchestrationIds.js";
 import type { FileSaid } from "../storage/fileSaid.js";
+import { namingFile } from "../storage/namedFiles.js";
 import { existsSync } from "node:fs";
-import { isLeftAsItIs, removeFile } from "../../model/atomicFile.js";
+import { removeFile } from "../../model/atomicFile.js";
 import { join } from "node:path";
 import {
 	pendingId,
@@ -81,6 +82,7 @@ import {
 	keptPicture,
 	type KeptPicture,
 } from "./draftPictures.js";
+import { eachFieldsOwn } from "./oldRequestDrafts.js";
 
 /** The drafts, and the folder of the pictures attached to them (`docs/state-files.md`). */
 export const UNSENT_FILE = "unsent.json";
@@ -145,6 +147,7 @@ const together = (all: readonly Held[]): Held => ({
 const UNSENT: AgentRecordsKind<Recorded> = {
 	key: "words",
 	lost: "送っていない下書きは空から始めます",
+	before: eachFieldsOwn,
 	decode: (words, key) => {
 		read(key);
 		if (typeof words !== "object" || words === null) return textOf(words, key);
@@ -270,8 +273,8 @@ export class Drafts {
 		string,
 		{ readonly field: string; readonly had: string }
 	>();
-	/** The requests answered in this run, by `requestKey`: what is said of one after is late. */
-	readonly #answered = new Set<string>();
+	/** By Agent whose conversation is read, the requests open in it (`asks`). */
+	readonly #asked = new Map<string, ReadonlySet<string>>();
 	/** The messages of this run that their conversations hold or held: said again by a phone, they are no draft. */
 	readonly #kept = new Set<PendingId>();
 	#changed: (of: DraftFor) => void = () => undefined;
@@ -300,6 +303,7 @@ export class Drafts {
 		this.#records = records;
 		this.#pictures = pictures;
 		this.#owners = owners;
+		pictures.setAside(this.#all());
 		this.#sweep();
 	}
 
@@ -346,7 +350,7 @@ export class Drafts {
 				records,
 				new DraftPictures(
 					join(folder, UNSENT_PICTURES),
-					!isLeftAsItIs(join(folder, UNSENT_FILE)),
+					namingFile(join(folder, UNSENT_FILE), refused),
 				),
 				owners,
 			),
@@ -430,7 +434,7 @@ export class Drafts {
 		return new Set(
 			this.#records.agents().flatMap((key) => {
 				const of = read(key);
-				return "agentId" in of && of.kind !== "request" ? [of.agentId] : [];
+				return "agentId" in of && !("request" in of) ? [of.agentId] : [];
 			}),
 		);
 	}
@@ -506,14 +510,30 @@ export class Drafts {
 		this.#begun.delete(key);
 	}
 
-	/** The Agent's request was answered: what was written for it went with the answer. */
-	answered(agentId: string, request: string): void {
-		this.#answered.add(requestKey(agentId, request));
-		for (const part of ["answers", "choice"] as const)
-			this.#records.set(
-				draftKey({ kind: "request", agentId, request, part }),
-				undefined,
-			);
+	/**
+	 * The requests open in the Agent's conversation are `open` now; undefined:
+	 * it is not read, or is being read again, which says nothing of them. What
+	 * was written for another ends: it was answered, here or elsewhere, or
+	 * withdrawn.
+	 */
+	asks(agentId: string, open: readonly string[] | undefined): void {
+		if (open === undefined) {
+			this.#asked.delete(agentId);
+			return;
+		}
+		this.#asked.set(agentId, new Set(open));
+		for (const key of this.#records.agents()) {
+			const of = read(key);
+			if ("agentId" in of && of.agentId === agentId && this.#requestOver(of))
+				this.#end(key);
+		}
+	}
+
+	/** It is for a request that is open no more: what is said of it is late. */
+	#requestOver(of: DraftFor): boolean {
+		return (
+			"request" in of && this.#asked.get(of.agentId)?.has(of.request) === false
+		);
 	}
 
 	/** The draft, without the words of a message on its way; empty: none. */
@@ -655,6 +675,7 @@ export class Drafts {
 				);
 			return true;
 		}
+		if (this.#requestOver(of)) return true;
 		const held = this.get(of);
 		// What began from the draft a message left began from what it left of it.
 		const left = this.#left.get(draftKey(of));
@@ -665,11 +686,6 @@ export class Drafts {
 			(left?.from !== from || left.words !== held)
 		)
 			return false;
-		if (
-			of.kind === "request" &&
-			this.#answered.has(requestKey(of.agentId, of.request))
-		)
-			return true;
 		const key = draftKey(of);
 		this.#setFields(key, { ...this.#fieldsOf(key), words: text });
 		if (held !== text) this.#changed(of);
@@ -684,12 +700,7 @@ export class Drafts {
 	 */
 	async begin(of: DraftFor, field: string, words: string): Promise<string> {
 		const its = there(this.#owners).has(draftKey(of)) ? of : this.#closedAs(of);
-		if (
-			its === undefined ||
-			(its.kind === "request" &&
-				this.#answered.has(requestKey(its.agentId, its.request)))
-		)
-			return "";
+		if (its === undefined || this.#requestOver(its)) return "";
 		const key = draftKey(its);
 		const leaving = this.#leaving.get(key);
 		if (leaving === undefined || this.#begun.get(key)?.field === field) {
@@ -772,7 +783,9 @@ export class Drafts {
 	kept(of: DraftFor, id: PendingId): void {
 		this.#kept.add(id);
 		const left = this.#leave(draftKey(of), id, (fields) => fields);
-		if (left === undefined || left.pictures.length === 0) return;
+		if (left === undefined) return;
+		this.#changed(of);
+		if (left.pictures.length === 0) return;
 		this.#sweep();
 		this.#picturesWent(of);
 	}
@@ -824,7 +837,7 @@ export class Drafts {
 		}
 		const part = draftPartOf(of);
 		// A request ends with the program that asked it.
-		if (part === undefined || part.kind === "request" || !("agentId" in of))
+		if (part === undefined || "request" in part || !("agentId" in of))
 			return undefined;
 		const session =
 			this.#owners.sessionOf(of.agentId) ?? this.#sessions.get(of.agentId);
@@ -869,6 +882,9 @@ export class Drafts {
 				this.reopened(agentId, session);
 			}
 		this.#records.prune();
+		const agents = this.#owners.agents();
+		for (const agentId of this.#asked.keys())
+			if (!agents.has(agentId)) this.#asked.delete(agentId);
 		const closed = this.#records
 			.agents()
 			.filter((key) => read(key).kind.startsWith("closed"));
@@ -877,6 +893,3 @@ export class Drafts {
 		this.#sweep();
 	}
 }
-
-const requestKey = (agentId: string, request: string): string =>
-	JSON.stringify([agentId, request]);

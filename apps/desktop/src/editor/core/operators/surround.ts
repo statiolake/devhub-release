@@ -47,21 +47,21 @@ import type {
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
 import {
   type ActionMode,
-  type CharCount,
   type TextObjectSpec,
   defineAction,
   defineOperator,
   defineState,
 } from "../registry";
+import type { CharCount } from "../parser";
 import { angle, brace, bracket, paren } from "../textObjects/bracket";
 import { paragraph } from "../textObjects/paragraph";
 import { backtick, doubleQuote, singleQuote } from "../textObjects/quote";
 import { sentenceObject } from "../textObjects/sentence";
 import { tag } from "../textObjects/tag";
 import { bigWord, word } from "../textObjects/word";
-import { comparePos, range } from "../types";
-import { indentOf } from "../text";
-import { firstNonBlankOf } from "../targets";
+import { comparePos, range, isEmptyRange } from "../types";
+import { indentOf, isBlankLine } from "../text";
+import { endOf, firstNonBlankOf, startOf } from "../targets";
 
 // ---- the characters ---------------------------------------------------------------
 
@@ -135,7 +135,24 @@ interface Delimiters {
   readonly extraspace: string;
 }
 
-const PAIRS = "b()B{}r[]a<>";
+/** A pair of brackets: its two sides, the letter that names it too, and its text object. */
+interface Pair {
+  readonly open: string;
+  readonly close: string;
+  readonly letter: string;
+  readonly object: TextObjectSpec;
+}
+
+const PAIRS: readonly Pair[] = [
+  { open: "(", close: ")", letter: "b", object: paren },
+  { open: "{", close: "}", letter: "B", object: brace },
+  { open: "[", close: "]", letter: "r", object: bracket },
+  { open: "<", close: ">", letter: "a", object: angle },
+];
+
+function pairOf(c: string): Pair | undefined {
+  return PAIRS.find((p) => c === p.open || c === p.close || c === p.letter);
+}
 
 /** The pair a replacement puts around (`removed`: the pair `cs` took away, for a tag's attributes). */
 function delimiters(r: Replacement, removed: string): Delimiters | undefined {
@@ -162,11 +179,10 @@ function delimiters(r: Replacement, removed: string): Delimiters | undefined {
     return plain(`<${t}${attributes}>`, `</${t.replace(/ [\s\S]*$/u, "")}>`);
   }
   if (c === "l" || c === "\\" || c === "f" || c === "F") return undefined;
-  const i = PAIRS.indexOf(c);
-  if (i >= 0) {
-    const blank = i % 3 === 1 ? " " : "";
-    const base = i - (i % 3);
-    return plain(PAIRS[base + 1] + blank, blank + PAIRS[base + 2]);
+  const pair = pairOf(c);
+  if (pair) {
+    const blank = c === pair.open ? " " : "";
+    return plain(pair.open + blank, blank + pair.close);
   }
   if (/^[A-Za-z]$/u.test(c)) return plain("", "");
   return plain(c, c);
@@ -329,7 +345,7 @@ function lineText(ctx: ChangeContext, start: number, last: number): TypedRange {
   const lastText = buffer.getLineContent(last);
   const firstNonBlank = indentOf(startText).length;
   const lastNonBlank = lastText.replace(/[ \t]+$/u, "").length;
-  if (startText.trim() === "" && last === start) {
+  if (isBlankLine(startText) && last === start) {
     return {
       type: "char",
       range: wholeLines(ctx.buffer, start, start),
@@ -448,20 +464,7 @@ function charBounds(
   ctx: ChangeContext,
   r: TypedRange | undefined,
 ): { start: Pos; end: Pos } | undefined {
-  if (!r) return undefined;
-  if (r.type === "char") {
-    return {
-      start: pos(r.range.startLineNumber, r.range.startColumn),
-      end: pos(r.range.endLineNumber, r.range.endColumn),
-    };
-  }
-  if (r.type === "line") {
-    return {
-      start: pos(r.startLine, 1),
-      end: pos(r.endLine, ctx.buffer.getLineMaxColumn(r.endLine)),
-    };
-  }
-  return undefined;
+  return r && { start: startOf(r), end: endOf(ctx.buffer, r) };
 }
 
 /** The C comment (`/* … *\/`) the cursor is in or on, within 1000 lines. */
@@ -506,18 +509,6 @@ function commentAround(
   return undefined;
 }
 
-const BRACKETS: Readonly<Record<string, TextObjectSpec>> = {
-  "(": paren,
-  ")": paren,
-  b: paren,
-  "{": brace,
-  "}": brace,
-  B: brace,
-  "[": bracket,
-  "]": bracket,
-  "<": angle,
-  ">": angle,
-};
 const QUOTES: Readonly<Record<string, TextObjectSpec>> = {
   '"': doubleQuote,
   "'": singleQuote,
@@ -546,8 +537,7 @@ function targetOf(chars: readonly string[]): Target {
   if (digits) s = s.slice(digits[0].length);
   const blank = s.startsWith(" ");
   if (blank) s = s.slice(1);
-  const char = s === "a" ? ">" : s === "r" ? "]" : s;
-  return { char, count, blank, length };
+  return { char: s, count, blank, length };
 }
 
 /** The pair `target` names around `cursor` (the `n`-th out), the text object of `w W s p`, or none. */
@@ -558,6 +548,7 @@ function findPair(
   n: number,
 ): Found | { readonly object: TypedRange } | undefined {
   const t = target.char;
+  const pair = pairOf(t);
   const cur = cursor.head;
   const buffer = ctx.buffer;
   const textOf = (a: Pos, b: Pos) => buffer.getValueInRange(range(a, b));
@@ -591,14 +582,11 @@ function findPair(
   } else if (t === "t") {
     outer = charBounds(ctx, object(ctx, tag, cursor, n, "around"));
     inner = charBounds(ctx, object(ctx, tag, cursor, n, "inner"));
-  } else if (BRACKETS[t]) {
-    const o = charBounds(ctx, object(ctx, BRACKETS[t], cursor, n, "around"));
-    const i = object(ctx, BRACKETS[t], cursor, n, "inner");
+  } else if (pair) {
+    const o = charBounds(ctx, object(ctx, pair.object, cursor, n, "around"));
+    const i = object(ctx, pair.object, cursor, n, "inner");
     // Vim's i( is empty for `()` and for `{` + line break + `}`: left alone.
-    const empty =
-      i?.type === "char" &&
-      i.range.startLineNumber === i.range.endLineNumber &&
-      i.range.startColumn === i.range.endColumn;
+    const empty = i?.type === "char" && isEmptyRange(i.range);
     if (o && i && !empty) {
       outer = o;
       inner = {
@@ -629,7 +617,7 @@ function findPair(
   if (!outer || !inner) return undefined;
   keeper ??= textOf(inner.start, inner.end);
   if (keeper === "") return undefined;
-  if (target.blank || "[({<".includes(t))
+  if (target.blank || t === pair?.open)
     keeper = keeper.replace(/^[ \t]+/u, "").replace(/[ \t]+$/u, "");
   const removed =
     t === "/"
@@ -701,7 +689,7 @@ export const deleteSurround = defineAction({
           .getLineContent(end.lineNumber)
           .slice(end.column - 1);
         if (text.startsWith("\n")) {
-          if (head.trim() === "") {
+          if (isBlankLine(head)) {
             start = pos(start.lineNumber, 1);
             text = text.slice(1);
           } else {
@@ -711,7 +699,7 @@ export const deleteSurround = defineAction({
             );
           }
         }
-        if (/\n[ \t]*$/u.test(text) && tail.trim() === "") {
+        if (/\n[ \t]*$/u.test(text) && isBlankLine(tail)) {
           text = text.replace(/\n[ \t]*$/u, "");
           end = pos(
             end.lineNumber,

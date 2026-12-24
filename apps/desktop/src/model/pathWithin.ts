@@ -2,7 +2,7 @@
  * Whether a path is in a folder: the one rule, for every process. Pure text,
  * by whole segments (`/a/bc` is not in `/a/b`), case and all.
  *
- * Both are as `realpath` or a listing gives them: no `.` or `..`, no slash at
+ * Paths are as `realpath` or a listing gives them: no `.` or `..`, no slash at
  * the end. Nothing is settled here, because a `..` that crosses a symlink is
  * the file system's to say, and a boundary that guesses lets something in. A
  * folder that may have been written with a slash at its end is given through
@@ -21,6 +21,17 @@ export function pathBelow(path: string, folder: string): string | undefined {
 /** Whether `path` is `folder` or in it. */
 export function isWithin(path: string, folder: string): boolean {
   return pathBelow(path, folder) !== undefined;
+}
+
+/** Where `path` is once `from` was moved to `to`: `undefined` when it was neither `from` nor in it. */
+export function pathMoved(
+  path: string,
+  from: string,
+  to: string,
+): string | undefined {
+  const below = pathBelow(path, from);
+  if (below === undefined) return undefined;
+  return below === "" ? to : `${to}/${below}`;
 }
 
 /**

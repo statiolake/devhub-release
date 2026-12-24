@@ -1,18 +1,43 @@
 /*
- * 「DevHub を起動中…」, on the ground of the window's document from its first
- * frame until there is a snapshot to draw, when `AppShell` takes it away. It is in
- * `index.html`, so it needs nothing of the page to be said. It is held back
- * for three times any other wait, by the animation's delay as `.mac-wait` is:
- * an ordinary start is about that long, and would flash the words.
+ * DevHub's mark, and under it 「DevHub を起動中…」, on the ground of the
+ * window's document from its first frame until there is a snapshot to draw,
+ * when `AppShell` takes them away. They are in `index.html`, so they need
+ * nothing of the page to be drawn. The mark comes at once and its core
+ * breathes while DevHub starts; the words are held back for three times any
+ * other wait, by the animation's delay as `.mac-wait` is: an ordinary start is
+ * about that long, and would flash them.
  */
 #starting {
   position: fixed;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin: 0;
+  gap: var(--space-4);
   pointer-events: none;
+}
+
+#starting svg {
+  width: 64px;
+  height: 64px;
+  animation: starting-said var(--motion-slower) var(--ease-standard) both;
+}
+
+.starting-shell {
+  fill: var(--tertiary);
+}
+
+.starting-core {
+  fill: var(--accent);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: starting-breathe calc(1.6s * var(--motion-travel))
+    var(--ease-standard) infinite;
+}
+
+#starting p {
+  margin: 0;
   font-size: var(--text-small);
   color: var(--secondary);
   animation: starting-said var(--motion-fast) var(--ease-standard) both;
@@ -22,5 +47,12 @@
 @keyframes starting-said {
   from {
     opacity: 0;
+  }
+}
+
+@keyframes starting-breathe {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
   }
 }

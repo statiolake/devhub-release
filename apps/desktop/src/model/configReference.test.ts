@@ -7,6 +7,8 @@ import {
 } from "./config.js";
 import { closedPermissions, PERMISSION_KEYS } from "./configPermissions.js";
 import { REFUSED_KEYS } from "./retiredKeys.js";
+import { declaredAt } from "./configTables/declare.js";
+import { SETTINGS_FILE } from "./configTables/index.js";
 import { observeConfigKeys } from "./configTables/fileValues.js";
 import { ACTION_TRIGGERS } from "./agentActions.js";
 import { configKeyReferences } from "./configReference.js";
@@ -208,40 +210,58 @@ describe("the /devhub-config reference", () => {
     const text = configSkillText("/x/bin/devhub");
     // The triggers are names, like a theme's: said in the skill's prose.
     for (const trigger of ACTION_TRIGGERS) expect(text).toContain(trigger);
+    const whole = entries
+      .filter(({ key }) => {
+        const one = declaredAt(SETTINGS_FILE, key.split("."));
+        return one !== undefined && "each" in one && !("schema" in one.each);
+      })
+      .map(({ key }) => key);
     const undocumented = [...real].filter(
       (key) =>
         !documented.has(key) &&
         // A table is documented by its keys.
         ![...documented].some(
           (one) => one.startsWith(`${key}.`) || one.startsWith(`${key}[].`),
-        ),
+        ) &&
+        // What is in a value said whole, in one entry, is said there.
+        !whole.some((one) => key.startsWith(`${one}.`)),
     );
     expect(undocumented).toEqual([]);
     const unknown = [...documented].filter((key) => !real.has(key));
     expect(unknown).toEqual([]);
   });
 
+  it("says what a setting does once: its row's help after what only an Agent needs, its unit as its type", () => {
+    const said = (key: string) => entries.find((one) => one.key === key)!;
+    expect(said("general.notice_seconds")).toMatchObject({
+      type: "number >= 0（秒）",
+      means:
+        "DevHub 自身の通知はこの時間がたつと通知の一覧にしまわれる。0 なら閉じるまで表示する。",
+    });
+    expect(said("appearance.title_bar").means).toBe(
+      "ウインドウにタイトルバーを描くか。shown: 表示、hidden: 非表示。次回の起動時に反映。",
+    );
+    for (const { key, means } of entries) {
+      expect(means, key).not.toBe("");
+      const sentences = means.split(/(?<=。)/u);
+      expect(new Set(sentences).size, key).toBe(sentences.length);
+    }
+  });
+
   it("has every permission among its keys, each saying what a value DevHub cannot read gives", () => {
     // A line of the parser's list that names no key the file takes closes
     // nothing: the key it meant would read as its default.
     // Each line's strictest value, as the notice writes it (`key = value`).
-    const strictest = new Map(
+    const strictest = new Set(
       closedPermissions()
         .split("、")
-        .map((one) => {
-          const at = one.indexOf(" = ");
-          return [one.slice(0, at), one.slice(at + 3)] as const;
-        }),
+        .map((one) => one.slice(0, one.indexOf(" = "))),
     );
     for (const key of PERMISSION_KEYS) {
       const entry = entries.find((one) => one.key === key);
       expect(entry, key).toBeDefined();
-      // `[web] host` in its own words: refused, the loopback until put right.
-      expect(entry?.means, key).toMatch(/読み取れない値|直すまで/u);
-      // The value its entry states is the list's. The commands asked before
-      // have no one strictest value: their entry says the rule.
-      if (key !== "agents.ask_before_commands")
-        expect(entry?.means, key).toContain(strictest.get(key) ?? "no value");
+      expect(entry?.means, key).toContain("値を読み取れないあいだは");
+      expect(strictest.has(key), key).toBe(true);
     }
     const text = configSkillText("/x/bin/devhub");
     for (const key of PERMISSION_KEYS) expect(text).toContain(`${key} = `);

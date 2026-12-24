@@ -7,13 +7,14 @@
 import { isRecord } from "./record.js";
 import {
   AGENT_PROFILE_KINDS,
+  programOf,
   GUI_AGENT_KINDS,
   type AgentProfile,
 } from "./agentProfile.js";
 import { readLayout } from "./layoutRead.js";
 import { devhubRef, isSecretName, DEFAULT_NAMESPACE } from "./secretRef.js";
 import { recordsOf } from "./stateReading.js";
-import { normalizePathString } from "./stateRecord.js";
+import { locationKey } from "./location.js";
 import { terminalZoomFromOffset } from "./terminalZoom.js";
 
 /**
@@ -86,11 +87,13 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
 
   const hostKey = (record: Record<string, unknown>): string | undefined => {
     const location = record["location"];
-    const host =
-      isRecord(location) && location["kind"] === "ssh" ? location["host"] : "";
     const path = record["canonical_path"];
-    return typeof host === "string" && typeof path === "string"
-      ? `${host}\u0000${normalizePathString(path)}`
+    if (typeof path !== "string") return undefined;
+    if (!isRecord(location) || location["kind"] !== "ssh")
+      return locationKey({ kind: "local", path });
+    const host = location["host"];
+    return typeof host === "string"
+      ? locationKey({ kind: "ssh", host, path })
       : undefined;
   };
   // The records that already are the host folder, by key, so a container
@@ -138,7 +141,7 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
           `エージェントは今、ワークスペースのあるマシンで動きます。`,
       );
     }
-    const existing = plain.get(`\u0000${normalizePathString(folder)}`);
+    const existing = plain.get(locationKey({ kind: "local", path: folder }));
     if (
       existing !== undefined &&
       typeof existing["workspace_id"] === "string"
@@ -156,7 +159,7 @@ function migrateToVersion12(object: Record<string, unknown>): string[] {
     record["location"] = { kind: "local" };
     record["agents"] = [];
     delete record["last_agent_id"];
-    plain.set(`\u0000${normalizePathString(folder)}`, record);
+    plain.set(locationKey({ kind: "local", path: folder }), record);
     kept.push(record);
   }
   object["workspaces"] = kept;
@@ -277,7 +280,11 @@ function sayLaunchProfile(
   const kind =
     agent["profile_kind"] ??
     configured?.kind ??
-    AGENT_PROFILE_KINDS.find((one) => one === agent["profile_command"]) ??
+    AGENT_PROFILE_KINDS.find(
+      (one) =>
+        programOf(one) !== undefined &&
+        programOf(one) === agent["profile_command"],
+    ) ??
     (resumed === undefined || resumed === null
       ? undefined
       : sessions.find(({ session }) => session === resumed)?.["kind"]);

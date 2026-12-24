@@ -7,7 +7,6 @@ import {
 	unreadSource,
 	type SnapshotKeySink,
 } from "./snapshotKeys.js";
-import { freshState } from "../../model/stateRecord.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
 
 const ONE = "550e8400-e29b-41d4-a716-4466554400a0";
@@ -30,6 +29,8 @@ class Sink implements SnapshotKeySink {
 		this.logs.push([level, text]);
 	}
 }
+
+const NO_KEYS = { named: [], held: [] };
 
 describe("what a start says of the keys it found in snapshots", () => {
 	it("says two moved Agents and the file's own notes in one notice, and a held one standing on its own", () => {
@@ -110,7 +111,7 @@ describe("the store's snapshot names, swept", () => {
 		const sink = new Sink();
 		const shown = await sweepSnapshotSecrets(
 			store,
-			freshState(),
+			NO_KEYS,
 			[],
 			sink,
 			new Set(),
@@ -127,7 +128,7 @@ describe("the store's snapshot names, swept", () => {
 
 		// The person deletes it: its notice goes.
 		names.delete(`${L}agent-${TWO}.arg-token`);
-		await sweepSnapshotSecrets(store, freshState(), [], sink, shown);
+		await sweepSnapshotSecrets(store, NO_KEYS, [], sink, shown);
 		expect(sink.conditions.size).toBe(0);
 	});
 });

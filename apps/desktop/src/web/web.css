@@ -338,6 +338,7 @@ body {
     --row-height-double: calc(var(--touch-target) + var(--space-4));
   }
 
+  .modal-layer .mac-button,
   .web-shell .web-body .mac-button {
     min-height: var(--touch-target);
   }
@@ -429,6 +430,7 @@ body {
 /* A touch device has no keys to hint at: the key labels beside actions, and
    the keys drawn on a card's answers (`requests.css`), go. */
 @media (pointer: coarse) {
+  .modal-layer kbd,
   .web-body kbd,
   .web-body .conversation-request [data-key]::before,
   .web-body .conversation-request [data-key]::after {

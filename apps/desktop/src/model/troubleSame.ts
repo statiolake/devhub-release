@@ -11,6 +11,7 @@
  * Pure: the question, the answer as read, the report on a failed check.
  */
 
+import { cutTo } from "./cutText.js";
 import { type TroubleId } from "./orchestrationIds.js";
 import { dateTime } from "./clockTime.js";
 import { scrubSecrets } from "./secretShapes.js";
@@ -32,11 +33,6 @@ export interface SameCandidate {
   readonly id: TroubleId;
   readonly title: string;
   readonly markdown: string;
-}
-
-/** `text` cut to `chars`, marked when cut. */
-function cut(text: string, chars: number): string {
-  return text.length > chars ? `${text.slice(0, chars)}…` : text;
 }
 
 /**
@@ -63,13 +59,16 @@ export function samePrompt(
     .map((one) =>
       [
         `## ${String(one.id)}: ${one.title}`,
-        cut(one.markdown.trim(), SAME_BODY_CHARS),
+        cutTo(one.markdown.trim(), SAME_BODY_CHARS),
       ].join("\n"),
     )
     .join("\n\n");
   return scrubSecrets(
     injected("trouble_same", {
-      REPORT: cut(`# ${report.title}\n\n${report.markdown}`, SAME_REPORT_CHARS),
+      REPORT: cutTo(
+        `# ${report.title}\n\n${report.markdown}`,
+        SAME_REPORT_CHARS,
+      ),
       OPEN: open,
     }),
   );

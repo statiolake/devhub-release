@@ -13,7 +13,6 @@ import { ConversationActionsProvider } from "./ConversationContext";
 import type { ConversationActions } from "./ConversationContext";
 import {
   MAX_SVG_SOURCE,
-  diagramKindOf,
   errorLine,
   prepareSvg,
   svgDataUrl,
@@ -80,30 +79,6 @@ function draw(
 }
 
 const FLOW = "```mermaid\ngraph TD\n  A --> B\n```\n";
-
-describe("which blocks are pictures", () => {
-  it("knows a mermaid block, and an svg block", () => {
-    expect(diagramKindOf("mermaid", "graph TD")).toBe("mermaid");
-    expect(diagramKindOf("Mermaid title", "graph TD")).toBe("mermaid");
-    expect(diagramKindOf("svg", PICTURE)).toBe("svg");
-  });
-
-  it("takes an xml block only when it is one <svg>", () => {
-    expect(diagramKindOf("xml", `<?xml version="1.0"?>\n${PICTURE}`)).toBe(
-      "svg",
-    );
-    expect(diagramKindOf("xml", "<!-- a -->\n" + PICTURE)).toBe("svg");
-    expect(diagramKindOf("xml", "<project><svg/></project>")).toBeUndefined();
-    expect(diagramKindOf("xml", `${PICTURE}<other/>`)).toBeUndefined();
-  });
-
-  it("leaves code, an empty mermaid block and other languages alone", () => {
-    expect(diagramKindOf("ts", "const a = 1")).toBeUndefined();
-    expect(diagramKindOf(undefined, PICTURE)).toBeUndefined();
-    expect(diagramKindOf("html", PICTURE)).toBeUndefined();
-    expect(diagramKindOf("mermaid", "  \n")).toBeUndefined();
-  });
-});
 
 describe("an SVG prepared to be drawn", () => {
   it("leaves Mermaid's picture at its own size, not its page's", () => {

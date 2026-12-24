@@ -22,6 +22,7 @@ import { Failure, Waiting } from "./SurfaceState";
 import { searchText } from "../../../model/fuzzy";
 import type { PickerItem } from "./Picker";
 import { SETTLED_MS } from "../../../model/hand";
+import { agoWords } from "../../../model/clockTime";
 import { baseName } from "../../../model/pathNames";
 
 /** How long the pointer or the arrows rest on a row before its preview is read. */
@@ -94,7 +95,7 @@ function sessionDetail(
     session.agentName === undefined ? undefined : session.title,
     session.updatedAt === undefined
       ? undefined
-      : relativeTime(session.updatedAt, now),
+      : agoWords(now - session.updatedAt),
     session.worktree === undefined
       ? session.branch
       : sessionWorktreeLabel(session.worktree),
@@ -114,27 +115,6 @@ export function sessionWorktreeLabel(worktree: SessionWorktreeWire): string {
   return worktree.present
     ? `${branch}（ワークツリー ${folder}）`
     : `${branch}（ワークツリー ${folder}、削除済み — 再作成）`;
-}
-
-const RELATIVE = new Intl.RelativeTimeFormat("ja", { numeric: "auto" });
-const UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
-  ["year", 365 * 24 * 60 * 60 * 1000],
-  ["month", 30 * 24 * 60 * 60 * 1000],
-  ["week", 7 * 24 * 60 * 60 * 1000],
-  ["day", 24 * 60 * 60 * 1000],
-  ["hour", 60 * 60 * 1000],
-  ["minute", 60 * 1000],
-];
-
-/** 「3 時間前」「昨日」「たった今」: how long before `now` `at` was, in the UI's language. */
-export function relativeTime(at: number, now: number): string {
-  const elapsed = now - at;
-  for (const [unit, length] of UNITS) {
-    if (Math.abs(elapsed) >= length) {
-      return RELATIVE.format(-Math.round(elapsed / length), unit);
-    }
-  }
-  return "たった今";
 }
 
 export type Preview =

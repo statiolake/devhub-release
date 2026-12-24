@@ -75,9 +75,7 @@ export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
 /**
  * DevHub's one-shot text steps (`main/orchestrator/oneShot.ts` on a bare
  * profile, `quickAsk.ts` on any other): one text answer, no CLI, so a bare
- * profile is fine for each (they pick from their
- * chain as configured; only the gate checker's leaves bare profiles out,
- * `workingPurposes`).
+ * profile is fine for each (`workingPurposes`).
  */
 export type QuickStep = "quick_text" | "screener";
 
@@ -135,12 +133,11 @@ export function pickPurposeProfile(
     profile: string,
     pass: "subscription" | "paid",
   ) => Unusable | { readonly route: PaidRoute } | undefined = () => undefined,
-  chain: readonly Purpose[] = PURPOSE_FALLBACK[purpose],
 ): PurposePick {
   let skipped: SkippedProfile[] = [];
   for (const pass of ["subscription", "paid"] as const) {
     skipped = [];
-    for (const one of chain)
+    for (const one of PURPOSE_FALLBACK[purpose])
       for (const profile of purposes[one] ?? []) {
         const why = unusable(profile, pass);
         if (why === undefined)
@@ -162,23 +159,46 @@ export function pickPurposeProfile(
 }
 
 /**
- * `purposes` as an agent that works picks from: every bare profile
- * (`[[agent_profiles]] bare = true`, no tools and so no `devhub` CLI) left
- * out. The gate checker must use the CLI to answer (`task gate pass`), so
- * on a list whose profiles are all bare it is as unset. Only DevHub's own
- * one-shot steps (`QuickStep`: quick_text, the screener) run on a bare
- * profile (`docs/agent-gui.md`, "Bare profiles").
+ * The purposes whose session works with the `devhub` CLI, which a bare profile
+ * (`[[agent_profiles]] bare = true`, no tools) has none of: the gate checker
+ * answers with it (`task gate pass`). A quick step (`QuickStep`) is one answer
+ * in text.
+ */
+const USES_CLI: ReadonlySet<Purpose> = new Set<Purpose>(["gate_checker"]);
+
+/**
+ * `purposes` as each is picked from: no bare profile where the session uses
+ * the `devhub` CLI, so that a gate checker's list whose profiles are all bare
+ * is as unset; every other list as it is configured (`docs/agent-gui.md`,
+ * "Bare profiles").
  */
 export function workingPurposes(
   purposes: OrchestratorPurposes,
   bare: (profile: string) => boolean,
 ): OrchestratorPurposes {
   return Object.fromEntries(
-    Object.entries(purposes).map(([purpose, profiles]) => [
+    PURPOSES.map((purpose) => [
       purpose,
-      (profiles ?? []).filter((profile) => !bare(profile)),
+      (purposes[purpose] ?? []).filter(
+        (profile) => !USES_CLI.has(purpose) || !bare(profile),
+      ),
     ]),
   );
+}
+
+/** The profile picked for `purpose`, as it is told: a fallback's and a paid route said. */
+export function pickedWords(
+  pick: Extract<PurposePick, { readonly kind: "profile" }>,
+  purpose: Purpose,
+): string {
+  const of = pick.purpose === purpose ? "" : ` (${pick.purpose})`;
+  const route =
+    pick.route === undefined
+      ? ""
+      : pick.route === "api"
+        ? " (API 経由)"
+        : " (Extra usage)";
+  return `${pick.profile}${of}${route}`;
 }
 
 /**

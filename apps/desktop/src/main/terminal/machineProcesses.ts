@@ -16,7 +16,10 @@ import {
 	REAP_GRACE_TENTHS,
 } from "./processTree.js";
 import type { TmuxClient } from "./tmuxClient.js";
-import { containerJobsArgv } from "./containerTerminal.js";
+import {
+	type ContainerTerminal,
+	containerJobsArgv,
+} from "./containerTerminal.js";
 
 /** How long a listing waits for a container to say what runs in it. */
 const CONTAINER_ANSWER_MS = 3_000;
@@ -157,20 +160,17 @@ export class MachineProcesses {
 	}
 
 	/**
-	 * What a container's terminal runs, in the container, by the command line
-	 * in front of its pane (`containerJobsArgv`). Undefined: that
-	 * is no container terminal's, or the container did not say; the launcher
-	 * stands for it then.
+	 * What a container's terminal runs, in the container
+	 * (`containerJobsArgv`). Undefined: the container did not say; the
+	 * launcher stands for it then.
 	 */
 	async containerJobs(
-		line: string,
+		terminal: ContainerTerminal,
 		cancel: CancellationToken,
 	): Promise<TerminalJobs | undefined> {
-		const argv = containerJobsArgv(line);
-		if (argv === undefined) return undefined;
 		try {
 			const answer = await this.client.exec(
-				argv,
+				containerJobsArgv(terminal),
 				cancel,
 				OperationDeadline.in(CONTAINER_ANSWER_MS),
 			);

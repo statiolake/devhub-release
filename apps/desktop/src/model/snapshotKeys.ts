@@ -13,7 +13,6 @@ import {
   SECRET_ARGUMENT_VARIABLES,
   secretRuleSentence,
 } from "./profileSecrets.js";
-import { devhubLabel } from "./agentName.js";
 import { Refusal } from "./refusal.js";
 import {
   devhubRef,
@@ -25,6 +24,7 @@ import {
 } from "./secretRef.js";
 import {
   markStarting,
+  recordedName,
   type AgentStateRecord,
   type PersistedAppState,
 } from "./stateRecord.js";
@@ -63,12 +63,36 @@ export function heldAgentIds(state: PersistedAppState): string[] {
   );
 }
 
+/** What of keys the Agents' snapshots say, as the state has them. */
+export interface SnapshotKeysKept {
+  /** The references their programs are given (`profile_secret_env`). */
+  readonly named: readonly string[];
+  /** The Agents held (`heldSnapshot`), by id. */
+  readonly held: readonly string[];
+}
+
+export function snapshotKeysOf(state: PersistedAppState): SnapshotKeysKept {
+  return {
+    named: state.workspaces.flatMap((workspace) =>
+      workspace.agents.flatMap((agent) =>
+        Object.values(agent.profile_secret_env ?? {}),
+      ),
+    ),
+    held: heldAgentIds(state),
+  };
+}
+
 /** As much of DevHub's secret store as moving a snapshot's key takes. */
 export interface SnapshotKeyStore {
   /** `Keychain` or `file`, for the notice. */
   readonly label: string;
   set(ref: DevhubRef, value: string): Promise<void>;
 }
+
+/** How the name of every secret of an Agent's snapshot begins. */
+const OF_AGENT = "agent";
+const secretOf = (agentId: string): string =>
+  `${OF_AGENT}-${agentId.toLowerCase()}`;
 
 /**
  * The reference in the secret store a snapshot's key is moved to, in
@@ -78,7 +102,7 @@ export interface SnapshotKeyStore {
  * the variable; one too long for a secret's name is shortened to a digest.
  */
 export function snapshotSecretName(agentId: string, what: string): string {
-  const base = `agent-${agentId}`.toLowerCase();
+  const base = secretOf(agentId);
   const plain = `${base}.${what.toLowerCase()}`;
   if (isSecretName(plain)) return devhubRef(DEFAULT_NAMESPACE, plain).uri;
   const digest = createHash("sha256").update(what).digest("hex").slice(0, 16);
@@ -96,12 +120,15 @@ export function snapshotArgumentSecretName(
 ): string {
   return devhubRef(
     DEFAULT_NAMESPACE,
-    `agent-${agentId}.arg-${flag.replace(/^-+/u, "")}`.toLowerCase(),
+    `${secretOf(agentId)}.arg-${flag.replace(/^-+/u, "").toLowerCase()}`,
   ).uri;
 }
 
 /** A reference `snapshotSecretName` or `snapshotArgumentSecretName` gives. */
-const SNAPSHOT_SECRET = /^devhub:\/\/local\/agent-([0-9a-f-]{36})\.(arg-)?/u;
+const SNAPSHOT_SECRET = new RegExp(
+  `^${devhubRef(DEFAULT_NAMESPACE, OF_AGENT).uri}-([0-9a-f-]{36})\\.(arg-)?`,
+  "u",
+);
 
 /** One Agent whose snapshot gave a key as plain text, in words for a notice. */
 export interface SnapshotKeyAgent {
@@ -165,12 +192,7 @@ async function moveSnapshotKeys(
       const agent: SnapshotKeyAgent = {
         agentId: record.agent_id,
         machine: machineIdOf(workspace.location),
-        name:
-          record.temporary_name ??
-          devhubLabel(
-            { displayName: record.profile_display_name },
-            record.ordinal,
-          ),
+        name: recordedName(record) ?? record.profile_id,
         given: [
           ...found.variables.map((name) => `env ${name}`),
           ...found.arguments.map((each) => `引数 ${each.flag}`),
@@ -329,7 +351,7 @@ export function droppedHeldAgents(
 
 /**
  * What of the store's references `snapshotSecretName` gave is no longer wanted:
- * - `remove`: a variable's, no snapshot (`profile_secret_env` in `state`) or
+ * - `remove`: a variable's, no snapshot (`kept.named`) or
  *   profile (`referenced`) names any more: its Agent is gone, or was held
  *   when it was written (the next try writes it again);
  * - `unread`: an argument's no variable takes (`snapshotArgumentSecretName`),
@@ -339,15 +361,11 @@ export function droppedHeldAgents(
  */
 export function snapshotSecretsToSweep(
   names: readonly string[],
-  state: PersistedAppState,
+  kept: SnapshotKeysKept,
   referenced: Iterable<string>,
 ): { readonly remove: string[]; readonly unread: string[] } {
-  const named = new Set<string>(referenced);
-  for (const workspace of state.workspaces)
-    for (const agent of workspace.agents)
-      for (const ref of Object.values(agent.profile_secret_env ?? {}))
-        named.add(ref);
-  const held = new Set(heldAgentIds(state).map((id) => id.toLowerCase()));
+  const named = new Set<string>([...referenced, ...kept.named]);
+  const held = new Set(kept.held.map((id) => id.toLowerCase()));
   const remove: string[] = [];
   const unread: string[] = [];
   for (const name of names) {

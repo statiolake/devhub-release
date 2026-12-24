@@ -14,6 +14,7 @@
  * leader; what is refused says who may run it and what to do instead.
  */
 
+import { openAgent } from "./agents.js";
 import type { AgentId } from "../../../model/ids.js";
 import { escalationRef } from "../../../model/raised.js";
 import type { TaskId } from "../../../model/orchestrationIds.js";
@@ -33,6 +34,7 @@ import { openedTerminalNote } from "./caller.js";
 import type { TellCommand } from "./command.js";
 import type { TellPorts } from "./ports.js";
 import { commandSubjects } from "./subjects.js";
+import { isDeliverySession } from "../../../model/ownSessions.js";
 
 export type RunVerdict =
 	/** Not run: the words say why and what to do instead. */
@@ -51,7 +53,7 @@ export type RunVerdict =
 
 /** What `command` of `call` leads to. */
 export function judged(
-	ports: Pick<TellPorts, "workspaces" | "orchestrator">,
+	ports: Pick<TellPorts, "workspaces" | "orchestrator" | "taskStore">,
 	call: TellCall,
 	command: TellCommand,
 ): RunVerdict {
@@ -62,7 +64,7 @@ export function judged(
 	const typed = call.background
 		? undefined
 		: { context: call.sessionContext() };
-	const shut = quitting(command) ?? (typed && turnOver(call, command));
+	const shut = quitting(command) ?? (typed && turnOver(ports, call, command));
 	if (shut !== undefined) return { kind: "refused", reason: shut };
 	if (who === "member" && card?.class === "discard" && !card.by.includes(who))
 		return { kind: "asked-of-leader" };
@@ -146,20 +148,23 @@ export function refuseWhileQuitting(): void {
 }
 
 /**
- * A leader's turn that is no longer DevHub's: its session says it handles a
- * delivery (`DEVHUB_CONTEXT`), and nothing live says otherwise — a restart
- * of DevHub forgot that turn (its Agent outlived it) and says its rows again
- * to a new one, or the turn was closed. What it would do, that turn does: it
- * may read, and nothing else.
+ * A leader's turn that is no longer DevHub's: its Agent was started for a
+ * delivery (`ownSessionMeta`, kept with the Agent), and no running turn is
+ * its: a restart of DevHub forgot that turn (its Agent outlived it) and says
+ * its rows again to a new one, or the turn was closed. What it would do, that
+ * turn does: it may read, and nothing else.
  */
-function turnOver(call: TellCall, command: TellCommand): string | undefined {
-	const hint = call.caller?.context;
-	if (hint?.role !== "handler" && hint?.role !== "gate-check") return undefined;
-	// The live state wins (`sessionContext`): only a caller it reads as its
-	// hint alone — no router, no running fork, bound to no task.
-	if (call.sessionContext() !== hint || onlyReads(command.verb))
+function turnOver(
+	ports: Pick<TellPorts, "workspaces">,
+	call: TellCall,
+	command: TellCommand,
+): string | undefined {
+	const id = call.caller?.agentId;
+	if (id === undefined || onlyReads(command.verb)) return undefined;
+	const agent = openAgent(ports, id);
+	if (!isDeliverySession(agent?.meta) || call.sessionContext() !== undefined)
 		return undefined;
-	return `このリーダーの番${hint.delivery === undefined ? "" : ` (${hint.delivery})`}は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。`;
+	return "このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。";
 }
 
 /** The verb's card does not let `who` run it: who may, and what to do instead. */

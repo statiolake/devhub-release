@@ -73,6 +73,8 @@ describe("what follows a key's name", () => {
     ["one still to be mended", "op://Private"],
     ["the environment", placed("GITHUB_TOKEN")],
     ["an input", placed("input:github-token")],
+    ["the environment, or nothing", placed("GITHUB_TOKEN:-")],
+    ["either of two variables", placed(`GITHUB_TOKEN:-${placed("TOKEN")}`)],
   ])("a reference to %s is shown: %s", (_what, ref) => {
     for (const text of [
       `secret_env.API_KEY: ${ref}`,
@@ -115,6 +117,16 @@ describe("what follows a key's name", () => {
       expect(shown, text).toContain(REDACTED);
       expect(shown, text).not.toContain(value);
     }
+  });
+
+  it("a default is cut by its placeholder's own name, wherever it stands", () => {
+    for (const name of ["API_KEY", "TOKEN", "SESSION"])
+      expect(scrubSecrets(`run ${placed(`${name}:-${value}`)} x`)).toBe(
+        `run ${placed(`${name}:-${REDACTED}`)} x`,
+      );
+    const plain = `run ${placed("REGION:-eu-west-1")} x`;
+    expect(scrubSecrets(plain)).toBe(plain);
+    expect(scrubSecrets(`cut short: \${TOKEN:-${value}`)).not.toContain(value);
   });
 
   it("a value beside a reference is not", () => {

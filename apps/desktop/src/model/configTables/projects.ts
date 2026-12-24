@@ -19,7 +19,6 @@ export const PROJECTS = {
             : { code: "invalid_project_directory" },
         means:
           "新しいプロジェクトが始まる場所、クローンが最初に示すフォルダ。なし: 最初の filesystem ソースのパス（か ~）。",
-        typeNote: ": 絶対パスか ~/ のパス",
         example: "~/dev/new",
         machine: true,
         row: {

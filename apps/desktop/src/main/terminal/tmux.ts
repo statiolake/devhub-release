@@ -25,7 +25,7 @@ import { originValue } from "../../model/paneOrigin.js";
 import { DEVHUB_VARIABLES } from "../cli/devhubLine.js";
 import { runtimesLetGo } from "../shell/lifecycle.js";
 import { localRuntime } from "../runtime/registry.js";
-import type { Runtime } from "../runtime/runtime.js";
+import type { Runtime, TmuxProgram } from "../runtime/runtime.js";
 import type { PtyLaunch, PtyPlan } from "./pty.js";
 import { tmpdir } from "node:os";
 import {
@@ -49,7 +49,7 @@ import { failureText } from "../../model/failure.js";
 import type { Reason } from "../../model/refusal.js";
 import { captureWords, PANE_STATE_FIELDS } from "../pty/tmux/restore.js";
 import { PTY_TARGET } from "../pty/tmux/input.js";
-import { PTY_SESSION } from "../pty/tmux/names.js";
+import { PTY_SESSION, PTY_SESSION_TARGET } from "../pty/tmux/names.js";
 import { machinePrefix, machineWhere } from "../../model/machineName.js";
 import { joined } from "../../model/japaneseSpacing.js";
 import { isNotAnothers, isOwnerId, refuseAnothers, toAdopt } from "./owner.js";
@@ -85,7 +85,6 @@ import {
 } from "./serverLook.js";
 import { envArguments, tmuxFormatText } from "./tmuxWords.js";
 import {
-	type RuntimeExecutable,
 	TmuxClient,
 	type AttachedClient,
 	type TmuxOutput,
@@ -95,6 +94,7 @@ import { OneShotFiles } from "./oneShotFiles.js";
 import { LaunchScripts } from "./launchScripts.js";
 import { PaneTools } from "./paneTools.js";
 import { TmuxServer, type ServerCalls } from "./tmuxServer.js";
+import { containerTerminalText } from "./containerTerminal.js";
 import { OlderSessions } from "./olderSessions.js";
 import { OwnedSessions } from "./ownedSessions.js";
 import { SETTINGS_SECTION_NAMES } from "../../model/settingsSections.js";
@@ -104,19 +104,7 @@ const DEFAULT_TIMEOUT_MS = 3_000;
 export interface TmuxTerminalRuntimeOptions {
 	readonly context: RuntimeLaunchContext;
 	/** DevHub's own tmux on that machine (`Runtime.tmuxProgram`); unavailable disables the runtime. */
-	readonly tmux: RuntimeExecutable;
-	/**
-	 * What that particular tmux needs in its environment in order to be itself.
-	 *
-	 * A tmux DevHub shipped to a host carries its own compiled terminfo, because
-	 * a statically linked ncurses has the code and no database and a bare
-	 * appliance has no database either; `TERMINFO` is how it is told to read the
-	 * one that travelled with it. It belongs to the executable and not to the
-	 * context: another machine's tmux would need something else, which is
-	 * exactly why it arrives beside the path rather than in the shared
-	 * launch environment.
-	 */
-	readonly tmuxEnvironment?: Readonly<Record<string, string>>;
+	readonly tmux: TmuxProgram;
 	/**
 	 * The tmux version every server this runtime drives must be: the one it
 	 * runs (`product.json`'s `tmuxVersion`), up to the fixes DevHub's build
@@ -231,7 +219,7 @@ export class TmuxTerminalRuntime {
 	/** This DevHub's owner id (`TmuxTerminalRuntimeOptions.owner`). */
 	readonly owner: string;
 	private readonly context: RuntimeLaunchContext;
-	private readonly tmux: RuntimeExecutable;
+	private readonly tmux: TmuxProgram;
 	private readonly shell: () => string;
 	private readonly historyLines: () => number;
 	/** One tmux command on this machine, run. */
@@ -291,7 +279,6 @@ export class TmuxTerminalRuntime {
 			args: argumentsSafe ? options.tmuxArgs : [],
 			home: this.context.home,
 			environment: this.context.environment,
-			ownEnvironment: options.tmuxEnvironment ?? {},
 			panePath: (base) => this.paneTools.path(base),
 			serverLost: (socket, command) => this.server.serverDied(socket, command),
 		});
@@ -512,7 +499,11 @@ export class TmuxTerminalRuntime {
 					? []
 					: [
 							";",
-							...setWindowOption(target, PTY_CONTEXT_OPTION, spec.context),
+							...setWindowOption(
+								target,
+								PTY_CONTEXT_OPTION,
+								containerTerminalText(spec.context),
+							),
 						]),
 				...(spec.keepAfterExit
 					? remainOnExit(target)
@@ -520,7 +511,7 @@ export class TmuxTerminalRuntime {
 						? keptWhileStarting(
 								target,
 								// A container's shell is run by a command.
-								spec.command === undefined || spec.context === "container",
+								spec.command === undefined || spec.context !== undefined,
 							)
 						: []),
 				// An Agent's pane starts with no title at all, in place of the
@@ -567,7 +558,7 @@ export class TmuxTerminalRuntime {
 				"new-window",
 				"-d",
 				"-t",
-				`=${PTY_SESSION}:`,
+				PTY_SESSION_TARGET,
 				"-n",
 				spec.id,
 				"-c",
@@ -757,8 +748,8 @@ export class TmuxTerminalRuntime {
 			stale.map(async (window) => {
 				const here = seen.get(window.pid);
 				const inside =
-					here !== undefined && window.context === "container"
-						? await this.processes.containerJobs(here.argv, at.cancel)
+					here !== undefined && window.container !== undefined
+						? await this.processes.containerJobs(window.container, at.cancel)
 						: undefined;
 				const mark = markOf(window);
 				return [
@@ -768,7 +759,7 @@ export class TmuxTerminalRuntime {
 						settled:
 							known.get(window.id)?.mark === mark &&
 							here !== undefined &&
-							(window.context === undefined || inside !== undefined),
+							(window.container === undefined || inside !== undefined),
 						...(here === undefined ? {} : { jobs: inside ?? here }),
 						...(inside === undefined
 							? {}

@@ -32,7 +32,7 @@
 
 import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import { SYSTEM_CLOCK, type Clock } from "../../model/clock.js";
-import { EnginePages, type EnginePort } from "./enginePages.js";
+import { EnginePages, type EnginePort, notOpen } from "./enginePages.js";
 import { mainsHost } from "./mainsHost.js";
 import type { AsideOutcome } from "../../model/aside.js";
 import { Buffer } from "node:buffer";
@@ -100,6 +100,7 @@ export class ConversationEngine {
 	/** Main is told each conversation's facts as they change. */
 	readonly #facts: FactsTold;
 	#settings: ConversationSettings = NO_SETTINGS;
+	#members: ReadonlySet<AgentId> = new Set();
 	#nextAsk = 1;
 
 	constructor(options: ConversationEngineOptions) {
@@ -123,6 +124,11 @@ export class ConversationEngine {
 				this.#settings = message.settings;
 				for (const { conversation } of this.#opened.values())
 					conversation.reconsiderSleep();
+				return;
+			case "members":
+				this.#members = new Set(message.ids);
+				for (const { conversation } of this.#opened.values())
+					conversation.reconsiderLimit();
 				return;
 			case "open":
 				this.#open(message.agentId, message.spec);
@@ -234,6 +240,7 @@ export class ConversationEngine {
 			publish: (revision, event) => this.#published(agentId, revision, event),
 			changed: () => this.#facts.look(agentId),
 			settings: () => this.#settings,
+			orchestrators: () => this.#members.has(agentId),
 			clock: this.#options.clock ?? SYSTEM_CLOCK,
 			held: {
 				kept: spec.held,
@@ -243,8 +250,8 @@ export class ConversationEngine {
 					await this.#ask(agentId, { kind: "keep-held", records, gone });
 				},
 			},
-			mayWrite: async (atRest) =>
-				((await this.#ask(agentId, { kind: "may-write", atRest })) as
+			mayWrite: async (runs) =>
+				((await this.#ask(agentId, { kind: "may-write", runs })) as
 					| string
 					| null) ?? undefined,
 			asides: {
@@ -289,7 +296,7 @@ export class ConversationEngine {
 					});
 					return;
 				}
-				throw new Error(`the conversation of Agent ${agentId} is not open`);
+				throw new Error(notOpen(agentId));
 			}
 			const { conversation } = opened;
 			let value: unknown;

@@ -21,7 +21,9 @@
 
 import type { Clock } from "../../../model/clock.js";
 import {
+	heldBack,
 	standsHeld,
+	underReview,
 	waitsFor,
 	WAITING,
 	type HeldEditor,
@@ -325,7 +327,8 @@ export class HeldQueue {
 	/** The person agreed to the wording of one under review, as `text`: whether it was still held. */
 	agree(id: PendingId, text: string): Promise<boolean> {
 		return this.#changes.run(async () => {
-			if (this.#find(id)?.state.kind !== "review") return false;
+			const found = this.#find(id);
+			if (found === undefined || !underReview(found)) return false;
 			await this.#change((pending) => withAgreed(pending, id, text));
 			return true;
 		});
@@ -363,9 +366,8 @@ export class HeldQueue {
 
 	/** One that waits for the person's word on it is not written now (`goesNow`). */
 	refuseNow(id: PendingId): void {
-		const { kind } = this.#held(id).state;
-		if (kind === "open" || kind === "review")
-			throw new ConversationRefused(NOT_NOW[kind]);
+		const back = heldBack(this.#held(id));
+		if (back !== undefined) throw new ConversationRefused(NOT_NOW[back]);
 	}
 
 	#find(id: PendingId): PendingMessage | undefined {
@@ -411,11 +413,7 @@ export class HeldQueue {
 	async write(id: PendingId): Promise<void> {
 		const message = await this.#changes.run(async () => {
 			const found = this.#find(id);
-			if (
-				found === undefined ||
-				found.state.kind === "open" ||
-				found.state.kind === "review"
-			)
+			if (found === undefined || heldBack(found) !== undefined)
 				return undefined;
 			this.#writing = id;
 			this.#writes += 1;
@@ -748,8 +746,8 @@ export class HeldQueue {
 	 */
 	#onItsWay(pending: readonly PendingMessage[]): PendingId | undefined {
 		if (this.#writing !== undefined) return this.#writing;
-		const next = pending.find((each) => each.state.kind !== "review");
-		if (next === undefined || standsHeld(next) || next.state.kind === "open")
+		const next = pending.find((each) => !underReview(each));
+		if (next === undefined || standsHeld(next) || heldBack(next) !== undefined)
 			return undefined;
 		if (
 			(waitsFor(next).kind === "again" || this.#refused.has(next.id)) &&

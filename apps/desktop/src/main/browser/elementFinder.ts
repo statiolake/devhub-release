@@ -14,8 +14,8 @@
  */
 
 import type { DevHubMethod } from "./debuggerMux.js";
+import { devhubWorld } from "./devhubWorlds.js";
 import {
-	DEVHUB_WORLD,
 	FIND_SOURCE,
 	FOCUSED_SOURCE,
 	IDENTIFY_SOURCE,
@@ -26,12 +26,14 @@ import {
 	elementBox,
 	frameHeld,
 	frameOf,
+	framesOf,
 	objectOf,
 	type ElementBox,
 	type DomNodeRef,
 	type PageSender,
 	type Rect,
 } from "./pagePoint.js";
+import { thrownWords, type ExceptionDetails } from "./pageHands.js";
 import { programSaid } from "../../model/programSaid.js";
 import { Refusal } from "../../model/refusal.js";
 
@@ -64,14 +66,8 @@ export type FoundElement =
 
 type Send = PageSender<DevHubMethod>;
 
-/** DevHub's world in the document a frame shows now: the one already there, else made. */
-async function worldIn(send: Send, frameId: string): Promise<number> {
-	const { executionContextId } = (await send("Page.createIsolatedWorld", {
-		frameId,
-		worldName: DEVHUB_WORLD,
-	})) as { executionContextId: number };
-	return executionContextId;
-}
+const worldIn = (send: Send, frameId: string): Promise<number> =>
+	devhubWorld(send, frameId, "comments");
 
 async function identify(
 	send: Send,
@@ -89,12 +85,15 @@ async function identify(
 			returnByValue: true,
 		})) as {
 			result: { value?: ElementIdentity };
-			exceptionDetails?: { text?: string };
+			exceptionDetails?: ExceptionDetails;
 		};
 		if (answer.exceptionDetails !== undefined || !answer.result.value)
 			throw new Refusal(
 				programSaid(
-					answer.exceptionDetails?.text ?? "the element could not be named",
+					thrownWords(
+						answer.exceptionDetails,
+						"the element could not be named",
+					),
 				),
 			);
 		return answer.result.value;
@@ -132,14 +131,6 @@ export async function nameElement(
 		box: at?.box ?? { x: 0, y: 0, width: 0, height: 0 },
 		shown: at?.shown,
 	};
-}
-
-/** The page's own frame. */
-async function pageFrame(send: Send): Promise<string> {
-	const { frameTree } = (await send("Page.getFrameTree", {})) as {
-		frameTree: { frame: { id: string } };
-	};
-	return frameTree.frame.id;
 }
 
 /** The element a source of `elementIdentity.ts` answers in a world, kept in `group`. */
@@ -221,7 +212,7 @@ export function findElements(
 		): Promise<InDocument | "gone" | "unreachable"> => {
 			const last = frames.at(-1);
 			if (last === undefined) {
-				const frameId = await pageFrame(send);
+				const [frameId] = await framesOf(send);
 				return { frameId, world: await worldIn(send, frameId), iframes: [] };
 			}
 			const outer = await documentOf(frames.slice(0, -1));
@@ -264,7 +255,7 @@ export function focusedUnreachable(
 	send: Send,
 ): Promise<UnreachableFrame | undefined> {
 	return withObjects(send, async (group) => {
-		for (let frameId = await pageFrame(send); ; ) {
+		for (let [frameId] = await framesOf(send); ; ) {
 			const objectId = await elementFrom(
 				send,
 				await worldIn(send, frameId),

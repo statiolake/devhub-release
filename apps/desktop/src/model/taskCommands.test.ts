@@ -5,7 +5,7 @@ import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import type { TaskAgentWire } from "../ipc/orchestratorBoard.js";
 import { taskCommandContext, taskCommandOffers } from "./taskCommands.js";
-import { workspaceOfTaskAgent } from "./taskPlaces.js";
+import { workspaceOfTask, workspaceOfTaskAgent } from "./taskPlaces.js";
 
 const agent = (agentId: AgentId, workspaceId?: WorkspaceId): TaskAgentWire => ({
   agentId,
@@ -23,22 +23,17 @@ const workspaces = [
 const pull = { repo: "o/r", number: 3, url: "https://github.com/o/r/pull/3" };
 
 describe("a task entry's context", () => {
-  it("names the task, its first Agent's open Workspace, its Issue and its pull requests", () => {
+  it("names the task, its Workspace, its Issue and its pull requests", () => {
     expect(
       taskCommandContext(
         {
           id: taskId(7),
-          agents: [
-            agent(anAgentId("gone"), aWorkspaceId("w9")),
-            agent(anAgentId("a2"), aWorkspaceId("w2")),
-            agent(anAgentId("a1")),
-          ],
           issue: knownItem("https://github.com/o/r/issues/1", {
             title: "kept out",
           }),
           pulls: [knownItem(pull.url, { title: "kept out" })],
         },
-        workspaces,
+        aWorkspaceId("w2"),
       ),
     ).toEqual({
       task: {
@@ -52,12 +47,25 @@ describe("a task entry's context", () => {
         prs: [pull],
       },
     });
+    expect(taskCommandContext({ id: taskId(8) }, undefined)).toEqual({
+      task: { id: 8, prs: [] },
+    });
+  });
+
+  it("is worked in the Workspace of its first Agent whose Workspace is open", () => {
     expect(
-      taskCommandContext(
-        { id: taskId(8), agents: [agent(anAgentId("gone"))] },
+      workspaceOfTask(
+        [
+          agent(anAgentId("gone"), aWorkspaceId("w9")),
+          agent(anAgentId("a2"), aWorkspaceId("w2")),
+          agent(anAgentId("a1")),
+        ],
         workspaces,
       ),
-    ).toEqual({ task: { id: 8, prs: [] } });
+    ).toBe("w2");
+    expect(
+      workspaceOfTask([agent(anAgentId("gone"))], workspaces),
+    ).toBeUndefined();
   });
 
   it("finds an Agent's Workspace by its list first, then where it was bound", () => {

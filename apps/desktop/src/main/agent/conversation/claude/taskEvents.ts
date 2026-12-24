@@ -65,6 +65,9 @@ export interface TaskEvent {
 	readonly raw: JsonObject;
 }
 
+/** The CLI's kind of a task that is a workflow. */
+export const WORKFLOW = "local_workflow";
+
 const soft = new SoftFields(undefined);
 const text = (value: JsonValue | undefined) =>
 	soft.optionalString(value) || undefined;
@@ -106,8 +109,6 @@ export function taskEvent(subtype: TaskEventKind, raw: JsonObject): TaskEvent {
 		raw,
 	};
 }
-
-const WORKFLOW = "local_workflow";
 
 function taskEnd(status: string | undefined): BackgroundTaskEnd | undefined {
 	switch (status) {
@@ -166,6 +167,37 @@ function agentOf(row: JsonObject): readonly WorkflowAgent[] {
 			error: text(row.error),
 		},
 	];
+}
+
+/** A workflow a session's Workflow call launched. */
+export interface WorkflowLaunch {
+	readonly runId: string;
+	readonly taskId: string;
+	readonly toolUseId: string;
+}
+
+/**
+ * The workflow `record`, a session file's, says was launched: the result of a
+ * Workflow call (`toolUseResult` {status: "async_launched", taskType:
+ * "local_workflow", runId, taskId}). Undefined for any other record, and for a
+ * run whose id cannot name its file.
+ */
+export function workflowLaunch(record: JsonObject): WorkflowLaunch | undefined {
+	const result = soft.object(record.toolUseResult);
+	const runId = text(result.runId);
+	const taskId = text(result.taskId);
+	const toolUseId = soft
+		.array(soft.object(record.message).content)
+		.map((block) => soft.object(block))
+		.filter((block) => block.type === "tool_result")
+		.map((block) => text(block.tool_use_id))[0];
+	return result.taskType === WORKFLOW &&
+		runId !== undefined &&
+		/^[\w.-]+$/u.test(runId) &&
+		taskId !== undefined &&
+		toolUseId !== undefined
+		? { runId, taskId, toolUseId }
+		: undefined;
 }
 
 /**

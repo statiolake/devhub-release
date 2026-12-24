@@ -6,6 +6,7 @@
 
 import type { ChangeContext, OperatorTarget } from "../context";
 import { defineOperator } from "../registry";
+import { startOfLine } from "../options/startofline";
 import { editLines, targetText } from "../targets";
 import { indentOf } from "../text";
 import { isEmptyRange } from "../types";
@@ -118,9 +119,12 @@ export function deleteTarget(
       "",
     );
   } else editLines(ctx, startLine, endLine, []);
-  // 'nostartofline': the cursor keeps its curswant on the line that is now there.
+  // On the line that is now there.
   const cursor = ctx.cursors.cursors[target.cursor];
-  ctx.placeCursor(target.cursor, { lineNumber: startLine, x: cursor.wantX });
+  ctx.placeCursor(target.cursor, {
+    lineNumber: startLine,
+    x: startOfLine(ctx, cursor),
+  });
 }
 
 export const deleteOperator = defineOperator({

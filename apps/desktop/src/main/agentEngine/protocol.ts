@@ -22,7 +22,10 @@ import type { CodexNow } from "../agent/conversation/agentAdapter.js";
 import type { ProgramEnded } from "../../model/endedWords.js";
 import type { AgentId } from "../../model/ids.js";
 import { type PendingMessage } from "../../model/conversation.js";
-import type { ConversationSettings } from "../agent/conversation/conversation.js";
+import type {
+	ConversationSettings,
+	Runs,
+} from "../agent/conversation/conversation.js";
 import type { LetGo } from "../agent/conversation/heldMessages.js";
 import type { AdapterSpec } from "../agent/conversation/agentAdapter.js";
 import type { Transcript } from "../../model/conversation.js";
@@ -31,22 +34,16 @@ import type { ConversationEventBatch } from "../../ipc/conversation.js";
 import type { AppErrorWire } from "../../ipc/failure.js";
 import type { ConversationFacts } from "../agent/conversation/reading.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
-import type { ConversationHost } from "../agent/conversation/conversationHost.js";
+import type { HostMethod } from "../agent/conversation/conversationHost.js";
 import type { AsideFork } from "../agent/conversation/aside.js";
 import {
 	type HostLinkFailureCode,
 	HostLinkFailure,
 } from "../agent/conversation/hostFailure.js";
 import type { SentRecord } from "../agent/conversation/hostLink.js";
-import {
-	ConversationRefused,
-	type ConversationFailureOptions,
-	ConversationStopped,
-	SessionNotResumable,
-	SessionsUnreadable,
-} from "../agent/conversation/failures.js";
+import { CONVERSATION_FAILURES } from "../agent/conversation/failures.js";
 import { NamedFailure } from "../../model/failure.js";
-import { type Reason, Refusal } from "../../model/refusal.js";
+import { Refusal } from "../../model/refusal.js";
 import type { MachineNames } from "../../model/machineName.js";
 import type { AgentSessionCommand } from "../terminal/ports.js";
 
@@ -86,9 +83,6 @@ export type CallMethod = Exclude<
 	keyof ConversationHandle,
 	"facts" | "held" | "opened" | "say"
 >;
-
-/** The host's methods main answers: everything but the journal, which the engine follows itself (`mainsHost`). */
-export type HostMethod = Exclude<keyof ConversationHost, "lines">;
 
 /** Where the journal of an Agent on another machine is: main's answer to `journal`. */
 export interface JournalPlace {
@@ -131,6 +125,8 @@ export type ErrorWire =
 
 export type ToEngine =
 	| { readonly type: "settings"; readonly settings: ConversationSettings }
+	/** Every Agent the Orchestrator sends on after a usage limit (`EngineClient.membersAre`). */
+	| { readonly type: "members"; readonly ids: readonly AgentId[] }
 	| {
 			readonly type: "open";
 			readonly agentId: AgentId;
@@ -209,7 +205,7 @@ export type EngineQuestion =
 	/** A goal's check (`GoalJudge.ask`): the reply. */
 	| { readonly kind: "goal-check"; readonly prompt: string }
 	/** Whether what its CLI runs on may be asked for more (`MayWrite`): why not, or null. */
-	| { readonly kind: "may-write"; readonly atRest: boolean }
+	| { readonly kind: "may-write"; readonly runs: Runs }
 	/**
 	 * Keep these as the Agent's held messages: answered once they are on
 	 * disk, which a write of one to the CLI waits for (`heldMessages.ts`).
@@ -308,22 +304,6 @@ export type EngineToPage =
 	  }
 	| { readonly type: "events"; readonly batch: ConversationEventBatch };
 
-/** Made again as the first was, its moment and whether it is shown already: a failure crossing is not a new one. */
-const NAMED: Readonly<
-	Record<
-		string,
-		(reason: Reason, first: ConversationFailureOptions) => NamedFailure
-	>
-> = {
-	ConversationRefused: (reason, first) =>
-		new ConversationRefused(reason, first),
-	ConversationStopped: (reason, first) =>
-		new ConversationStopped(reason, first),
-	SessionNotResumable: (reason, first) =>
-		new SessionNotResumable(reason, first),
-	SessionsUnreadable: (reason, first) => new SessionsUnreadable(reason, first),
-};
-
 export function errorToWire(error: unknown): ErrorWire {
 	if (error instanceof HostLinkFailure) {
 		return {
@@ -356,13 +336,14 @@ export function errorFromWire(wire: ErrorWire): Error {
 		case "host-link":
 			return new HostLinkFailure(wire.code, wire.message, wire.offset);
 		case "named": {
-			const make = NAMED[wire.name];
-			const { detail, technical, timestampMs, reported } = wire.wire;
-			if (make !== undefined && typeof detail === "string")
-				return make(
-					{ message: technical ?? detail, shown: detail },
-					{ timestampMs, reported },
-				);
+			// Its moment and whether it is shown already are the first's: a
+			// failure crossing is not a new one.
+			const { code, technical, timestampMs, reported } = wire.wire;
+			const shown = wire.wire.detail ?? "";
+			if (Object.hasOwn(CONVERSATION_FAILURES, code))
+				return new CONVERSATION_FAILURES[
+					code as keyof typeof CONVERSATION_FAILURES
+				]({ message: technical ?? shown, shown }, { timestampMs, reported });
 			const failure = new NamedFailure(wire.wire);
 			failure.name = wire.name;
 			return failure;

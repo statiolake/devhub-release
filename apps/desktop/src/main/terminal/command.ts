@@ -120,17 +120,6 @@ export class OperationDeadline {
 }
 
 /**
- * A validated executable.
- *
- * The path is canonical and was a regular executable file when it was
- * resolved; the runtime never re-derives it from a configured string later.
- */
-export interface ResolvedExecutable {
-	readonly path: string;
-	readonly basename: string;
-}
-
-/**
  * Where `runBounded` starts its children: here, unless the process host has
  * been installed (`setChildRunner`), which main does once Electron is ready.
  */

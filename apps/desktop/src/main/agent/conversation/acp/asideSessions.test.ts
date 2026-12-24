@@ -91,8 +91,7 @@ function asked(offered: object = { fork: {}, close: {} }) {
 	for (const line of harness.adapter.encode({
 		kind: "aside",
 		id: "aside-1",
-		question: "Which file?",
-		history: [],
+		message: "Which file?",
 	}))
 		harness.write(line);
 	return harness;

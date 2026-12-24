@@ -1,3 +1,5 @@
+import type { VerbCaller } from "./verbCards.js";
+
 /**
  * The grants: what a holder is allowed, as independent checks, each on or
  * off for that holder alone. One list, with its words, its order, its list
@@ -93,6 +95,8 @@
  *   `type`.
  */
 
+import { AGENT_DOWNLOADS } from "./browserFiles.js";
+
 /** The grants, in the order the popup offers them. */
 export const BROWSER_GRANTS = [
   "full_session",
@@ -165,25 +169,31 @@ export const PHONE_BROWSER_GRANTS: readonly BrowserGrant[] = [
   "private",
 ];
 
+interface GrantWords {
+  readonly group: GrantGroup;
+  readonly label: string;
+  /** Its word in a line of grants (`grantsWord`). */
+  readonly short: string;
+  /** What it lets the Agent do, as the person reads it. */
+  readonly hint: string;
+  /** The same, as the Agent reads it (`browser status`). */
+  readonly reach: string;
+}
+
+interface AgentGrantWords {
+  /** Its label in the English name of the command that toggles it (`grantCommand`). */
+  readonly english: string;
+}
+
 /** What each grant says, to the person (`hint`) and to an Agent (`reach`). */
 const WORDS: Readonly<
-  Record<
-    Grant,
-    {
-      readonly group: GrantGroup;
-      readonly label: string;
-      /** Its word in a line of grants (`grantsWord`). */
-      readonly short: string;
-      /** What it lets the Agent do, as the person reads it. */
-      readonly hint: string;
-      /** The same, as the Agent reads it (`browser status`). */
-      readonly reach: string;
-    }
-  >
+  Record<AgentGrant, GrantWords & AgentGrantWords> &
+    Record<TerminalGrant, GrantWords>
 > = {
   full_session: {
     group: "browser",
     label: "Full Session",
+    english: "Full Session",
     short: "Full",
     hint: "Full Session（あなたのサインインを保つプロファイル）のタブとクッキーを使える。",
     reach:
@@ -192,6 +202,7 @@ const WORDS: Readonly<
   private: {
     group: "browser",
     label: "プライベート",
+    english: "Private",
     short: "プライベート",
     hint: "自分のプライベートコンテナ（それぞれ保存されない別のプロファイル）のタブを使える。",
     reach: "自分のプライベートコンテナ（<自分>:<名前>）のタブ",
@@ -199,6 +210,7 @@ const WORDS: Readonly<
   send_files: {
     group: "browser",
     label: "ファイルを確かめずに送る",
+    english: "Send Files Without Confirming",
     short: "送信",
     hint: "ページに送るファイルを、あなたが確かめずに送る。送れるのはワークスペースのフォルダの中のファイルだけ。外すと毎回あなたが確かめる。",
     reach:
@@ -207,14 +219,15 @@ const WORDS: Readonly<
   receive_files: {
     group: "browser",
     label: "ファイルを確かめずに受け取る",
+    english: "Receive Files Without Confirming",
     short: "受信",
-    hint: "ページからのダウンロードを、あなたに聞かずにワークスペースの .devhub/downloads に保存する。保存したことは通知とログに残る。外すと毎回あなたが許可する。",
-    reach:
-      "ページからのダウンロードはマスターに聞かずにワークスペースの .devhub/downloads に保存される（マスターがいつも拒否すると決めたサイトは除く）",
+    hint: `ページからのダウンロードを、あなたに聞かずにワークスペースの ${AGENT_DOWNLOADS} に保存する。保存したことは通知とログに残る。外すと毎回あなたが許可する。`,
+    reach: `ページからのダウンロードはマスターに聞かずにワークスペースの ${AGENT_DOWNLOADS} に保存される（マスターがいつも拒否すると決めたサイトは除く）`,
   },
   fill_logins: {
     group: "browser",
     label: "ログイン情報を入力する",
+    english: "Fill Logins",
     short: "ログイン",
     hint: "ページのログインフォームに、DevHub が登録済みのログイン情報（ID とパスワード）を入力するよう頼める。入力のたびにあなたが承認する（Touch ID か、ダイアログのボタン）。エージェントには値は渡らない。",
     reach:
@@ -223,6 +236,7 @@ const WORDS: Readonly<
   secrets_for_programs: {
     group: "programs",
     label: "コマンドにシークレットを渡す",
+    english: "Pass Secrets to Commands",
     short: "シークレット",
     hint: "エージェントが実行するコマンドに、エージェントに使わせると決めたシークレットを環境変数か標準入力で渡すよう頼める。渡すたびにあなたが承認する（Touch ID か、会話のカードのボタン）。コマンドの出力はマスクしてエージェントに返す。",
     reach:
@@ -231,6 +245,7 @@ const WORDS: Readonly<
   ssh: {
     group: "programs",
     label: "SSH を使う",
+    english: "Use SSH",
     short: "SSH",
     hint: "エージェントの ssh（ssh 経由の git も）が、DevHub の鍵（[[ssh.keys]]）やあなたの ssh-agent（1Password など）の鍵での署名、パスワードやパスフレーズ、新しいホストの鍵の確認を DevHub に頼める。使うたびに、エージェントの会話のカードであなたが承認するか入力する。外すと、エージェントの ssh には何も渡さない。",
     reach:
@@ -239,6 +254,7 @@ const WORDS: Readonly<
   ask_agents: {
     group: "agents",
     label: "ほかのエージェントに横で聞く",
+    english: "Ask Other Agents on the Side",
     short: "横の質問",
     hint: "ほかのエージェントの会話について、その番を止めずに横で質問できる（/btw と同じ）。答えるたびに相手の会話全体を読み直し、相手のプランか API キーを使う。リーダーが自分のメンバーに聞くのに、この許可はいらない。",
     reach:
@@ -270,13 +286,8 @@ const WORDS: Readonly<
 };
 
 /** One grant with its words. */
-export interface GrantEntry<G extends Grant = Grant> {
+export interface GrantEntry<G extends Grant = Grant> extends GrantWords {
   readonly grant: G;
-  readonly group: GrantGroup;
-  readonly label: string;
-  readonly short: string;
-  readonly hint: string;
-  readonly reach: string;
 }
 
 /** Every grant with its words, in the cards' order: an Agent's, then a terminal's. */
@@ -286,8 +297,11 @@ export const GRANT_LIST: readonly GrantEntry[] = GRANTS.map((grant) => ({
 }));
 
 /** Every grant of an Agent with its words, in the popup's order. */
-export const AGENT_GRANT_LIST: readonly GrantEntry<AgentGrant>[] =
-  AGENT_GRANTS.map((grant) => ({ grant, ...WORDS[grant] }));
+export const AGENT_GRANT_LIST: readonly (GrantEntry<AgentGrant> &
+  AgentGrantWords)[] = AGENT_GRANTS.map((grant) => ({
+  grant,
+  ...WORDS[grant],
+}));
 
 /** Every grant of a terminal with its words, in its card's order. */
 export const TERMINAL_GRANT_LIST: readonly GrantEntry<TerminalGrant>[] =
@@ -590,6 +604,23 @@ export function sshRefusal(
     without: "SSH を使わずに進められることを進め、できなかったこと",
     besides: "許可されても、使うたびにマスターが承認するか入力します。",
   });
+}
+
+/**
+ * Whether `who` may ask another Agent on the side: the person always, the
+ * leader of an Agent it leads (`led`), which it reads and writes to as it is,
+ * and any other with `ask_agents` among its `grants`.
+ */
+export function mayAskAside(
+  who: VerbCaller,
+  led: boolean,
+  grants: readonly AgentGrant[],
+): boolean {
+  return (
+    who === "person" ||
+    (who === "leader" && led) ||
+    grants.includes("ask_agents")
+  );
 }
 
 /** The refusal of `agent ask` of `other` for want of `ask_agents`. */

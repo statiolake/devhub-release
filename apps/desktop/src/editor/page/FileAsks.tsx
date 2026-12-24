@@ -11,8 +11,7 @@
  * being worked on, and its answers are command lines too (`:e!`, `:w!`).
  */
 
-import { useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { OverWindows } from "./OverWindows";
 import { PageNoticeItems } from "../../shell/pageNotices/PageNoticesHere";
 import type { EditorController } from "./controller";
 import { unsavedKey } from "./files";
@@ -22,13 +21,9 @@ export function FileAsks({
 }: {
   readonly controller: EditorController;
 }) {
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
   return (
-    <>
-      {[...controller.windows.mounted.values()].map((m) => {
+    <OverWindows controller={controller}>
+      {(m) => {
         const compared =
           controller.diskDiff.over(m.window, m.buffer) !== undefined;
         // Compared with the disk, the file's answers are the comparison's
@@ -37,7 +32,7 @@ export function FileAsks({
           .asks(m.buffer)
           .filter((one) => !compared || one.key === unsavedKey(m.buffer));
         if (asks.length === 0) return null;
-        return createPortal(
+        return (
           <section
             className="devhub-editor-file-asks"
             aria-label="ファイルについて"
@@ -46,11 +41,9 @@ export function FileAsks({
             }}
           >
             <PageNoticeItems notices={asks} />
-          </section>,
-          m.host,
-          `file-asks-${String(m.window)}`,
+          </section>
         );
-      })}
-    </>
+      }}
+    </OverWindows>
   );
 }

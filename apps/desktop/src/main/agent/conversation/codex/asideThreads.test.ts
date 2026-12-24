@@ -33,20 +33,20 @@ describe("a side question", () => {
 		harness.command({
 			kind: "aside",
 			id: "aside-1",
-			question: "Which file?",
-			history: [],
+			message: "Which file?",
 		});
 		const outcome = () => harness.transcript.asides[0]!.outcome;
 		return { harness, from, before, outcome };
 	}
 
+	const thread = { id: FORK, ephemeral: true, historyMode: "legacy" };
 	const forked = {
 		id: "aside/aside-1/fork",
-		result: { thread: { id: FORK, ephemeral: true } },
+		result: { thread, model: "gpt", cwd: "/work" },
 	};
 	const started = {
 		method: "thread/started",
-		params: { thread: { id: FORK, ephemeral: true } },
+		params: { thread },
 	};
 	const said = (text: string) => ({
 		method: "item/completed",
@@ -104,7 +104,7 @@ describe("a side question", () => {
 		};
 		expect(turn.method).toBe("turn/start");
 		expect(turn.params.threadId).toBe(FORK);
-		expect(turn.params.input[0]!.text).toContain("質問: Which file?");
+		expect(turn.params.input[0]!.text).toBe("Which file?");
 		harness.receive({ id: "aside/aside-1/turn", result: { turn: {} } });
 		harness.receive(said("config.toml"));
 		harness.receive(over("completed"));

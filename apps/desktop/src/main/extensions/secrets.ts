@@ -14,6 +14,7 @@ import { secretRef, type SecretRef } from "../../model/secretRef.js";
 import type { SecretResolver } from "../secrets/resolver.js";
 import type { LoginBook } from "../secrets/logins.js";
 import { storeSecret, type SecretStore } from "../secrets/secretStore.js";
+import { SecretValue } from "../secrets/secretValue.js";
 
 export class ExtensionSecrets {
 	readonly #resolver: Pick<SecretResolver, "resolve" | "readable">;
@@ -49,7 +50,7 @@ export class ExtensionSecrets {
 			throw new Error(
 				`the slot is mapped to ${ref.uri}, which DevHub does not write: map it to a reference of DevHub's own store (devhub://<namespace>/<name>) for the extension to set it`,
 			);
-		await storeSecret(this.#store, this.logins, ref, value);
+		await storeSecret(this.#store, this.logins, ref, new SecretValue(value));
 		this.changed(ref.uri);
 	}
 

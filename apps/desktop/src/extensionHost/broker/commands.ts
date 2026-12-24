@@ -18,7 +18,8 @@ import type {
 } from "../../ipc/extensionBroker.js";
 import { extensionCommandWire } from "../../ipc/extensionCommands.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
-import { refused, type Service } from "./access.js";
+import { refused } from "../../ipc/extensionAccess.js";
+import type { Service } from "./access.js";
 import type { PartFiles } from "./partFiles.js";
 import type { SubscriptionView, Subscriptions } from "./subscriptions.js";
 

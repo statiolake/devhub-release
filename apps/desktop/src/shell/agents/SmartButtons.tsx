@@ -19,7 +19,7 @@
  * Every action under a trigger that holds is offered, unless its `button` is
  * off in Settings; the Agent actions sheet lists every action regardless.
  *
- * **Shape.** One row: the automatic actions' bolt, then a pill per button,
+ * **Shape.** One row: the grip it is dragged by, the automatic actions' bolt, then a pill per button,
  * flush right, wrapping only when the pane is too narrow for it. No box round
  * it: what to say next is the composer's accessory, so it stands on the
  * composer's edge rather than floating over the transcript as a card.
@@ -64,12 +64,14 @@ import {
   defaultSpot,
   draggedOffset,
   isAnchoredSpot,
+  restingSpot,
   sameSpot,
   type SmartButtonsOffset,
   type SmartButtonsSpot,
   snapSpot,
   spotOffset,
 } from "../../model/smartButtons";
+import { GripGlyph } from "../components/GripGlyph";
 import { useAgentsPart } from "./AgentsContext";
 import { useSnapGlide } from "./snapGlide";
 import "./smartButtons.css";
@@ -215,17 +217,21 @@ function SmartButtonsBox({
           metrics.pane,
           metrics.box,
         );
-  const restingSpot = stored ?? fallback;
-  const resting = offsetOf(restingSpot);
+  const put = stored ?? fallback;
+  const rest =
+    metrics === undefined
+      ? put
+      : restingSpot(put, metrics.pane, metrics.anchor, metrics.box);
+  const resting = offsetOf(rest);
   useRoom(
     own,
-    isAnchoredSpot(restingSpot) && restingSpot.anchored === "top"
+    isAnchoredSpot(rest) && rest.anchored === "top"
       ? metrics === undefined
         ? undefined
         : metrics.box.height + SPACING.gap
       : 0,
   );
-  const shownSpot = drag?.to ?? restingSpot;
+  const shownSpot = drag?.to ?? rest;
   const drawn = offsetOf(shownSpot);
   /** The spot a box at this offset belongs at, snapped if near the anchor. */
   const snapped = (offset: SmartButtonsOffset): SmartButtonsSpot =>
@@ -377,6 +383,9 @@ function SmartButtonsBox({
         );
       }}
     >
+      <span className="smart-buttons-grip" aria-hidden="true">
+        <GripGlyph />
+      </span>
       {automatic.length > 0 ? (
         <div className="smart-buttons-header">
           <AutomaticMenu

@@ -10,71 +10,84 @@ import { NOTIFICATION_DEBOUNCE_MS } from "./agentNotifications.js";
 import {
 	EscalationNotifier,
 	type EscalationNotification,
+	type EscalationRecords,
 } from "./escalationNotifications.js";
 import type { AppModel } from "../../model/appModel.js";
 import {
 	localWorkspace,
 	scratchModel,
 } from "../../model/workspaces.testKit.js";
-import type {
-	EscalationWire,
-	OrchestratorBoardWire,
-	TaskWire,
-} from "../../ipc/orchestratorBoard.js";
+import {
+	type Escalation,
+	type EscalationState,
+	escalationState,
+} from "../../model/escalations.js";
+import type { Task } from "../../model/tasks.js";
+import { fakeOf } from "../../model/fake.testKit.js";
 
-type State = EscalationWire["state"];
+type State = EscalationState;
 
 let onTask: Map<number, State>;
 let tracking: Map<number, State>;
 let model: AppModel;
 const sent: EscalationNotification[] = [];
 
+/** What an escalation has recorded in each state. */
+const RECORDED: Readonly<Record<State, Partial<Escalation>>> = {
+	open: {},
+	draft: { draft: { since: 0 } },
+	screening: { screening: { since: 0 } },
+	answered: { answer: { at: 0 } },
+	withdrawn: { withdrawn: { at: 0 } },
+} as unknown as Record<State, Partial<Escalation>>;
+
 function escalation(
 	id: EscalationId,
 	state: State,
 	taskId: TaskId,
-): EscalationWire {
-	return {
+): Escalation {
+	const one: Escalation = {
 		id,
 		taskId,
 		title: `question ${String(id)}`,
-		state,
 		question: { markdown: "Merge\n  **now**?", at: 0 },
 		links: [],
 		origin: "member",
 		kind: "question",
 		createdAt: 0,
-	};
+		...RECORDED[state],
+	} as unknown as Escalation;
+	expect(escalationState(one)).toBe(state);
+	return one;
 }
 
-function board(): OrchestratorBoardWire {
-	const task = (id: TaskId, title: string, on: Map<number, State>) =>
-		({
-			id,
-			title,
-			escalations: [...on].map(([one, state]) =>
-				escalation(escalationId(one), state, id),
-			),
-		}) as unknown as TaskWire;
-	return {
-		tasks: [
-			task(taskId(7), "Fix the login", onTask),
-			task(taskId(8), "困りごと: x を追跡", tracking),
-		],
-	} as unknown as OrchestratorBoardWire;
-}
+const TASKS = [
+	{ id: taskId(7), title: "Fix the login" },
+	{ id: taskId(8), title: "困りごと: x を追跡" },
+] as readonly Pick<Task, "id" | "title">[] as readonly Task[];
+
+const store = fakeOf<EscalationRecords>("TaskStore", {
+	tasks: () => TASKS,
+	task: (id: TaskId) => TASKS.find((one) => one.id === id),
+	troubles: () => [],
+	escalations: () =>
+		[[taskId(7), onTask] as const, [taskId(8), tracking] as const].flatMap(
+			([id, on]) =>
+				[...on].map(([one, state]) => escalation(escalationId(one), state, id)),
+		),
+});
 
 function make(): EscalationNotifier {
 	return new EscalationNotifier({
 		model: () => model,
-		board,
+		store: () => store,
 		notify: (n) => sent.push(n),
 		clock: SYSTEM_CLOCK,
 	});
 }
 
 function step(n: EscalationNotifier, ms = NOTIFICATION_DEBOUNCE_MS + 1): void {
-	n.observe(board());
+	n.observe();
 	vi.advanceTimersByTime(ms);
 }
 

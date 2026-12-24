@@ -23,6 +23,7 @@
  * under its purity rule and the page under its own.
  */
 
+import { cutTo } from "../model/cutText.js";
 import { isRecord } from "../model/record.js";
 import { failureText } from "../model/failure.js";
 import type {
@@ -185,6 +186,11 @@ export class RpcError extends Error {
 		this.code = body.code;
 		this.data = body.data;
 	}
+}
+
+/** Whether `failure` is a peer's refusal (`RPC_ERRORS.refused`): its words are for the person as they are. */
+export function isRefused(failure: unknown): failure is RpcError {
+	return failure instanceof RpcError && failure.code === RPC_ERRORS.refused;
 }
 
 // --- The methods ------------------------------------------------------------
@@ -605,7 +611,7 @@ function preview(value: unknown): string {
 	} catch {
 		text = String(value);
 	}
-	return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+	return cutTo(text, 200);
 }
 
 // --- The Editor page's ends -------------------------------------------------------
@@ -1266,6 +1272,8 @@ export interface LspTraceEntry {
 	/** `system`: where the line came from, and the line. */
 	readonly source?: "stderr" | "devhub" | "anomaly";
 	readonly text?: string;
+	/** `system`: the server's process started here, so nothing asked before is answered. */
+	readonly started?: true;
 	/**
 	 * An anomaly said again, word for word: kept once, at its first time,
 	 * with how many times it was said in all (`× N`) and when last.

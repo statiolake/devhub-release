@@ -17,12 +17,18 @@
  *
  * What is printed was written by an Agent and by Marp, and is trusted no more
  * than a diagram is: the window is the boundary, as the image is for one.
+ *
+ * No file is replaced unasked. The save dialog asks about the one name it was
+ * given; about every other file an export would write over (a numbered image, a
+ * name whose extension was added here) DevHub asks as the dialog does, saying
+ * how many there are, and refusing goes back to the dialog.
  */
 
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, parse } from "node:path";
+import { basename, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { QuickPickRequestWire } from "../../ipc/quickPick.js";
 import type { SlideImages, SlidesPdf } from "../../ipc/slides.js";
 import { clipboardPng } from "./clipboardImage.js";
 import { Refusal } from "../../model/refusal.js";
@@ -70,6 +76,48 @@ export interface SlideExportHost {
 		options: Electron.BrowserWindowConstructorOptions,
 	) => Electron.BrowserWindow;
 	readonly writeFile: (path: string, bytes: Uint8Array) => Promise<void>;
+	readonly exists: (path: string) => Promise<boolean>;
+	/** The person's answer: the row's index, or -1 (`askForPage`). */
+	readonly ask: (request: QuickPickRequestWire) => Promise<number | string>;
+}
+
+/**
+ * The files to write, for the name the person chooses in the save dialog;
+ * `undefined` when cancelled. `pathsOf`: the files that name stands for.
+ */
+async function chosenPaths(
+	host: Pick<SlideExportHost, "showSaveDialog" | "exists" | "ask">,
+	options: Electron.SaveDialogOptions,
+	pathsOf: (chosen: string) => readonly string[],
+): Promise<readonly string[] | undefined> {
+	for (;;) {
+		const { canceled, filePath } = await host.showSaveDialog({
+			...options,
+			properties: ["createDirectory", "showOverwriteConfirmation"],
+		});
+		if (canceled || filePath === undefined || filePath === "") return undefined;
+		const paths = pathsOf(filePath);
+		const there: string[] = [];
+		for (const path of paths) {
+			if (path !== filePath && (await host.exists(path))) there.push(path);
+		}
+		const [first] = there;
+		if (first === undefined) return paths;
+		const named = `「${basename(first)}」`;
+		const answer = await host.ask({
+			title: options.title ?? "",
+			question:
+				there.length === 1
+					? `${named}はすでにあります。置き換えますか？`
+					: `${named}など ${String(there.length)} 個のファイルがすでにあります。置き換えますか？`,
+			rows: [
+				{ label: "置き換える", destroys: true },
+				{ label: "別の名前にする", refuses: true },
+			],
+		});
+		if (answer === 0) return paths;
+		if (answer !== 1) return undefined;
+	}
 }
 
 /** A name a dialog can suggest: no directory, nothing a file system minds. */
@@ -156,21 +204,19 @@ export async function saveSlidesPdf(
 			"The slides to print are too large.",
 			"スライドが大きすぎるため、PDF にできません。",
 		);
-	const chosen = await host.showSaveDialog({
-		title: "スライドを PDF として保存",
-		defaultPath: `${safeFileName(slides.name, "slides")}.pdf`,
-		filters: [{ name: "PDF", extensions: ["pdf"] }],
-		properties: ["createDirectory", "showOverwriteConfirmation"],
-	});
-	if (
-		chosen.canceled ||
-		chosen.filePath === undefined ||
-		chosen.filePath === ""
-	)
-		return undefined;
-	const path = chosen.filePath.toLowerCase().endsWith(".pdf")
-		? chosen.filePath
-		: `${chosen.filePath}.pdf`;
+	const [path] =
+		(await chosenPaths(
+			host,
+			{
+				title: "スライドを PDF として保存",
+				defaultPath: `${safeFileName(slides.name, "slides")}.pdf`,
+				filters: [{ name: "PDF", extensions: ["pdf"] }],
+			},
+			(chosen) => [
+				chosen.toLowerCase().endsWith(".pdf") ? chosen : `${chosen}.pdf`,
+			],
+		)) ?? [];
+	if (path === undefined) return undefined;
 	await host.writeFile(path, await printSlides(host, slides));
 	return path;
 }
@@ -208,27 +254,24 @@ export function slideImagePaths(chosen: string, count: number): string[] {
 
 /** Ask where, and write the slides there; `[]` when cancelled. */
 export async function saveSlideImages(
-	host: Pick<SlideExportHost, "showSaveDialog" | "writeFile">,
+	host: Omit<SlideExportHost, "createWindow">,
 	slides: SlideImages,
 ): Promise<readonly string[]> {
 	const images = pngs(slides);
 	const several = images.length > 1;
-	const chosen = await host.showSaveDialog({
-		title: "スライドを画像として保存",
-		defaultPath: `${safeFileName(slides.name, "slides")}.png`,
-		message: several
-			? `${images.length} 枚のスライドを、選んだ名前の横に name-01.png、name-02.png… として保存します。`
-			: undefined,
-		filters: [{ name: "PNG 画像", extensions: ["png"] }],
-		properties: ["createDirectory", "showOverwriteConfirmation"],
-	});
-	if (
-		chosen.canceled ||
-		chosen.filePath === undefined ||
-		chosen.filePath === ""
-	)
-		return [];
-	const paths = slideImagePaths(chosen.filePath, images.length);
+	const paths =
+		(await chosenPaths(
+			host,
+			{
+				title: "スライドを画像として保存",
+				defaultPath: `${safeFileName(slides.name, "slides")}.png`,
+				message: several
+					? `${images.length} 枚のスライドを、選んだ名前の横に name-01.png、name-02.png… として保存します。`
+					: undefined,
+				filters: [{ name: "PNG 画像", extensions: ["png"] }],
+			},
+			(chosen) => slideImagePaths(chosen, images.length),
+		)) ?? [];
 	for (const [at, path] of paths.entries()) {
 		await host.writeFile(path, images[at]!);
 	}

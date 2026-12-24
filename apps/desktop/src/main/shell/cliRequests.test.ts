@@ -117,10 +117,10 @@ describe("`devhub --agent`", () => {
 				},
 			}),
 			cliTell: () => ({
-				caller: ({ origin, machine, context }) =>
+				caller: ({ origin, machine }) =>
 					Promise.resolve(
 						settledCaller(
-							tellCaller(origin, machine, undefined, context),
+							tellCaller(origin, machine),
 							connected,
 							() => WORKSPACE,
 						),
@@ -194,6 +194,8 @@ describe("`devhub --agent`", () => {
 	it("names the profiles there are when the one asked for is not", async () => {
 		await expect(
 			starts().by({ kind: "terminal" }, [], "nobody"),
-		).rejects.toThrow("'nobody' というエージェントのプロファイルはありません");
+		).rejects.toThrow(
+			"「nobody」というエージェントプロファイルはありません。設定にあるプロファイルは",
+		);
 	});
 });

@@ -5,16 +5,16 @@
  *
  *     API                        ~23%
  *     [hatched bar]
- *     ~$23.40 / $100 this month (DevHub)
+ *     ~$23.40 / $100.00 this month (DevHub)
  */
 
 import type { TooltipMeterLine } from "../../tooltip/lines";
 import type { ApiUsageLineWire } from "../../../ipc/usageLimits";
-import { countedAtDearest } from "../../../model/tokenPrices";
-
-function usd(value: number): string {
-  return Number.isInteger(value) ? `$${String(value)}` : `$${value.toFixed(2)}`;
-}
+import { formatCost } from "../../../model/tokenFigures";
+import {
+  countedAtDearest,
+  CREDIT_RECHECK_MS,
+} from "../../../model/tokenPrices";
 
 /**
  * How much of the monthly limit is used: DevHub's tracked spend / limit.
@@ -66,7 +66,7 @@ export function apiSupplement(line: ApiUsageLineWire): string {
     case "credit-exhausted":
       return "クレジット切れ · API が拒否";
     case "spend":
-      return `今月 ~$${line.spendUsd.toFixed(2)} / ${usd(line.limitUsd)}（DevHub）${(apiUsedPercent(line) ?? 0) >= 100 ? " · 上限に到達" : ""}${unpriced(line, " · ")}${unread(line, " · ")}`;
+      return `今月 ~${formatCost(line.spendUsd)} / ${formatCost(line.limitUsd)}（DevHub）${(apiUsedPercent(line) ?? 0) >= 100 ? " · 上限に到達" : ""}${unpriced(line, " · ")}${unread(line, " · ")}`;
   }
 }
 
@@ -74,9 +74,9 @@ export function apiSupplement(line: ApiUsageLineWire): string {
 export function apiExplain(line: ApiUsageLineWire): string | undefined {
   switch (line.kind) {
     case "spend":
-      return `DevHub 自身が記録した今月の API 使用量 ~$${line.spendUsd.toFixed(2)} / ${usd(line.limitUsd)}: このキーの DevHub での使用分だけを数え、他での使用は含まない${unpriced(line, "。")}${unread(line, "。")}`;
+      return `DevHub 自身が記録した今月の API 使用量 ~${formatCost(line.spendUsd)} / ${formatCost(line.limitUsd)}: このキーの DevHub での使用分だけを数え、他での使用は含まない${unpriced(line, "。")}${unread(line, "。")}`;
     case "credit-exhausted":
-      return "API がリクエストを拒否: 組織のクレジット残高不足。6 時間後、リクエストが成功したとき、またはキーを登録し直した後に再試行";
+      return `API がリクエストを拒否: 組織のクレジット残高不足。${String(CREDIT_RECHECK_MS / 3_600_000)} 時間後、リクエストが成功したとき、またはキーを登録し直した後に再試行`;
     case "no-api-key":
       return line.hint;
     default:

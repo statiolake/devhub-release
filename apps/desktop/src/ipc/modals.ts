@@ -288,6 +288,26 @@ export type PageModal = Extract<
 	}
 >;
 
+/**
+ * The questions a phone answers for itself (`docs/web-ui.md`, "Sheets"): what
+ * a close, a restart or a reviewed message it asked for has to ask. Trust, an
+ * import of cookies and voice input's download are asked at the desktop only.
+ */
+export type PhoneAsk = Extract<
+	ModalRequest,
+	{
+		readonly kind: "worktree-close" | "close-confirmation" | "injection-review";
+	}
+>;
+
+export function isPhoneAsk(request: ModalRequest): request is PhoneAsk {
+	return (
+		request.kind === "worktree-close" ||
+		request.kind === "close-confirmation" ||
+		request.kind === "injection-review"
+	);
+}
+
 const unknown = {
 	diagnostic: oneOf(...DIAGNOSTIC_CODES),
 	reason: optional(record({ message: text, shown: text })),
@@ -339,6 +359,5 @@ export const MODAL_CALLS = family("modals", {
 	 */
 	openModal: call<(request: PageModal) => string>({
 		heard: takes(["request", pageModal]),
-		phone: "acts",
 	}),
 });

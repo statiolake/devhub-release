@@ -1,8 +1,8 @@
 /**
  * Claude's API key, by its reference (`docs/claude-billing.md`): one of
  * `[claude] api_keys`, a secret reference (`model/secretRef.ts`). Main
- * resolves it at the SDK backend's start and hands it over in a file the
- * bridge reads and deletes (`sdkBridgeMain.ts`); nothing here holds it.
+ * resolves it at each start of a CLI on it and hands it over in a file the
+ * start reads and deletes (`apiKeyStart.ts`); nothing here holds it.
  */
 
 import type { KeyRemedyWire, KeyStateWire } from "../../ipc/appShell.js";
@@ -103,7 +103,7 @@ export class KeyProbe {
 		return this.#of(source).last?.state;
 	}
 
-	/** Whether `source` is known to be there: the SDK backend is chosen only then (`claudeBilling.ts`). */
+	/** Whether `source` is known to be there: the key is given only then (`claudeBilling.ts`). */
 	readable(source: ApiKeySource): boolean {
 		return this.state(source) === "registered";
 	}

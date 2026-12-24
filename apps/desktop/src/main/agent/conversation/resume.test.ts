@@ -5,8 +5,9 @@
  * `codex` made in a temporary directory.
  */
 
+import { anAgentId } from "../../../model/ids.testKit.js";
+import { type AgentId, sessionId, type SessionId } from "../../../model/ids.js";
 import { codexThreadFolders } from "./codex/sessionFiles.js";
-import { sessionId, type SessionId } from "../../../model/ids.js";
 import { claudeProjectName } from "./claude/sessionFiles.js";
 import { describe, beforeEach, afterEach, it, expect } from "vitest";
 import {
@@ -29,7 +30,7 @@ import {
 	CLAUDE,
 	CODEX,
 	drawnAs,
-	drawnAsSync,
+	programSaying,
 } from "./sessions.testKit.js";
 import {
 	listPastSessions,
@@ -39,11 +40,7 @@ import {
 } from "./resume.js";
 import { Refusal } from "../../../model/refusal.js";
 import type { Runtime } from "../../runtime/runtime.js";
-import {
-	parseCodexListing,
-	importedThreadIds,
-	codexImportedThreads,
-} from "./codex/sessions.js";
+import { importedThreadIds, codexImportedThreads } from "./codex/sessions.js";
 import type { SessionProfile, RepositoryWorktrees } from "./sessionReading.js";
 import { claudeSessionPresent, carryClaudeSession } from "./claude/sessions.js";
 
@@ -358,7 +355,14 @@ done
 		});
 	});
 
-	it("leaves out a Codex thread whose id leads out of its folder, and lists the rest", () => {
+	const codexListing = (stdout: string, stderr = "") =>
+		listPastSessions(
+			programSaying(fakeRuntime(dir), stdout, stderr),
+			CODEX,
+			"/work/project",
+		);
+
+	it("leaves out a Codex thread whose id leads out of its folder, and lists the rest", async () => {
 		const thread = (id: string) => ({
 			id,
 			preview: "hi",
@@ -371,28 +375,28 @@ done
 			result: { data: [thread("../elsewhere"), thread("t-1")] },
 		};
 		expect(
-			parseCodexListing(JSON.stringify(answer), "").map((one) => one.id),
+			(await codexListing(JSON.stringify(answer))).map((one) => one.id),
 		).toEqual(["t-1"]);
 	});
 
-	it("says what Codex said when it refuses, or that it ended without answering", () => {
+	it("says what Codex said when it refuses, or that it ended without answering", async () => {
 		expect(
-			drawnAsSync(() =>
-				parseCodexListing(
+			await drawnAs(
+				codexListing(
 					'{"id":1,"result":{}}\n{"id":2,"error":{"code":-32600,"message":"no such cwd"}}\n',
-					"",
 				),
 			),
 		).toMatchObject({
 			code: "sessions_unreadable",
-			detail: "codex がスレッドを一覧できませんでした: no such cwd (-32600)",
+			detail:
+				"codex app-server がスレッドを一覧できませんでした: no such cwd (-32600)",
 		});
 		expect(
-			drawnAsSync(() => parseCodexListing("", "error: not logged in\n")),
+			await drawnAs(codexListing("", "error: not logged in\n")),
 		).toMatchObject({
 			code: "sessions_unreadable",
 			detail:
-				"codex app-server がスレッドを一覧せずに終了しました: error: not logged in",
+				"codex app-server がスレッドを一覧できませんでした: codex app-server が答えずに終了しました: error: not logged in",
 		});
 	});
 });
@@ -759,10 +763,10 @@ describe("a Workspace's sessions across its repository's worktrees", () => {
 				metaOf: (
 					id,
 				):
-					| { meta: Record<string, string>; liveAgentId?: string }
+					| { meta: Record<string, string>; liveAgentId?: AgentId }
 					| undefined =>
 					id === "here"
-						? { meta: { parent: "orch" }, liveAgentId: "a1" }
+						? { meta: { parent: "orch" }, liveAgentId: anAgentId("a1") }
 						: id === "gone"
 							? { meta: {} }
 							: undefined,

@@ -4,10 +4,6 @@
 
 import type { AgentId } from "../../../model/ids.js";
 import type { MachineId } from "../../../model/machineId.js";
-import {
-	parseContext,
-	type SessionContext,
-} from "../../orchestrator/sessionContext.js";
 import type { PersonProof } from "../../../model/personGives.js";
 import { parsePaneOrigin } from "../../../model/paneOrigin.js";
 import { Refusal } from "../../../model/refusal.js";
@@ -40,11 +36,6 @@ export type TellCaller = CallerPlace & {
 	readonly machine: MachineId;
 	/** `--as NAME`: what an outside caller is called. */
 	readonly label?: string;
-	/**
-	 * Its session's `DEVHUB_CONTEXT`, read: the start-time hint of what it
-	 * is for. The live state wins over it (`TellCall.sessionContext`).
-	 */
-	readonly context?: SessionContext;
 	/**
 	 * It names no Agent: whether its process is known to be the person's, in
 	 * a terminal of DevHub's here that only they have used
@@ -82,7 +73,6 @@ export function tellCaller(
 	origin: string | undefined,
 	machine: MachineId,
 	label?: string,
-	context?: string,
 ): TellCaller {
 	const fromOrigin = parsePaneOrigin(origin);
 	if (fromOrigin !== undefined) {
@@ -91,12 +81,7 @@ export function tellCaller(
 			throw new Refusal(
 				`--as は DevHub が起動していない呼び出し元のためのものです。ここは DevHub の中 (${fromOrigin.agentId === undefined ? "ターミナル" : `エージェント ${fromOrigin.agentId}`}) なので、--as を外して実行してください。`,
 			);
-		const hint = parseContext(context);
-		return {
-			...fromOrigin,
-			machine,
-			...(hint === undefined ? {} : { context: hint }),
-		};
+		return { ...fromOrigin, machine };
 	}
 	// Everybody else: a process DevHub did not start.
 	return {
@@ -125,11 +110,14 @@ export function openedTerminalNote(caller: TellCaller): string {
 		: "";
 }
 
+/** What a caller is called that is a terminal and no Agent. */
+export const NO_AGENT = "エージェントでないターミナル";
+
 /** What a question about a secret calls an asker that is no Agent. */
 export function noAgentName(caller: TellCaller | undefined): string {
 	const name =
 		caller === undefined || caller.proof?.kind === "terminal"
-			? "エージェントでないターミナル"
+			? NO_AGENT
 			: "エージェントのものか確かめられない呼び出し元";
 	return caller?.label === undefined ? name : `${name} (${caller.label})`;
 }

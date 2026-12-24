@@ -5,7 +5,6 @@ import { AcpAdapter } from "./acp/adapter.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { CodexAdapter } from "./codex/adapter.js";
 import {
-	isForkAt,
 	markLine,
 	markOf,
 	RESTART_MARK,
@@ -85,11 +84,4 @@ describe("a journal's marks", () => {
 		expect(markOf('{"type":"devhub_history","record":{}}')).toBeUndefined();
 		expect(markOf('{"type":"devhub_resume","sess')).toBeUndefined();
 	});
-});
-
-it("cuts OpenCode's session only at a message's name", () => {
-	expect(isForkAt("user:msg_a1")).toBe(true);
-	expect(isForkAt("reply:msg_a1")).toBe(true);
-	expect(isForkAt("reply:$(true)")).toBe(false);
-	expect(isForkAt("msg_a1")).toBe(false);
 });

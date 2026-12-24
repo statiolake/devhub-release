@@ -12,6 +12,7 @@
 import type { Placement } from "../context";
 import { defineOperator } from "../registry";
 import { indentOf } from "../text";
+import { isEmptyRange } from "../types";
 import { storeDeleted } from "./delete";
 
 export const changeOperator = defineOperator({
@@ -32,9 +33,7 @@ export const changeOperator = defineOperator({
         });
       } else if (target.type === "block") {
         target.ranges.forEach((range, i) => {
-          const empty =
-            range.startLineNumber === range.endLineNumber &&
-            range.startColumn === range.endColumn;
+          const empty = isEmptyRange(range);
           if (empty && i > 0) return;
           if (!empty) ctx.edit(range, "");
           places.push({

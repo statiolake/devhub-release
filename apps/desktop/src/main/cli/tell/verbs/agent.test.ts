@@ -346,7 +346,7 @@ describe("agent show", () => {
 			"Claude 1 (aaaa1111-0000)  claude/gui, profile claude, in app (/src/app)",
 			`status    waiting for 30s (since ${dateTime(90_000)}), turn running`,
 			"activity  Running tests (最後の変化は たった今)",
-			"requests  質問 req-1, tool req-2 (DevHub で答えるもの)",
+			"requests  質問 req-1, 許可の確認 req-2 (DevHub で答えるもの)",
 			"unread    まだ読んでいない項目 2 件。cursor e3",
 			"context   50000 / 200000 tokens (25%)",
 			`cache     ${dateTime(400_000)} まで warm (TTL 300s)、ヒット 90%、ミス 1 回`,

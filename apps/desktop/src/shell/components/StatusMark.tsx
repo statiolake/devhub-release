@@ -270,6 +270,15 @@ function Mark({
   );
 }
 
+/** A state's mark where its words are said beside it already: a tooltip's line. */
+export function StatusPicture({ status }: { readonly status: Status }) {
+  return (
+    <span className="mac-status" data-status={status} aria-hidden="true">
+      <Mark status={status} />
+    </span>
+  );
+}
+
 export interface StatusMarkProps {
   readonly status: Status;
   /**

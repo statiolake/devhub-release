@@ -84,6 +84,7 @@ import {
 } from "./ConversationContext";
 import { answerSource } from "./AssistantView";
 import { copySelected, hasSelection } from "./copyAcross";
+import { CONVERSATION } from "./chunkElements";
 import { openLinkMenu } from "./linkMenu";
 import { EntryTreeContext, useEntryTreeStore } from "./EntryView";
 import { CompactingView } from "./TranscriptLines";
@@ -494,8 +495,7 @@ export function ConversationSurface({
         ) ?? []),
       ].filter(
         (card) =>
-          card.closest(".conversation-surface") === surface.current &&
-          answersOnView(card),
+          card.closest(CONVERSATION) === surface.current && answersOnView(card),
       );
       const card = cards.find((one) => one.contains(at)) ?? cards[0];
       if (card === undefined) return input;
@@ -560,27 +560,6 @@ export function ConversationSurface({
     };
   }, [hold]);
 
-  // A request that is gone, answered here or elsewhere or withdrawn, takes
-  // what was being written for it along.
-  const asked = useRef<readonly string[]>([]);
-  const read =
-    unread === undefined &&
-    notStarted === undefined &&
-    transcript.state.phase === "ready" &&
-    !isRestoring(transcript, partial);
-  useEffect(() => {
-    // One not read, or being read again (its engine was started anew), has
-    // none of what is asked yet.
-    if (!read) return;
-    const now = transcript.requests.map((request) => request.id);
-    for (const request of asked.current)
-      if (!now.includes(request as (typeof now)[number]))
-        for (const part of ["answers", "choice"] as const)
-          void actions
-            .saveDraft("", { kind: "request", request, part })
-            .catch(actions.reportFailure);
-    asked.current = now;
-  }, [transcript.requests, actions, read]);
   // A rewound message's words go back to the composer, each rewind once.
   const [restored, setRestored] = useState<CameBack | undefined>(undefined);
   // So do those left unsent in a session gone on with.
@@ -675,6 +654,11 @@ export function ConversationSurface({
   // Shown, or read for the first time while shown, it is arrived at: what
   // waits in it was there before the person was.
   const accepting = composerRefusal(transcript.state) === undefined;
+  const read =
+    unread === undefined &&
+    notStarted === undefined &&
+    transcript.state.phase === "ready" &&
+    !isRestoring(transcript, partial);
   const arrived = useRef(false);
   useLayoutEffect(() => {
     if (hidden) {
@@ -1112,6 +1096,7 @@ export function ConversationSurface({
                                               pending={held}
                                               state={transcript.state}
                                               unasked={transcript.unasked}
+                                              withheld={transcript.withheld}
                                               afterFailure={
                                                 lastEnd(transcript)?.outcome ===
                                                 "failed"

@@ -52,9 +52,14 @@ export function agentIdWritten(value: unknown): AgentId | undefined {
     : undefined;
 }
 
+const SLUG_MAX = 64;
+
 export function isSlug(raw: string): boolean {
-  return /^[a-z][a-z0-9_-]{0,63}$/.test(raw);
+  return raw.length <= SLUG_MAX && /^[a-z][a-z0-9_-]*$/.test(raw);
 }
+
+/** What `isSlug` takes. */
+export const SLUG_WORDS = `英小文字で始まる英小文字・数字・-・_ の ${String(SLUG_MAX)} 文字以内`;
 
 /** A validated configuration identifier, distinct from a runtime UUID. */
 export function agentProfileId(raw: string): AgentProfileId {

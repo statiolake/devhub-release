@@ -9,6 +9,7 @@
  *   trusted (`whyNotRun`).
  */
 
+import { climbsAboveRoot } from "../../model/pathNames.js";
 import { failureReason } from "../failureReason.js";
 
 /** How often a question is asked while trust changes, before it is taken as not trusted. */
@@ -49,9 +50,13 @@ export class TrustEpoch {
 	}
 }
 
+const CLIMBS =
+	"パスの `..` がルート（/）より上を指していて、どのフォルダのものか決められません";
+
 /**
  * Why each of `targets` may not run, as `ask` says, or `undefined` when it
- * may. An `ask` that throws, or answers for other than each, counts every
+ * may. One whose path climbs above `/` may not, whatever `ask` says: which
+ * folder it is in is not to be guessed. An `ask` that throws, or answers for other than each, counts every
  * one as in a folder that is not trusted.
  */
 export async function whyNotRun(
@@ -65,7 +70,9 @@ export async function whyNotRun(
 			throw new Error(
 				`${String(covered.length)} answers came for ${String(targets.length)} programs`,
 			);
-		return covered;
+		return covered.map((why, at) =>
+			climbsAboveRoot(targets[at]!) ? CLIMBS : why,
+		);
 	} catch (failure: unknown) {
 		const why = `場所を判断できなかったため、信頼されていないフォルダにあるものとして扱います: ${failureReason(failure, "where the programs are was not told").replace(/。$/u, "")}`;
 		return targets.map(() => why);

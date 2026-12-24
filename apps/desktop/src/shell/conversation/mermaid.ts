@@ -26,7 +26,7 @@ import {
   type SvgResult,
 } from "./diagramSvg";
 import type { DiagramTheme } from "./diagramTheme";
-import { KeptDrawings } from "./kept";
+import { drawingKey, KeptDrawings } from "./kept";
 import type { MermaidSvg } from "./mermaidDraw";
 
 /** The frame's page, at an origin of its own. */
@@ -139,10 +139,6 @@ export function checkedSvg(result: MermaidSvg): MermaidSvg {
 
 const drawings = new KeptDrawings<SvgResult>(64);
 
-function keyOf(source: string, theme: DiagramTheme): string {
-  return `${JSON.stringify(theme)}\n${source}`;
-}
-
 /**
  * The drawing of `source` under `theme` if it has already been made, so a
  * block drawn again — the answer settling into one document — starts as the
@@ -152,7 +148,7 @@ export function drawnMermaid(
   source: string,
   theme: DiagramTheme,
 ): SvgResult | undefined {
-  return drawings.drawn(keyOf(source, theme));
+  return drawings.drawn(drawingKey(source, theme));
 }
 
 /**
@@ -164,7 +160,7 @@ export function renderMermaid(
   theme: DiagramTheme,
 ): Promise<SvgResult> {
   return drawings.render(
-    keyOf(source, theme),
+    drawingKey(source, theme),
     async () => {
       if (source.length > MAX_MERMAID_SOURCE)
         return {

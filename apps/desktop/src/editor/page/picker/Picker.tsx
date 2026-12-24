@@ -28,7 +28,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { baseName } from "../../../model/pathNames";
+import { readingWords } from "../files";
 import { placeKeys } from "../personKeymap";
 import {
   marked,
@@ -254,7 +254,7 @@ function PickerPanel({
   const more = placeKeys("picker", "scope");
   const nothing =
     grep && !state.ignored
-      ? `結果なし。除外中のファイルは検索していません${more === undefined ? "" : `（${more} で検索）`}`
+      ? `${empty.noMatch ?? ""}。除外中のファイルは検索していません${more === undefined ? "" : `（${more} で検索）`}`
       : empty.noMatch;
 
   const note = cutShortNote(
@@ -387,12 +387,7 @@ function PreviewInstead({
 }) {
   switch (said.kind) {
     case "reading":
-      return (
-        <Waiting
-          key={said.path}
-          label={`${baseName(said.path)} を読み込み中…`}
-        />
-      );
+      return <Waiting key={said.path} label={readingWords(said.path)} />;
     case "note":
       return <p className="devhub-picker-note">{said.text}</p>;
     case "unopened": {

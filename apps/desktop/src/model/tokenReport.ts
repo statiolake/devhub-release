@@ -25,13 +25,12 @@
  * Pure: no clock, no I/O.
  */
 
-import { DAY_MS, HOUR_MS } from "./clock.js";
+import { DAY_MS, MINUTE_MS } from "./clock.js";
 import type { Sent } from "../ipc/sent.js";
 import type { Workspace } from "./workspace.js";
 import type { SessionId } from "./ids.js";
 import type { TaskId } from "./orchestrationIds.js";
 import type {
-  TokenGrouping,
   TokenRangeKind,
   TokenReportWire,
   TokenRole,
@@ -39,25 +38,29 @@ import type {
   TokenRowWire,
   TokenTotalsWire,
 } from "../ipc/tokenUsage.js";
+import type { TokenGrouping } from "./tokenGroupings.js";
 import {
   type IndexedRecord,
   type UsedTokens,
   TOKEN_RETENTION_MS,
 } from "./tokenIndex.js";
 import {
-  CACHE_WRITE_1H,
-  CACHE_WRITE_5M,
+  allTokens,
   canonicalModel,
   costOf,
+  type InputParts,
+  inputPrices,
+  inputTokens,
   limitRatesFor,
   modelLabel,
   PRICE_TABLE,
   PRICES_AS_OF,
   ratesFor,
   unpricedName,
-  weightedInput,
+  weightedParts,
 } from "./tokenPrices.js";
 import { reportText, type ReportText } from "./tokenReportWords.js";
+import { FIVE_HOUR_MINUTES, WEEK_MINUTES } from "./usage.js";
 import { nearestHolding } from "./pathWithin.js";
 import { baseName, stripSlashes } from "./pathNames.js";
 import { sshHostOf, type MachineId } from "./machineId.js";
@@ -72,6 +75,19 @@ export interface SessionOwner {
   readonly workspaceId?: string;
   readonly workspaceLabel?: string;
   readonly role: Exclude<TokenRole, "outside">;
+}
+
+/**
+ * What an Agent of DevHub's is to a report: the orchestrator's own (`orchestrator`
+ * is that one's id), one under its management — every task's — or neither.
+ */
+export function ownerRole(
+  agent: { readonly id?: string; readonly managed: boolean },
+  orchestrator: string | undefined,
+): SessionOwner["role"] {
+  if (agent.id !== undefined && agent.id === orchestrator)
+    return "orchestrator";
+  return agent.managed ? "worker" : "unmanaged";
 }
 
 /** A task, with who was bound to it and when. */
@@ -175,9 +191,19 @@ export function resolveRange(
 ): ResolvedRange {
   switch (kind) {
     case "window5h":
-      return planWindow(kind, 5 * HOUR_MS, windows.fiveHourResetsAt, now);
+      return planWindow(
+        kind,
+        FIVE_HOUR_MINUTES * MINUTE_MS,
+        windows.fiveHourResetsAt,
+        now,
+      );
     case "week":
-      return planWindow(kind, 7 * DAY_MS, windows.weekResetsAt, now);
+      return planWindow(
+        kind,
+        WEEK_MINUTES * MINUTE_MS,
+        windows.weekResetsAt,
+        now,
+      );
     case "today":
       return {
         kind,
@@ -219,22 +245,14 @@ interface Tally {
   cacheRead: number;
   cacheWrite5m: number;
   cacheWrite1h: number;
-  weightedInput: number;
-  weightedParts: InputParts;
+  weightedParts: { -readonly [Kind in keyof InputParts]: number };
   weightedOutput: number;
   cost: number;
   unpricedTokens: number;
   readonly unpricedModels: Set<string>;
 }
 
-type InputParts = {
-  input: number;
-  cacheRead: number;
-  cacheWrite5m: number;
-  cacheWrite1h: number;
-};
-
-const noParts = (): InputParts => ({
+const noParts = (): Tally["weightedParts"] => ({
   input: 0,
   cacheRead: 0,
   cacheWrite5m: 0,
@@ -248,7 +266,6 @@ const tally = (): Tally => ({
   cacheRead: 0,
   cacheWrite5m: 0,
   cacheWrite1h: 0,
-  weightedInput: 0,
   weightedParts: noParts(),
   weightedOutput: 0,
   cost: 0,
@@ -260,7 +277,6 @@ const tally = (): Tally => ({
 interface Weighed {
   readonly record: UsedTokens;
   readonly total: number;
-  readonly weightedInput: number;
   readonly weightedParts: InputParts;
   readonly weightedOutput: number;
   readonly cost: number;
@@ -270,19 +286,13 @@ interface Weighed {
 
 function weigh(record: UsedTokens): Weighed {
   const { counts } = record;
-  const total =
-    counts.input +
-    counts.output +
-    counts.cacheRead +
-    counts.cacheWrite5m +
-    counts.cacheWrite1h;
+  const total = allTokens(counts);
   const fast = record.fast === true;
   const at = ratesFor(record.model, counts, fast);
   if (at === undefined)
     return {
       record,
       total,
-      weightedInput: 0,
       weightedParts: noParts(),
       weightedOutput: 0,
       cost: 0,
@@ -291,14 +301,7 @@ function weigh(record: UsedTokens): Weighed {
   return {
     record,
     total,
-    weightedInput: weightedInput(counts, at),
-    // Each part as weightedInput weighs it, at this request's own read price.
-    weightedParts: {
-      input: counts.input,
-      cacheRead: (counts.cacheRead * at.cacheRead) / at.input,
-      cacheWrite5m: counts.cacheWrite5m * CACHE_WRITE_5M,
-      cacheWrite1h: counts.cacheWrite1h * CACHE_WRITE_1H,
-    },
+    weightedParts: weightedParts(counts, at),
     weightedOutput: (counts.output * at.output) / at.input,
     cost: costOf(counts, at),
   };
@@ -312,7 +315,6 @@ function add(into: Tally, one: Weighed): void {
   into.cacheRead += counts.cacheRead;
   into.cacheWrite5m += counts.cacheWrite5m;
   into.cacheWrite1h += counts.cacheWrite1h;
-  into.weightedInput += one.weightedInput;
   into.weightedParts.input += one.weightedParts.input;
   into.weightedParts.cacheRead += one.weightedParts.cacheRead;
   into.weightedParts.cacheWrite5m += one.weightedParts.cacheWrite5m;
@@ -325,8 +327,7 @@ function add(into: Tally, one: Weighed): void {
 }
 
 export function totalsOf(t: Tally): TokenTotalsWire {
-  const processedInput =
-    t.input + t.cacheRead + t.cacheWrite5m + t.cacheWrite1h;
+  const processedInput = inputTokens(t);
   return {
     requests: t.requests,
     input: t.input,
@@ -335,8 +336,8 @@ export function totalsOf(t: Tally): TokenTotalsWire {
     cacheWrite5m: t.cacheWrite5m,
     cacheWrite1h: t.cacheWrite1h,
     processedInput,
-    total: processedInput + t.output,
-    weightedInput: t.weightedInput,
+    total: allTokens(t),
+    weightedInput: inputTokens(t.weightedParts),
     weightedParts: { ...t.weightedParts },
     weightedOutput: t.weightedOutput,
     cost: t.cost,
@@ -629,11 +630,8 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
       rows: PRICE_TABLE.map((row) => ({
         model: row.model,
         label: row.label,
-        input: row.input,
+        ...inputPrices(row),
         output: row.output,
-        cacheRead: row.cacheRead,
-        cacheWrite5m: row.input * CACHE_WRITE_5M,
-        cacheWrite1h: row.input * CACHE_WRITE_1H,
       })),
     },
     sources: input.sources ?? [],

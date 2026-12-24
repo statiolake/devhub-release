@@ -37,12 +37,15 @@ function stagedPath(path: string): string {
   return `${path}.${String(process.pid)}.${randomBytes(4).toString("hex")}.tmp`;
 }
 
-/** The end of a staged file's name, its process first; and as `state.json`'s was once, which may be there still. */
-const STAGED = /^\.(?:(\d+)\.[0-9a-f]{8}\.tmp|tmp\.(\d+)\.\d{13})$/u;
+/** What `stagedPath` adds to a name, its process first. */
+const ADDED = String.raw`\.(\d+)\.[0-9a-f]{8}\.tmp`;
+/** The end of a staged file's name; and as `state.json`'s was once, which may be there still. */
+const STAGED_END = String.raw`(?:${ADDED}|\.tmp\.(\d+)\.\d{13})$`;
+const STAGED = new RegExp(`^${STAGED_END}`, "u");
 
 /** Whether `name` is a write's that has not ended, or never did: no file of its own. */
 export function isStaged(name: string): boolean {
-  const from = /\.(?:\d+\.[0-9a-f]{8}\.tmp|tmp\.\d+\.\d{13})$/u.exec(name);
+  const from = new RegExp(STAGED_END, "u").exec(name);
   return from !== null && from.index > 0;
 }
 
@@ -209,7 +212,7 @@ export async function replaceDirectory<T>(
  */
 export function whyUnwritten(error: unknown): string {
   const message = failureText(error);
-  return message.replace(/\.\d+\.[0-9a-f]{8}\.tmp/gu, "");
+  return message.replace(new RegExp(ADDED, "gu"), "");
 }
 
 /** `text` as the staged file, on disk when it returns: what a rename then puts in place survives the power going. */

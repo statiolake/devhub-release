@@ -19,11 +19,11 @@ import {
   type RefObject,
 } from "react";
 import { Sheet } from "./Sheet";
+import { Segmented } from "../shell/components/Segmented";
 import { ordered } from "../shell/statusBar/StatusBar";
 import {
   controlOf,
   isPressable,
-  StatusChoices,
   StatusGlyph,
   StatusWords,
 } from "../shell/statusBar/StatusItemParts";
@@ -148,9 +148,11 @@ function SheetItem({ item }: { readonly item: StatusItem }) {
     item.choices !== undefined ? (
       <div className="web-status-set">
         <StatusGlyph item={item} place="web-status" />
-        <StatusChoices
-          choices={item.choices}
-          tooltip={item.tooltip}
+        <Segmented
+          label={item.tooltip}
+          options={item.choices.options}
+          chosen={item.choices.chosen}
+          onChoose={item.choices.choose}
           className="web-status-choices"
         />
       </div>

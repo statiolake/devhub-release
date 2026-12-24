@@ -4,9 +4,10 @@
  * about its task; once it is over, the leader is told to catch up.
  */
 
+import { shortId } from "../../model/idNames.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId } from "../../model/ids.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import type { PlanReview } from "./planReview.js";
 import { directEnterMessage } from "./memberMessages.js";
 import { DIRECT_TALK } from "../../model/directTalk.js";
@@ -14,7 +15,6 @@ import type { Task } from "../../model/tasks.js";
 import { recordTaking } from "../../model/taskPresence.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
 import type { TaskStore } from "./taskStore.js";
-import { shortId } from "./eventWords.js";
 import type { OrchestratorEvent } from "./events.js";
 import { injected } from "../../model/injectedTexts.js";
 import { forkSubjects } from "./forkDelivery.js";
@@ -29,7 +29,7 @@ import type { LeaderTurns } from "./leaderTurns.js";
 
 export interface DirectTalkPorts {
 	/** What the service was handed. */
-	readonly host: Pick<OrchestratorServicePorts, "agents" | "log">;
+	readonly host: Pick<OrchestratorServicePorts, "agent" | "agents" | "log">;
 	readonly store: Pick<
 		TaskStore,
 		"orchestratorAgentId" | "setDirectTalk" | "task" | "tasks" | "worked"
@@ -68,7 +68,7 @@ export class DirectTalk {
 	 * act of theirs once the agent is seen to start on it (`watchWorking`).
 	 */
 	personSent(agentId: AgentId): string | undefined {
-		const live = this.ports.host.agents().find((one) => one.id === agentId);
+		const live = this.ports.host.agent(agentId);
 		if (live === undefined) return undefined;
 		this.#direct.set(agentId, { armed: live.status !== "working" });
 		// Writing to an agent the orchestrator manages starts direct talk:
@@ -225,7 +225,7 @@ export class DirectTalk {
 		const { task } = found;
 		this.ports.store.setDirectTalk(found.record.agentId, this.ports.now());
 		this.ports.host.log(
-			`[direct] %${String(task.id)}: the person talks with agent=${shortId(agentId)} directly: its deliveries held`,
+			`[direct] ${taskMark(task.id)}: the person talks with agent=${shortId(agentId)} directly: its deliveries held`,
 		);
 		if (options.byInput !== true)
 			this.ports.memory.deliver(agentId, directEnterMessage());
@@ -240,7 +240,7 @@ export class DirectTalk {
 			undefined,
 		);
 		this.ports.host.log(
-			`[direct] %${String(task.id)}: the person ended direct talk with agent=${shortId(agentId)}`,
+			`[direct] ${taskMark(task.id)}: the person ended direct talk with agent=${shortId(agentId)}`,
 		);
 		this.#directTalkOver(agentId, task.id);
 		this.ports.observe();

@@ -44,7 +44,7 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
  * Words that make an entry irreversible or outward-facing, which the grant
  * never carries whatever the person wrote.
  */
-const IRREVERSIBLE = [
+export const IRREVERSIBLE_WORDS = [
   "delete",
   "remove",
   "rm",
@@ -65,7 +65,7 @@ export function permissionProblem(entry: string): string | undefined {
     !words.every((word) => /^[a-z][a-z-]*$/.test(word))
   )
     return `"${entry}" は devhub --tell のコマンドではありません。小文字の語で書いてください（例: "agent stop"）。`;
-  const bad = words.find((word) => IRREVERSIBLE.includes(word));
+  const bad = words.find((word) => IRREVERSIBLE_WORDS.includes(word));
   if (bad !== undefined)
     return `"${entry}" は取り消せないか、ほかの人に届く操作（"${bad}"）なので、前もって許可できません。そのつどマスターが確かめます。`;
   return undefined;

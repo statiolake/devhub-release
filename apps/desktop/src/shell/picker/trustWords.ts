@@ -4,6 +4,7 @@
  */
 
 import { joined } from "../../model/japaneseSpacing";
+import { identityTarget, shownValue } from "../../model/mcpIdentityWords";
 import type {
   HiddenValueWire,
   McpFileWire,
@@ -67,16 +68,6 @@ export function shortHash(hash: string): string {
   return `${algorithm}:${value.slice(0, 12)}…`;
 }
 
-function word(value: string | HiddenValueWire): string {
-  return typeof value === "string" ? value : "‹hidden›";
-}
-
-/** What a server runs or connects to, in one line, nothing hidden shown. */
-export function identityTarget(identity: McpIdentityWire): string {
-  if (identity.transport === "http") return identity.url ?? "";
-  return [identity.command ?? "", ...(identity.args ?? [])].map(word).join(" ");
-}
-
 function fileFact(label: string, file: McpFileWire): readonly [string, string] {
   return file.kind === "hashed"
     ? [label, `${file.path}（${shortHash(file.sha256)}）`]
@@ -90,7 +81,7 @@ function furtherFacts(
   return [
     ...(identity.files ?? []).map((file) => fileFact("スクリプト", file)),
     ...(identity.also ?? []).map(
-      ({ name, value }) => [`設定の ${name}`, word(value)] as const,
+      ({ name, value }) => [`設定の ${name}`, shownValue(value)] as const,
     ),
   ];
 }
@@ -101,7 +92,7 @@ export function identityFacts(
 ): readonly (readonly [string, string])[] {
   const facts: (readonly [string, string])[] = [];
   if (identity.transport === "http") {
-    facts.push(["接続先", identity.url ?? ""]);
+    facts.push(["接続先", identityTarget(identity)]);
     if ((identity.headers ?? []).length > 0)
       facts.push([
         "ヘッダー",
@@ -125,12 +116,13 @@ export function identityFacts(
   }
   if (identity.binary !== undefined)
     facts.push(fileFact("プログラム", identity.binary));
-  if (identity.cwd !== undefined) facts.push(["フォルダ", identity.cwd]);
+  if (identity.cwd !== undefined)
+    facts.push(["フォルダ", shownValue(identity.cwd)]);
   if ((identity.env ?? []).length > 0)
     facts.push([
       "環境",
       (identity.env ?? [])
-        .map((entry) => `${entry.name}=${word(entry.value)}`)
+        .map((entry) => `${entry.name}=${shownValue(entry.value)}`)
         .join(" "),
     ]);
   return [...facts, ...furtherFacts(identity)];
@@ -147,6 +139,9 @@ function hiddenValues(
   ) => (typeof value === "string" ? [] : [[label, name, value.hash] as const]);
   const args = (identity.args ?? []).filter((arg) => typeof arg !== "string");
   return [
+    ...hidden("実行", "コマンド", identity.command ?? ""),
+    ...hidden("接続先", "接続先", identity.url ?? ""),
+    ...hidden("フォルダ", "フォルダ", identity.cwd ?? ""),
     ...args.flatMap((arg, index) =>
       hidden(
         "実行",

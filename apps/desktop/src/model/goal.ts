@@ -25,6 +25,7 @@
  * of a goal's status.
  */
 
+import { slashArgs } from "./slashLine.js";
 import { timeLength, tokenCount } from "./amounts.js";
 import { clockTime } from "./clockTime.js";
 
@@ -193,8 +194,7 @@ export function goalRefused(
  * its first word, alone or followed by whitespace — else undefined.
  */
 export function goalArgsOf(text: string): string | undefined {
-  const found = new RegExp(`^\\s*/${GOAL_COMMAND}(?:\\s+|$)`, "u").exec(text);
-  return found === null ? undefined : text.slice(found[0].length);
+  return slashArgs(text, GOAL_COMMAND);
 }
 
 /** The `/goal` line a request is, as the person would type it (Claude's CLI is sent this). */

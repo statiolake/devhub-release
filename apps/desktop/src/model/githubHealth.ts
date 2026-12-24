@@ -9,6 +9,7 @@ import {
   rateLow,
   rateShare,
   slowdown,
+  GITHUB_API_NAMES,
 } from "./githubBudget.js";
 
 /** How GitHub polling stands, as the board and `orchestrator status` say it. */
@@ -40,15 +41,12 @@ export function githubHealth(
     };
   const apis = github.apis;
   if (apis === undefined) return { health: "active" };
-  for (const [name, api] of [
-    ["GraphQL", apis.graphql],
-    ["REST", apis.rest],
-  ] as const) {
-    const limited = apiLimited(api, now);
+  for (const api of ["graphql", "rest"] as const) {
+    const limited = apiLimited(apis[api], now);
     if (limited !== undefined)
       return {
         health: "backing_off",
-        reason: `${name} のレート制限: ${limited.reason.shown}`,
+        reason: `${GITHUB_API_NAMES[api]} のレート制限: ${limited.reason.shown}`,
       };
   }
   const rate = graphQlRate(apis.graphql);

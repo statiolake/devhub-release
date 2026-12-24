@@ -48,7 +48,6 @@ const (
 	ControlSocketVariable = "DEVHUB_CONTROL_SOCKET"
 	MachineVariable       = "DEVHUB_MACHINE"
 	OriginVariable        = "DEVHUB_ORIGIN"
-	ContextVariable       = "DEVHUB_CONTEXT"
 	LaunchCommandVariable = "DEVHUB_LAUNCH_COMMAND"
 )
 
@@ -59,7 +58,6 @@ type Caller struct {
 	// what to say when it is not. Never sent: DevHub knows a request's machine
 	// by the socket it came to.
 	Machine string
-	Context string // DEVHUB_CONTEXT: the session's role and subject
 	// Tty is this process's controlling terminal (`/dev/pts/3`): the app
 	// finds the pane whose terminal it is, which `pane …` and `term …` read
 	// `self` as; an open from a pane's terminal goes over that pane. Asked
@@ -106,7 +104,7 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		}
 		return Request{
 			Kind: RequestAddAgent, ProfileID: command.Profile, Args: &args, Cwd: cwd,
-			Origin: caller.Origin, Context: caller.Context,
+			Origin: caller.Origin,
 		}, true
 	case KindVersion:
 		return Request{Kind: RequestVersion}, true
@@ -121,8 +119,8 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		// The app parses the words: one parser, beside the code that runs them.
 		return Request{
 			Kind: RequestTell, Argv: command.Args, Cwd: cwd, Home: home,
-			Origin: caller.Origin, Context: caller.Context,
-			Tty: caller.tty(),
+			Origin: caller.Origin,
+			Tty:    caller.tty(),
 		}, true
 	}
 	return Request{}, false
@@ -196,7 +194,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		return 1
 	}
 	waiting := sayWaiting(io_.Stderr)
-	caller := Caller{Origin: env[OriginVariable], Machine: env[MachineVariable], Context: env[ContextVariable], Tty: io_.Tty}
+	caller := Caller{Origin: env[OriginVariable], Machine: env[MachineVariable], Tty: io_.Tty}
 	var launcher Launcher
 	if caller.Machine == "" || caller.Machine == "local" {
 		if launch, err := ParseLaunchCommand(env[LaunchCommandVariable]); err != nil {
@@ -291,7 +289,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 		case len(response.Files) > 0 && request.Files == nil:
 			files, err := ReadAttachments(response.Files)
 			if err != nil {
-				fmt.Fprintf(io_.Stderr, "devhub: --attach: %s\n", err)
+				fmt.Fprintf(io_.Stderr, "devhub: %s\n", err)
 				return 1, nil
 			}
 			request.Files = files

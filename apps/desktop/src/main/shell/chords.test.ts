@@ -790,9 +790,16 @@ describe("Attach Container and Detach Container, from the command line", () => {
 });
 
 describe("Manage with Orchestrator, by the keyboard and the command line", () => {
-	it("hands the selected Agent to the Orchestrator, does nothing on a managed one, and never the Orchestrator itself", () => {
+	it("hands the selected Agent to the Orchestrator, does nothing on a managed one, and never the Orchestrator itself or a terminal", () => {
+		const guis = {
+			...two,
+			agents: two.agents.map((agent) => ({
+				...agent,
+				presentation: "gui" as const,
+			})),
+		};
 		const onB1 = snapshotOf({
-			workspaces: [one, two],
+			workspaces: [one, guis],
 			context: { kind: "agent", agentId: anAgentId("b1") },
 		});
 		expect(run("toggle_workspace_managed", onB1)).toEqual({
@@ -803,9 +810,9 @@ describe("Manage with Orchestrator, by the keyboard and the command line", () =>
 			workspaces: [
 				one,
 				{
-					...two,
+					...guis,
 					managed: true,
-					agents: two.agents.map((agent) =>
+					agents: guis.agents.map((agent) =>
 						agent.id === "b1" ? { ...agent, managed: true as const } : agent,
 					),
 				},
@@ -819,6 +826,16 @@ describe("Manage with Orchestrator, by the keyboard and the command line", () =>
 				...onB1,
 				orchestratorAgentId: anAgentId("b1"),
 			}),
+		).toBeUndefined();
+		// Its turns cannot be read.
+		expect(
+			run(
+				"toggle_workspace_managed",
+				snapshotOf({
+					workspaces: [one, two],
+					context: { kind: "agent", agentId: anAgentId("b1") },
+				}),
+			),
 		).toBeUndefined();
 	});
 

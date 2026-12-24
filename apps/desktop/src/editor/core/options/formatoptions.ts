@@ -10,7 +10,11 @@
 
 import type { CommandContext } from "../context";
 import { defineOption } from "../registry";
-import { commentTokens, type FormatSettings } from "../textFormat";
+import {
+  commentTokens,
+  type FormatSettings,
+  type JoinMultibyte,
+} from "../textFormat";
 import { expandtab, tabstop } from "./indent";
 import { joinspaces, textwidth } from "./textwidth";
 
@@ -39,9 +43,9 @@ export const breakAfterSingleSpacedPeriod = flag(
 export const joinRemovesCommentLeader = flag(
   "editor.join_removes_comment_leader",
 );
-export const joinSpaceAtMultibyte = defineOption<
-  "always" | "unless_both" | "unless_either"
->({ setting: "editor.join_space_at_multibyte" });
+export const joinSpaceAtMultibyte = defineOption<JoinMultibyte>({
+  setting: "editor.join_space_at_multibyte",
+});
 
 /** The settings in effect in the command's buffer, for `textFormat.ts`. */
 export function formatSettings(

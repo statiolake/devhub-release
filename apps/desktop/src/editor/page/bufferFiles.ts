@@ -44,7 +44,6 @@ import {
 import type { PageNotice } from "../../shell/pageNotices/registry";
 import {
   appendText,
-  fileLines,
   insertLines,
   rangeText,
   relativeTo,
@@ -99,9 +98,12 @@ import {
   type FileState,
   type UnopenedFile,
   unopenedOf,
+  hearRead,
 } from "./files";
 import { isLargeModel, textClass, type Loaded } from "./loaded";
 import type { Notice } from "../../model/notice";
+import { megabytes } from "../../model/amounts";
+import { splitLines } from "../../model/lineDiff";
 import { Refusal } from "../../model/refusal";
 import { failureWords } from "../../shell/failure";
 import { firstNonBlankIndex } from "../core/text";
@@ -383,7 +385,7 @@ export class BufferFiles {
   /** A large file: open it anyway, or not (it is then refused, read-only, as a file that is too large). */
   private async askLarge(loaded: Loaded, bytes: number): Promise<void> {
     const name = this.editor.nameOf(loaded.number);
-    const size = `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    const size = megabytes(bytes);
     const file = loaded.file;
     if (file === undefined) return;
     file.asking = true;
@@ -493,11 +495,8 @@ export class BufferFiles {
     this.reads.delete(loaded.number);
     this.editor.join(loaded.number, into, step);
     void this.whenRead(into).then(() => {
-      const why = this.editor.texts.models.get(into)?.file;
-      for (const one of waiting)
-        if (why?.status === "refused")
-          one.reject(new Refusal(why.reason ?? "読み込めませんでした"));
-        else one.resolve();
+      const file = this.editor.texts.models.get(into)?.file;
+      for (const one of waiting) hearRead(file, one);
     });
   }
 
@@ -513,11 +512,7 @@ export class BufferFiles {
     const waiting = this.reads.get(loaded.number);
     if (waiting === undefined) return;
     this.reads.delete(loaded.number);
-    for (const one of waiting) {
-      if (loaded.file?.status === "refused")
-        one.reject(new Refusal(loaded.file.reason ?? "読み込めませんでした"));
-      else one.resolve();
-    }
+    for (const one of waiting) hearRead(loaded.file, one);
   }
 
   /** `one` hears how the read of buffer `buffer`'s file went, once it is read (or the buffer unloaded). */
@@ -1146,7 +1141,7 @@ export class BufferFiles {
         } else if (read.kind === "refused") {
           this.sayRefused(name, read);
         } else {
-          const file = fileLines(read.text);
+          const file = splitLines(read.text);
           if (file.length > 0) {
             const inserted = insertLines(
               loaded.model.getLinesContent(),

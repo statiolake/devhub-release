@@ -11,7 +11,6 @@ import {
 	eventLine,
 	eventsMessage,
 	personMessages,
-	shortId,
 	workspaceToken,
 } from "./eventWords.js";
 import { STATE_KINDS, type OrchestratorEvent } from "./events.js";
@@ -194,7 +193,6 @@ describe("an event's line", () => {
 	});
 
 	it("names ids the way --tell takes them", () => {
-		expect(shortId(AGENT.id)).toBe("a1b2c3d4");
 		expect(workspaceToken("api", "w-1")).toBe("api");
 		expect(workspaceToken("my app", "w-1")).toBe("w-1");
 	});

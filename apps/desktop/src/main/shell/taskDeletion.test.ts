@@ -1,19 +1,20 @@
+import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { deletionConfirm } from "./taskDeletion.js";
 import type { WorktreeLeftovers } from "./taskWorktrees.js";
 
-/** A worktree as read: a line for each thing left in it. */
+/** A worktree as read: one for each thing left in it. */
 const left = (
-	read: Omit<WorktreeLeftovers, "dirty" | "lines">,
+	read: Omit<WorktreeLeftovers, "dirty" | "left">,
 ): WorktreeLeftovers => ({
 	...read,
 	dirty: read.changed > 0,
-	lines: [read.changed, read.ahead, read.loose]
+	left: [read.changed, read.ahead, read.loose]
 		.filter((count) => count > 0)
-		.map((count) => `${read.root}: ${String(count)}`),
+		.map((count) => ({ root: read.root, reason: String(count) })),
 });
 
-const task = { id: 12, title: "ログイン修正" };
+const task = { id: taskId(12), title: "ログイン修正" };
 
 describe("the confirm before a task is deleted", () => {
 	it("deleting only the task names the agents stopped and the worktrees kept", () => {

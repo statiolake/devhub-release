@@ -246,7 +246,7 @@ describe("agent new", () => {
 				undefined,
 			),
 		).rejects.toThrow(
-			"プロファイル 'gpt' はありません。あるのは claude, codex, cursor です (devhub --tell profile list で確かめてください)。",
+			"「gpt」というエージェントプロファイルはありません。設定にあるプロファイルは claude, codex, cursor です。devhub --tell profile list で確かめてください。",
 		);
 		expect(ports.calls).toEqual([]);
 	});
@@ -610,7 +610,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 		await expect(
 			viaSocket(service, start("--profile", "cursor"), coordinator),
 		).rejects.toThrow(
-			/リーダーの側から始めるのは GUI エージェントだけですが、cursor は GUI のない custom のプロファイルです \(ターミナルでしか動きません\)。GUI のあるプロファイルを指定してください/u,
+			/^cursor ではいまメンバーを動かせません: GUI のない custom のプロファイルです \(ターミナルでしか動きません。リーダーの側から始めるのは GUI エージェントだけです\)。[\s\S]*いまメンバーを動かせるプロファイル:\nclaude/u,
 		);
 		expect(ports.calls).toEqual([]);
 	});
@@ -624,7 +624,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 				coordinator,
 			),
 		).rejects.toThrow(
-			/リーダーの側から始めるのは GUI エージェントだけですが、cursor は GUI のない custom のプロファイルです/u,
+			/cursor ではいまメンバーを動かせません: GUI のない custom のプロファイルです/u,
 		);
 		expect(ports.calls).toEqual([]);
 	});
@@ -1086,7 +1086,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				),
 		);
 		await expect(viaSocket(service, bare, coordinator)).rejects.toThrow(
-			/リーダーの側からは --name <name> を付けてください[\s\S]*クローンのメインのチェックアウト \/src\/app では、リーダーの側からは --branch <branch> を付けてください[\s\S]*\/src\/app では、リーダーの側からは --worktree-name <folder> を付けてください/u,
+			/リーダーの側からは --name <name> を付けてください[\s\S]*\/src\/app はクローンのメインのチェックアウトなので、リーダーの側からは --branch <branch> を付けてください[\s\S]*\/src\/app はクローンのメインのチェックアウトなので、リーダーの側からは --worktree-name <folder> を付けてください/u,
 		);
 		// A folder name is one segment beside the clone.
 		await expect(
@@ -1144,9 +1144,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				{ ...unnamed, place: "root", branch: undefined, name: "w" },
 				coordinator,
 			),
-		).rejects.toThrow(
-			/リーダーの側からは --root でも --branch <branch> を付けてください/u,
-		);
+		).rejects.toThrow(/リーダーの側からは --branch <branch> を付けてください/u);
 		await expect(
 			service.run(
 				{ ...unnamed, place: "root", worktreeName: "app_x", name: "w" },
@@ -1171,6 +1169,10 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		// The person's own: no names needed.
 		ports.calls = [];
 		await carriedOut(ports, service, { ...unnamed, managed: false }, undefined);
+		expect(assigned(ports)).not.toHaveProperty("worktreeName");
+		// Theirs still when they put it under management: who asks decides.
+		ports.calls = [];
+		await carriedOut(ports, service, { ...unnamed, managed: true }, undefined);
 		expect(assigned(ports)).not.toHaveProperty("worktreeName");
 	});
 
@@ -1290,7 +1292,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			await expect(
 				viaSocket(service, start(task.id, "/src/lib"), coordinator),
 			).rejects.toThrow(
-				/クローンのメインのチェックアウト \/src\/lib では、リーダーの側からは --branch <branch> を付けてください/u,
+				/\/src\/lib はクローンのメインのチェックアウトなので、リーダーの側からは --branch <branch> を付けてください/u,
 			);
 			expect(ports.calls.some((one) => one.startsWith("open"))).toBe(false);
 		});
@@ -1489,7 +1491,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			ports.calls = [];
 			// A path is still a path where devhub was typed.
 			await viaSocket(service, ["workspace", "open", "w2"], undefined);
-			expect(ports.calls).toContain("open //w2 local - person's");
+			expect(ports.calls).toContain("open /w2 local - person's");
 		});
 	});
 });

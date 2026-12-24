@@ -18,6 +18,7 @@
  */
 
 import { vimError } from "../../../model/vimErrors";
+import { readActionName } from "../entryKeys";
 import type { ExEntry, Registry } from "../registry";
 import {
   LineReader,
@@ -80,7 +81,7 @@ const REGISTER = /^[^0-9\s|"]|^"/u;
 /** The command of `line` that starts at `from`. */
 export function parseExCommand(
   line: string,
-  registry: Registry,
+  registry: Pick<Registry, "ex" | "exMatches">,
   from = 0,
 ): ParsedCommand {
   const {
@@ -120,7 +121,10 @@ export function parseExCommand(
     // A line that is only a range (or empty): `:3`, `:3|…`.
     const rest = readArgs(r, true);
     if (rest.args.trim() !== "")
-      return failed(`E492: ${commandNameRefusal(typedCommand(), 0)}`, rest.end);
+      return failed(
+        vimError.notACommand(commandNameRefusal(typedCommand(), 0)),
+        rest.end,
+      );
     return {
       start: from,
       end: rest.end,
@@ -137,7 +141,7 @@ export function parseExCommand(
     };
   }
   if (matches.length === 0)
-    return failed(`E492: ${commandNameRefusal(typedCommand(), 0)}`);
+    return failed(vimError.notACommand(commandNameRefusal(typedCommand(), 0)));
   if (matches.length > 1)
     return failed(`E464: ${commandNameRefusal(name, matches.length)}`);
   const entry = matches[0];
@@ -242,6 +246,11 @@ export function readExLine(
     : { kind: "action", action };
 }
 
+/** A line that is an address alone (`:m {address}`): no command is looked for after it. */
+export function parseAddress(address: string): ParsedCommand {
+  return parseExCommand(address, { ex: () => undefined, exMatches: () => [] });
+}
+
 /**
  * A line that names one of the Editor's actions or aliases, `action:<id>`
  * or `alias:<id>` (the name a binding gives it; `docs/editor.md` "Actions on the command line"), or
@@ -252,12 +261,9 @@ export function readExLine(
  */
 export function actionLine(line: string): ActionLine | undefined {
   const { machine, rangeText, nameStart } = readLineHead(line, () => []);
-  const m = /^(action|alias):([A-Za-z0-9_]+)(.*)$/su.exec(
-    line.slice(nameStart),
-  );
-  if (m === null || machine) return undefined;
-  const [, kind, id, rest] = m;
-  const named = { kind: kind as "action" | "alias", id };
+  const read = readActionName(line.slice(nameStart));
+  if (read === undefined || machine) return undefined;
+  const { rest, ...named } = read;
   if (rest.trim() !== "") return { error: vimError.trailing(rest.trim()) };
   if (rangeText === "" || rangeText === "'<,'>") return named;
   if (rangeText === ".") return { ...named, count: 1 };

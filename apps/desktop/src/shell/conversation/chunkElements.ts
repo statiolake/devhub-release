@@ -11,7 +11,7 @@
 export const CHUNKS_CLASS = "conversation-chunks";
 
 /** A conversation, as it is drawn (`ConversationSurface.tsx`). */
-const CONVERSATION = ".conversation-surface";
+export const CONVERSATION = ".conversation-surface";
 
 /** The class that marks a chunk. */
 export const CHUNK_CLASS = "conversation-chunk";
@@ -27,6 +27,20 @@ export const UNFILLED = "data-unfilled";
  * (`content-visibility: auto`) has come near it, or has gone from it.
  */
 export const SKIPPED_EVENT = "contentvisibilityautostatechange";
+
+/**
+ * The `data-entry-id` of a message on its way (`SendingView`): not an entry
+ * yet, and gone as the entry it becomes is drawn.
+ */
+const SENDING = "sending:";
+
+export function sendingEntryId(message: string): string {
+  return `${SENDING}${message}`;
+}
+
+export function isSendingEntryId(id: string): boolean {
+  return id.startsWith(SENDING);
+}
 
 /** Asks a chunks' container for an entry (`drawEntry`). */
 export const DRAW_EVENT = "conversation-draw-entry";

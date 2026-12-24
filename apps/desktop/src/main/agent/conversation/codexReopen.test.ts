@@ -37,7 +37,8 @@ import {
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { withProjectTrust } from "../projectTrust.js";
-import { codexStructuredArgs, resumeArgs, withSession } from "./sessionArgs.js";
+import { codexStructuredArgs } from "./codex/sessionArgs.js";
+import { resumeArgs, withSession } from "./sessionArgs.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(

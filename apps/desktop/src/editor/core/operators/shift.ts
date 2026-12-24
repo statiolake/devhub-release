@@ -2,21 +2,23 @@
  * `>` `<` (`:help >`, `:help <`) and `=` (`:help =`). Shifting moves the
  * indent of every line of the targets by `editor.indent_width` (times the count in
  * visual mode, `3>`); a visual block shifts the text right of its left edge
- * instead. The cursor keeps its screen column ('nostartofline'), the text
- * moves under it. `=` is a language server's range formatting when one
+ * instead. The cursor goes to the first line (`startOfLine`: the text moves
+ * under its screen column, by default). `=` is a language server's range formatting when one
  * provides it (`formatting.ts`); without one each line takes the indent
  * of the line before it (a blank line is emptied).
  */
 
+import { isVisual } from "../types";
 import { spansOfLines } from "../lineSpans";
 import type { ChangeContext, OperatorTarget } from "../context";
 import { shiftLines } from "../indents";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
+import { startOfLine } from "../options/startofline";
 import { formatSpans } from "../formatting";
 import { defineOperator } from "../registry";
-import { vcolOf, indentOf } from "../text";
+import { vcolOf, indentOf, isBlankLine } from "../text";
 import { indentOfCells } from "../textFormat";
-import { firstNonBlankOf, linesOf } from "../targets";
+import { linesOf } from "../targets";
 
 /** The distinct lines of the targets, in order. */
 function allLines(targets: readonly OperatorTarget[]): number[] {
@@ -30,7 +32,7 @@ function allLines(targets: readonly OperatorTarget[]): number[] {
 
 /** How many times a visual `{count}>` shifts; a count in normal mode went to the target. */
 function amountOf(ctx: ChangeContext): number {
-  return ctx.mode.startsWith("visual") ? (ctx.count ?? 1) : 1;
+  return isVisual(ctx.mode) ? (ctx.count ?? 1) : 1;
 }
 
 /** A visual block: the whitespace at its left edge grows or shrinks. */
@@ -75,6 +77,18 @@ function shiftBlock(
   }));
 }
 
+/** Each target's cursor to its first line. */
+function toFirstLines(
+  ctx: ChangeContext,
+  targets: readonly OperatorTarget[],
+): void {
+  for (const target of targets)
+    ctx.placeCursor(target.cursor, {
+      lineNumber: linesOf(target)[0],
+      x: startOfLine(ctx, ctx.cursors.cursors[target.cursor]),
+    });
+}
+
 function shift(
   ctx: ChangeContext,
   targets: readonly OperatorTarget[],
@@ -87,13 +101,7 @@ function shift(
   }
   const delta = sign * ctx.option(shiftwidth) * amountOf(ctx);
   shiftLines(ctx, allLines(targets), delta);
-  for (const target of targets) {
-    const first =
-      target.type === "char" ? target.range.startLineNumber : target.startLine;
-    // 'nostartofline': the text moves under the cursor's screen column.
-    const cursor = ctx.cursors.cursors[target.cursor];
-    ctx.placeCursor(target.cursor, { lineNumber: first, x: cursor.wantX });
-  }
+  toFirstLines(ctx, targets);
 }
 
 export const shiftRightOperator = defineOperator({
@@ -121,17 +129,12 @@ export const reindentOperator = defineOperator({
     if (ctx.features.provides("rangeFormatting")) {
       formatSpans(ctx, spansOfLines(lines), (after) => {
         for (const target of targets) {
-          const first =
-            target.type === "char"
-              ? target.range.startLineNumber
-              : target.startLine;
-          after.placeCursor(target.cursor, (placed) => {
-            const line = placed.map({
-              lineNumber: first,
-              column: 1,
-            }).lineNumber;
-            return firstNonBlankOf(placed.buffer, line);
-          });
+          const x = startOfLine(ctx, ctx.cursors.cursors[target.cursor]);
+          const first = { lineNumber: linesOf(target)[0], column: 1 };
+          after.placeCursor(target.cursor, (placed) => ({
+            lineNumber: placed.map(first).lineNumber,
+            x,
+          }));
         }
       });
       return;
@@ -150,7 +153,7 @@ export const reindentOperator = defineOperator({
       previous = lineNumber;
       const text = ctx.buffer.getLineContent(lineNumber);
       const indent = indentOf(text);
-      const blank = indent.length === text.length;
+      const blank = isBlankLine(text);
       const next = blank ? "" : current;
       if (!blank) current = next;
       if (next === indent) continue;
@@ -164,14 +167,6 @@ export const reindentOperator = defineOperator({
         next,
       );
     }
-    for (const target of targets) {
-      const first =
-        target.type === "char"
-          ? target.range.startLineNumber
-          : target.startLine;
-      ctx.placeCursor(target.cursor, (after) =>
-        firstNonBlankOf(after.buffer, first),
-      );
-    }
+    toFirstLines(ctx, targets);
   },
 });

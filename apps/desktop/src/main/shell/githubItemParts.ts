@@ -4,6 +4,7 @@
  * each, whoever sends the request, so that two askers' answers compare.
  */
 
+import { STATUS_FIELD } from "../../model/projectStatus.js";
 import type {
 	Checks,
 	Conversations,
@@ -38,7 +39,7 @@ const MAX_ITEM_PROJECTS = 20;
 
 /** What `boardsOf` reads: the Projects an item is on, an archived card left out. */
 export const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived:false){ pageInfo{ hasNextPage } nodes{
-        status: fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name color } }
+        status: fieldValueByName(name:"${STATUS_FIELD}"){ ... on ProjectV2ItemFieldSingleSelectValue{ name color } }
         project{ number title owner{ ... on Organization{ login } ... on User{ login } } } } }`;
 
 /** A pull request node as `PULL_SUMMARY` answers it. */

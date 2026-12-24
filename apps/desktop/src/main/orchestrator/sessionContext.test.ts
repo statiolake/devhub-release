@@ -5,7 +5,6 @@ import {
 	contextWords,
 	deliveryContext,
 	formatContext,
-	parseContext,
 	type SessionContext,
 } from "./sessionContext.js";
 import type { OrchestratorEvent } from "./events.js";
@@ -24,7 +23,7 @@ const handler: SessionContext = {
 };
 
 describe("DEVHUB_CONTEXT", () => {
-	it("is written and read back, and anything DevHub did not write reads as none", () => {
+	it("is written as words", () => {
 		const all: SessionContext = {
 			role: "handler",
 			task: taskId(3),
@@ -36,11 +35,6 @@ describe("DEVHUB_CONTEXT", () => {
 		expect(formatContext(all)).toBe(
 			"role=handler task=3 esc=5 gate=4 item=https://github.com/o/r/issues/1 delivery=fork-2",
 		);
-		expect(parseContext(formatContext(all))).toEqual(all);
-		expect(parseContext("role=router")).toEqual({ role: "router" });
-		expect(parseContext(undefined)).toBeUndefined();
-		expect(parseContext("role=boss")).toBeUndefined();
-		expect(parseContext("hello")).toBeUndefined();
 	});
 
 	it("is put on a session's command, beside its own variables", () => {
@@ -74,7 +68,7 @@ describe("a delivery's context", () => {
 		] as unknown as OrchestratorEvent[];
 		expect(deliveryContext("fork-2", events)).toEqual(handler);
 	});
-	it("marks a custom timer's delivery, read back from its variable", () => {
+	it("marks a custom timer's delivery", () => {
 		const events = [
 			{ type: "timer.elapsed", name: "朝会", interval: "1d" },
 		] as unknown as OrchestratorEvent[];
@@ -84,13 +78,13 @@ describe("a delivery's context", () => {
 			delivery: "fork-4",
 			timer: true,
 		});
-		expect(parseContext(formatContext(context))).toEqual(context);
+		expect(formatContext(context)).toContain("timer=1");
 	});
 	it("is a gate-check of its one gate", () => {
 		const events = [gateCheck([{ id: gateId(4) }])];
 		expect(deliveryContext("fork-3", events)).toEqual(gateChecker);
 	});
-	it("is a gate-check of each of several gates, read back from its variable", () => {
+	it("is a gate-check of each of several gates", () => {
 		const events = [gateCheck([{ id: gateId(4) }, { id: gateId(6) }])];
 		const context = deliveryContext("fork-3", events);
 		expect(context).toEqual({
@@ -98,7 +92,7 @@ describe("a delivery's context", () => {
 			gates: [4, 6],
 			delivery: "fork-3",
 		});
-		expect(parseContext(formatContext(context))).toEqual(context);
+		expect(formatContext(context)).toContain("gates=4,6");
 	});
 	it("names no task when the delivery is about several", () => {
 		const events = [
@@ -112,7 +106,7 @@ describe("a delivery's context", () => {
 	});
 });
 
-it("a screening delivery is a leader turn with screen= set, kept through DEVHUB_CONTEXT", () => {
+it("a screening delivery is a leader turn with screen= set", () => {
 	const context = deliveryContext("fork-4", [
 		{
 			type: "devhub.screening",
@@ -129,7 +123,6 @@ it("a screening delivery is a leader turn with screen= set, kept through DEVHUB_
 		escalation: 12,
 	});
 	expect(formatContext(context)).toContain("screen=12");
-	expect(parseContext(formatContext(context))).toEqual(context);
 	// One delivery with anything else in it is not a screening turn.
 	expect(
 		deliveryContext("fork-5", [

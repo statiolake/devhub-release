@@ -24,6 +24,7 @@
  * `StateError.describe` renders beside the file's name.
  */
 
+import { cutTo } from "./cutText.js";
 import { isRecord } from "./record.js";
 import { isMachineId, type MachineId } from "./machineId.js";
 import {
@@ -207,7 +208,7 @@ function render(value: unknown): string {
   } catch {
     text = String(value);
   }
-  return text.length > 60 ? `${text.slice(0, 57)}...` : text;
+  return cutTo(text, 60);
 }
 
 function refuse(where: string, expected: string, value: unknown): never {

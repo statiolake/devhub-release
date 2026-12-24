@@ -10,6 +10,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -17,6 +18,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { applyEvent } from "../../model/transcriptFold";
 import type { ConversationEvent } from "../../model/conversation";
 import { CURRENT_HIGHLIGHT, MATCH_HIGHLIGHT } from "./findHighlights";
+import { displayKeys } from "../../model/keyNotation";
+import { FindBar } from "../find/FindBar";
+import { KeysHere } from "../model/keysByLine";
 import { shedMotion, wearMotion } from "../motion.testKit";
 import { draw, entry, installResizeObserver } from "./surface.testKit";
 import {
@@ -119,6 +123,12 @@ const EVENTS: ConversationEvent[] = [
   entryEvent(assistant("a2", "Done.")),
 ];
 const CONVERSATION = foldedTranscript(EVENTS);
+
+const BAR = {
+  start: () => undefined,
+  scope: { key: "a", name: "A" },
+  onClose: () => undefined,
+};
 
 describe("the find bar", () => {
   it("opens on Cmd+F in the composer, with the keyboard in its field, saying what it searches", async () => {
@@ -225,6 +235,20 @@ describe("the find bar", () => {
     await counted("3 / 4");
     fireEvent.click(screen.getByRole("button", { name: "次の一致" }));
     await counted("4 / 4");
+  });
+
+  it("names on its arrows its own keys and those bound where the page hears them", () => {
+    const { rerender } = render(<FindBar {...BAR} />);
+    const next = () => screen.getByRole("button", { name: "次の一致" }).title;
+    expect(next()).toBe(`次の一致（${displayKeys("↩")} · F3）`);
+    rerender(
+      <KeysHere.Provider value={{ find_in_page_next: ["F3", "⌘G"] }}>
+        <FindBar {...BAR} />
+      </KeysHere.Provider>,
+    );
+    expect(next()).toBe(
+      `次の一致（${displayKeys("↩")} · F3 · ${displayKeys("⌘G")}）`,
+    );
   });
 
   it("keeps the keyboard in its field as its switches and arrows are pressed", async () => {

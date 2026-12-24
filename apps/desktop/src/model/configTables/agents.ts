@@ -15,7 +15,6 @@ import { ASK_GRANTS } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import {
   setting,
-  unreadableValueWords,
   type ConfigTable,
   type ValueRefusal,
   type SettingRowWords,
@@ -50,7 +49,7 @@ function startMode(
     {
       default: builtIn,
       refused: NOT_A_START.code,
-      means: `${says.means}${unreadableValueWords(JSON.stringify(strictest), "いちばん厳しいモードで始める")}`,
+      means: says.means,
       example: says.example,
       permission: {
         closed: () => strictest,
@@ -69,7 +68,6 @@ function startModel(
   cli: CliName,
   says: {
     readonly means: string;
-    readonly typeNote?: string;
     readonly example: string;
   },
 ) {
@@ -123,12 +121,10 @@ export const AGENTS = {
       { type: "boolean" },
       {
         default: true,
-        means:
-          "GUI エージェントが使用上限で止まったら、上限がリセットされたときにメッセージを送る。",
         example: false,
         row: {
           label: "上限後に再開",
-          help: "上限がリセットされたら下のメッセージを送る。",
+          help: "使用上限で止まった GUI エージェントに、上限がリセットされたら再開メッセージを送る。",
         },
       },
     ),
@@ -141,7 +137,7 @@ export const AGENTS = {
           text.trim() === "" || text.includes("\0")
             ? { code: "invalid_resume_message" }
             : undefined,
-        means: "そのメッセージ。",
+        means: "その再開メッセージ。",
         example: "continue",
         row: {
           label: "再開メッセージ",
@@ -161,8 +157,6 @@ export const AGENTS = {
       { type: "boolean" },
       {
         default: true,
-        means:
-          "idle の GUI エージェントの Context を、プロンプトキャッシュが切れる少し前（CLI を止める直前）に圧縮する。",
         example: false,
         row: {
           label: "Auto-compact",
@@ -175,9 +169,8 @@ export const AGENTS = {
       { type: "number" },
       {
         default: 60,
+        takes: "0 より大きい数",
         rule: (value) => (value > 0 ? undefined : { code: "invalid_type" }),
-        means: "キャッシュが切れるどれだけ前に圧縮し、CLI を止めるか。",
-        typeNote: "（秒。0 より大きい）",
         example: 120,
         row: {
           label: "前倒し時間",
@@ -192,8 +185,7 @@ export const AGENTS = {
       { type: "number", minimum: 0 },
       {
         default: 100_000,
-        means: "これ以上の大きさの文脈だけを圧縮する（小さければ止めるだけ）。",
-        typeNote: "（トークン）",
+        means: "圧縮する会話の最小の大きさ。",
         example: 150_000,
         row: {
           label: "最小 Context",
@@ -217,8 +209,7 @@ export const AGENTS = {
       {
         default: 3600,
         means:
-          "プロンプトキャッシュの期限を報告しない GUI エージェント（Codex など）の CLI（とそれが始めたもの）を、何も起きないままこの時間たったら止める。Claude はこれによらず、キャッシュが切れる直前に止める。次のメッセージでまた始まる。0: 止めない（キャッシュ切れでも。圧縮は行う）。",
-        typeNote: "（秒）",
+          "GUI エージェントの CLI（とそれが始めたもの）を、何も起きないままこの時間たったら止める。圧縮は 0 でも行う。",
         example: 1800,
         row: {
           label: "待機中の CLI を停止するまでの時間",
@@ -236,7 +227,7 @@ export const AGENTS = {
       {
         default: 30,
         means:
-          "DevHub が見守る目標（/goal。自分の目標機能を持たない ACP のエージェント）を、達成しないまま何回の確認で止めるか。確認は番が終わるたびに quick_text で 1 回。",
+          "DevHub が見守る目標（/goal）の確認の回数。1 回の確認は quick_text への問い 1 つ。",
         example: 10,
         row: {
           label: "目標の確認回数の上限",
@@ -254,8 +245,7 @@ export const AGENTS = {
       { type: "number", integer: true, minimum: 1 },
       {
         default: 100,
-        means:
-          "GUI エージェントの繰り返し（/loop）が、止められなくても終わる回数。/loop --times はこれまで。",
+        means: "/loop --times に書ける回数の上限でもある。",
         example: 30,
         row: {
           label: "繰り返しの回数の上限",
@@ -268,8 +258,6 @@ export const AGENTS = {
       { type: "number", integer: true, minimum: 1 },
       {
         default: 7,
-        means:
-          "GUI エージェントの繰り返し（/loop）が、止められなくても終わる日数。",
         example: 1,
         row: {
           label: "繰り返しの日数の上限",
@@ -288,7 +276,7 @@ export const AGENTS = {
       {
         default: 2,
         means:
-          "ワークスペースのグループのメンバーが、マスターが決める前に 1 ラウンドで group ask によって始められる番の数。グループの操作はこの値から始まり、最後に選んだ値を保つ。",
+          "ワークスペースのグループの、group ask による指名の枠。グループは最後に選んだ値を保つ。",
         example: 4,
         row: {
           label: "グループの議論の枠",
@@ -306,8 +294,7 @@ export const AGENTS = {
       keys: {
         model: startModel("claude", {
           means:
-            "新しい Claude Code のセッションが始まる --model。DevHub は必ず 1 つ指定するので、Claude 自身の既定には任せない。args に --model があるプロファイル（やそれで始めたエージェント）は自分のものを使う。入力欄のモデル選択の「既定にする」がここに書く。",
-          typeNote: "（別名か完全なモデル id）",
+            "新しい Claude Code のセッションが始まる --model。DevHub は必ず 1 つ指定するので、Claude 自身の既定には任せない。入力欄のモデル選択の「既定にする」がここに書く。",
           example: "sonnet",
         }),
         effort: setting(
@@ -316,13 +303,13 @@ export const AGENTS = {
             default: BUILT_IN_CLI_DEFAULTS.claude.effort,
             refused: NOT_A_START.code,
             means:
-              "新しい Claude Code のセッションが始まる --effort（プロファイルの args になければ）。再開したセッションは自分のモデルのまま、この effort で始まる。",
+              "新しい Claude Code のセッションが始まる --effort。再開したセッションは自分のモデルのまま、この effort で始まる。",
             example: "high",
             row: effortRow("claude"),
           },
         ),
         mode: startMode(CLI_MODES.claude, cliMode("claude"), {
-          means: `新しい Claude Code のセッションが始まる権限モード --permission-mode（プロファイルの args に --permission-mode も --dangerously-skip-permissions もなければ）。再開したセッションもこのモードで始まる。auto は Claude 自身の判定に任せ、判定で決まらないものだけが許可の確認で止まる。Orchestrator の管理下のエージェントなら、その確認はエスカレーションとしてボードに出る。入力欄の権限の選択の「既定にする」がここに書く。`,
+          means: `新しい Claude Code のセッションが始まる権限モード --permission-mode（args の --dangerously-skip-permissions も権限の引数）。auto は Claude 自身の判定に任せ、判定で決まらないものだけが許可の確認で止まる。Orchestrator の管理下のエージェントなら、その確認はエスカレーションとしてボードに出る。入力欄の権限の選択の「既定にする」がここに書く。`,
           example: "acceptEdits",
           row: modeRow("claude"),
         }),
@@ -331,8 +318,7 @@ export const AGENTS = {
     codex: {
       keys: {
         model: startModel("codex", {
-          means:
-            "新しい Codex のセッションが始まるモデル（-c model=… で渡す。プロファイルの args に -c model= がなければ）。",
+          means: "新しい Codex のセッションが始まるモデル（-c model=…）。",
           example: "gpt-6.1-sol",
         }),
         effort: setting(
@@ -344,8 +330,7 @@ export const AGENTS = {
             rule: (value) =>
               /^[a-z]+$/u.test(value) ? undefined : NOT_A_START,
             means:
-              "その reasoning effort（-c model_reasoning_effort=…。プロファイルの args になければ）。",
-            typeNote: "（Codex が取る reasoning effort）",
+              "新しい Codex のセッションの reasoning effort（-c model_reasoning_effort=…）。",
             example: "high",
             row: {
               ...effortRow("codex"),
@@ -357,7 +342,7 @@ export const AGENTS = {
           },
         ),
         mode: startMode(CLI_MODES.codex, cliMode("codex"), {
-          means: `その権限モード: 承認の方針とサンドボックスの組（-c approval_policy=… と -c sandbox_mode=…。プロファイルの args にどちらの -c も、承認やサンドボックスのフラグもなければ）。auto は workspace-write のサンドボックスで、承認の要求を Codex の自動レビューに回す。read-only は読み取り専用で要求は人に、full-access はサンドボックスも承認もなし。再開したセッションもこのモードで始まる。`,
+          means: `新しい Codex のセッションの権限モード: 承認の方針とサンドボックスの組（-c approval_policy=… と -c sandbox_mode=…。args の承認やサンドボックスのフラグも権限の引数）。auto は workspace-write のサンドボックスで、承認の要求を Codex の自動レビューに回す。read-only は読み取り専用で要求は人に、full-access はサンドボックスも承認もなし。`,
           example: "read-only",
           row: modeRow("codex"),
         }),
@@ -376,7 +361,7 @@ export const AGENTS = {
             strictest: STRICTEST_ANTIGRAVITY_MODE,
           },
           {
-            means: `Antigravity（kind = "acp" で agy acp を動かすプロファイル）のセッションが始まる権限モード。セッションを開くたびに ACP で頼む（再開したセッションも）。auto は Antigravity 自身のサンドボックスと審査に任せる。その環境かアカウントで使えないモードなら、エージェントの開いたモードのまま始め、会話で知らせる。`,
+            means: `kind = "acp" で agy acp を動かすプロファイルのもの。セッションを開くたびに ACP で頼む（再開したセッションも）。auto は Antigravity 自身のサンドボックスと審査に任せる。使えないモードなら、エージェントの開いたモードのまま始める。`,
             example: "accept-edits",
             row: {
               label: "Antigravity の権限モード",
@@ -399,7 +384,7 @@ export const AGENTS = {
           const at = commands.findIndex((command) => !isAskCommand(command));
           return at < 0 ? undefined : { code: "invalid_ask_command", at: [at] };
         },
-        means: `エージェントがこれらで始まるコマンドを実行する前に、自動モードでも必ず許可の確認を出す（ブロックはしない。Orchestrator の管理下ならエスカレーションになる）。始めるときに CLI 自身の規則として渡すので、効くのは次に始めたエージェントから。渡せるのは Claude Code だけ（--settings の permissions.ask。dontAsk モードでは確認せずに拒否する）。Codex と Antigravity などには起動時に渡す方法がなく、効かない。--settings にファイルを渡すプロファイルにも足さない。スクリプトや bash -c の中のコマンドは見えない。[]: なし。キーがあるのに読み取れない値（配列でない、コマンドの語として読めない項目がある）のあいだは、既定の一覧のすべてと、書かれた中で読み取れた項目の前で確認する（何も外さない。何も確認しないなら []、既定に戻すならキーを消す）。`,
+        means: `エージェントの CLI 自身の規則として渡す確認で、ブロックはしない。Orchestrator の管理下なら、確認はエスカレーションになる。渡せるのは Claude Code だけ（--settings の permissions.ask。dontAsk モードでは確認せずに拒否する）。Codex と Antigravity などには起動時に渡す方法がなく、効かない。--settings にファイルを渡すプロファイルにも足さない。スクリプトや bash -c の中のコマンドは見えない。`,
         typeNote: "（コマンドの先頭の語）",
         example: ["ssh", "scp", "git push"],
         permission: {
@@ -420,7 +405,7 @@ export const AGENTS = {
         },
         row: {
           label: "実行前に確認するコマンド",
-          help: "カンマ区切り。これらで始まるコマンドは、自動モードでも実行の前に許可の確認を出す。空ならどれも確認しない。次に始めるエージェントから効く。",
+          help: "これらで始まるコマンドは、自動モードでも実行の前に許可の確認を出す。空ならどれも確認しない。次に始めるエージェントから効く。",
           placeholder: "なし",
           mono: true,
         },

@@ -1,3 +1,4 @@
+import { usageOver, type UsageOver } from "../../model/usageClis.js";
 import { offFor } from "../../model/taskMoment.js";
 import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import type { Task } from "../../model/tasks.js";
@@ -5,12 +6,7 @@ import { NetworkWatch } from "./networkWatch.js";
 import { clockAt } from "./eventWords.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
 import { autoOffDue, nextAutoOffAt } from "../../model/autoOff.js";
-import {
-	OrchestratorModeControl,
-	usageOver,
-	type ModeChange,
-	type UsageOver,
-} from "./mode.js";
+import { OrchestratorModeControl, type ModeChange } from "./mode.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
 /** One event in the log, as `orchestrator events` shows it. */
@@ -30,13 +26,10 @@ const NOTES_MAX = 20;
 
 export interface ModeSwitchPorts {
 	/** What the service was handed. */
-	readonly host: Pick<
-		OrchestratorServicePorts,
-		"log" | "settings" | "setTimer"
-	>;
+	readonly host: Pick<OrchestratorServicePorts, "log" | "settings">;
 	readonly mode: OrchestratorModeControl;
 	readonly network: NetworkWatch;
-	/** What each change of the mode sets off; none: only the reset is armed. */
+	/** What each change of the mode sets off. */
 	readonly apply: (changes: readonly ModeChange[]) => void;
 	readonly now: () => number;
 	readonly publish: () => void;
@@ -52,12 +45,6 @@ export class ModeSwitch {
 
 	/** The usage readout as last seen, for the automatic switch. */
 	#usage: UsageLimitsWire = { clis: [] };
-
-	/** A look at the readout when the window that made saving resets. */
-	#resetTimer: { cancel(): void } | undefined;
-
-	/** The nightly switch's next hour (`[orchestrator.auto_off]`). */
-	#autoOffTimer: { cancel(): void } | undefined;
 
 	/** The hour whose switch was made (or was current at launch): once each. */
 	#autoOffSlot: number | undefined;
@@ -119,8 +106,27 @@ export class ModeSwitch {
 	 * again.
 	 */
 	wake(): void {
-		this.#checkAutoOff();
+		this.look();
 		this.ports.network.woke();
+	}
+
+	/**
+	 * The clock moved: the nightly switch, and saving over with the window
+	 * that made it. Level: read at each of the service's times (`moments` is
+	 * one of them), a time missed in a sleep at the next.
+	 */
+	look(): void {
+		this.#checkAutoOff();
+		this.#observeMode();
+	}
+
+	/** When the clock alone may move the mode (`DuePart`). */
+	moments(now: number): readonly (number | undefined)[] {
+		return [
+			nextAutoOffAt(this.ports.host.settings().auto_off, now),
+			// The readers will say so too; this is for when they are slow.
+			this.ports.mode.auto?.resetsAt,
+		];
 	}
 
 	/** When the nightly switch turned it off (still off), and the next. */
@@ -161,25 +167,6 @@ export class ModeSwitch {
 				});
 			}
 		}
-		this.#armAutoOff();
-	}
-
-	#armAutoOff(): void {
-		this.#autoOffTimer?.cancel();
-		this.#autoOffTimer = undefined;
-		const next = nextAutoOffAt(
-			this.ports.host.settings().auto_off,
-			this.ports.now(),
-		);
-		if (next === undefined) return;
-		// A timer late from a sleep is caught at the wake (`wake`), or here.
-		this.#autoOffTimer = this.ports.host.setTimer(
-			Math.max(1_000, next - this.ports.now()),
-			() => {
-				this.#autoOffTimer = undefined;
-				this.#checkAutoOff();
-			},
-		);
 	}
 
 	/** The usage readout moved: the automatic switch follows it. */
@@ -190,7 +177,7 @@ export class ModeSwitch {
 
 	#over(): UsageOver | undefined {
 		return usageOver(
-			this.#usage,
+			this.#usage.clis,
 			this.ports.host.settings().saving_threshold,
 			this.ports.now(),
 		);
@@ -199,24 +186,6 @@ export class ModeSwitch {
 	#observeMode(): void {
 		const change = this.ports.mode.observe(this.#over());
 		this.ports.apply(change === undefined ? [] : [change]);
-	}
-
-	/**
-	 * Saving entered automatically comes back to full when its window resets;
-	 * the readers will say so, and in case they are slow, a look at the reset.
-	 */
-	armReset(): void {
-		this.#resetTimer?.cancel();
-		this.#resetTimer = undefined;
-		const at = this.ports.mode.auto?.resetsAt;
-		if (at === undefined) return;
-		this.#resetTimer = this.ports.host.setTimer(
-			Math.max(1_000, at - this.ports.now() + 1_000),
-			() => {
-				this.#resetTimer = undefined;
-				this.#observeMode();
-			},
-		);
 	}
 
 	/**
@@ -239,7 +208,6 @@ export class ModeSwitch {
 			this.ports.host.settings().auto_off,
 			this.ports.now(),
 		);
-		this.#armAutoOff();
 		this.ports.observe();
 	}
 
@@ -252,7 +220,6 @@ export class ModeSwitch {
 			this.ports.host.settings().auto_off,
 			this.ports.now(),
 		);
-		this.#armAutoOff();
 	}
 
 	/** The usage readout as last seen. */

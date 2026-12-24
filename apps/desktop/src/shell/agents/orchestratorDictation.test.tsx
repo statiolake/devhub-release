@@ -141,6 +141,7 @@ const answerEscalation = vi.fn(() => Promise.resolve());
 
 function bridge(voice: VoiceApi | undefined) {
   window.devhub = {
+    onSnapshot: () => () => undefined,
     saveDraft: () => Promise.resolve(true),
     onDraftElsewhere: () => () => undefined,
     onDraftPictures: () => () => undefined,

@@ -5,9 +5,13 @@
  * command DevHub did not end it with is told of here (`serverLost`).
  */
 
-import type { ExecLimits, Runtime, ExecResult } from "../runtime/runtime.js";
+import type {
+	ExecLimits,
+	ExecResult,
+	Runtime,
+	TmuxProgram,
+} from "../runtime/runtime.js";
 import {
-	type ResolvedExecutable,
 	MAX_OUTPUT_BYTES,
 	MAX_STDERR_BYTES,
 	shapeFailure,
@@ -21,7 +25,6 @@ import {
 	type CancellationToken,
 } from "./ports.js";
 import { notNested, terminalEnvironment } from "./pty.js";
-import type { Reason } from "../../model/refusal.js";
 import { programWhy } from "../../model/programSaid.js";
 import { shellQuote } from "../../model/shellQuote.js";
 
@@ -51,18 +54,6 @@ export function tmuxCommandBytes(command: readonly string[]): number {
 		0,
 	);
 }
-
-/**
- * A configured executable, or the sentence saying why there is none.
- *
- * The reason travels with the absence rather than being re-derived at the
- * point of failure: by the time a pane refuses to attach, the search that
- * failed is many frames away, and a refusal that cannot name it is a refusal
- * nobody can act on.
- */
-export type RuntimeExecutable =
-	| { readonly kind: "resolved"; readonly value: ResolvedExecutable }
-	| { readonly kind: "unavailable"; readonly reason: Reason };
 
 const MAX_STDERR_LINE = 200;
 
@@ -197,15 +188,13 @@ export function definedEnvironment(
 export interface TmuxClientOptions {
 	/** The machine tmux runs on. */
 	readonly host: Runtime;
-	readonly tmux: RuntimeExecutable;
+	readonly tmux: TmuxProgram;
 	/** The configured `runtimes.tmux_args`, each one DevHub passes on. */
 	readonly args: readonly string[];
 	/** The client's working directory: the home on that machine. */
 	readonly home: string;
 	/** The machine's own environment. */
 	readonly environment: Readonly<Record<string, string | undefined>>;
-	/** What this tmux needs besides (`TmuxTerminalRuntimeOptions.tmuxEnvironment`). */
-	readonly ownEnvironment: Readonly<Record<string, string>>;
 	/** The PATH a pane gets, over the machine's; undefined when it is that. */
 	readonly panePath: (base: string | undefined) => string | undefined;
 	/** The server on `socket` went away under `command`, and DevHub was not ending it. */
@@ -248,11 +237,12 @@ export class TmuxClient {
 		return this.endingOn.has(socket);
 	}
 
-	executable(): ResolvedExecutable {
+	/** The tmux on that machine; throws the sentence for why there is none. */
+	executable(): Extract<TmuxProgram, { kind: "resolved" }> {
 		if (this.o.tmux.kind === "unavailable") {
 			throw portFailure("unavailable", { reason: this.o.tmux.reason });
 		}
-		return this.o.tmux.value;
+		return this.o.tmux;
 	}
 
 	async run(
@@ -420,7 +410,7 @@ export class TmuxClient {
 	environment(): Record<string, string | undefined> {
 		const env = notNested({
 			...this.o.environment,
-			...this.o.ownEnvironment,
+			...(this.o.tmux.kind === "resolved" ? this.o.tmux.environment : {}),
 		});
 		const pane = this.o.panePath(env["PATH"]);
 		if (pane !== undefined) env["PATH"] = pane;
@@ -444,8 +434,7 @@ export class TmuxClient {
 
 	/** What a person types on this machine to run `args` on the server of `socket`. */
 	personCommand(socket: SocketName, args: readonly string[]): string {
-		const tmux =
-			this.o.tmux.kind === "resolved" ? this.o.tmux.value.path : "tmux";
+		const tmux = this.o.tmux.kind === "resolved" ? this.o.tmux.path : "tmux";
 		return [tmux, ...this.args, "-L", socket, ...args]
 			.map(shellQuote)
 			.join(" ");

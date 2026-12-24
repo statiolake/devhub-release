@@ -9,6 +9,8 @@
  * every instruction is.
  */
 
+import { taskMark } from "../../model/orchestrationIds";
+import { OUTSIDE_ACTOR, OUTSIDE_RAISER } from "../../model/screening.js";
 import type { ReactNode } from "react";
 import type { TroubleWire } from "../../ipc/orchestratorBoard";
 import { TROUBLE_BUTTONS, troubleButtons } from "../../model/troubles";
@@ -31,10 +33,10 @@ function TroubleCause({ report }: { readonly report: TroubleWire }) {
       {report.blocking
         ? report.tasks === undefined || report.tasks.length < 2
           ? "このタスクを止めています"
-          : `同じ原因で ${report.tasks.map((id) => `%${String(id)}`).join("、")} を止めています`
+          : `同じ原因で ${report.tasks.map(taskMark).join("、")} を止めています`
         : report.about === undefined
           ? "別タスク"
-          : `別タスク（%${String(report.about)} から）`}
+          : `別タスク（${taskMark(report.about)} から）`}
       {" · "}
       {report.ranOut === true
         ? "ルール（メンバーとリーダーで片づかなかった通知）"
@@ -44,7 +46,7 @@ function TroubleCause({ report }: { readonly report: TroubleWire }) {
         : " · 知らせは止めてあります（原因がなくなれば、ひとりでに閉じます）"}
       {(report.revised ?? []).map(
         (one) =>
-          ` · 改訂 ${one.by === "person" ? "マスター" : one.by === "leader" ? "リーダー" : (one.name ?? "エージェント")} ${dateTime(one.at)}`,
+          ` · 改訂 ${one.by === "person" ? "マスター" : one.by === "leader" ? "リーダー" : one.by === OUTSIDE_ACTOR ? OUTSIDE_RAISER : (one.name ?? "エージェント")} ${dateTime(one.at)}`,
       )}
     </p>
   );

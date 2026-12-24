@@ -3,6 +3,7 @@
  * Agents' under it; and the row's last frame once it has closed.
  */
 
+import { type TaskId, taskMark } from "../../../model/orchestrationIds";
 import { itemGlyph } from "../itemGlyph";
 import { gitHubItemUrl } from "../../../model/github";
 import { memo, useMemo, type CSSProperties, type ReactElement } from "react";
@@ -24,6 +25,7 @@ import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { Waiting } from "../shell/SurfaceState";
 import { Glyph } from "./icons";
 import { StatusMark, agentStatus, unreadShows } from "../StatusMark";
+import { treeItemId } from "./treeItem";
 import { agentWord } from "./status";
 import {
   laneColorToken,
@@ -111,12 +113,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       ),
     [workspace.agents, orchestratorAgentId, side],
   );
-  // The row's id in the tree's walk: a Workspace drawn in both places has
-  // two rows, and the person's is `own:` so that each is a row of its own to
-  // the keyboard and the glide (`sourceOfTreeItem` reads it as the
-  // Workspace).
-  const treeItemId =
-    side === "own" ? `own:${workspace.id}` : `workspace:${workspace.id}`;
+  const itemId = treeItemId(side === "own" ? "own" : "workspace", workspace.id);
 
   // What the close button is about to do, read from the same rule main uses to
   // decide it (`closingDeletesWorktree`). A second copy of the rule here is how
@@ -146,7 +143,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       ? []
       : [
           {
-            text: `${QUEUED_WORDS}: %${String(queuedFor)} のエージェントは、実行枠が空くと始まります`,
+            text: `${QUEUED_WORDS}: ${taskMark(queuedFor)} のエージェントは、実行枠が空くと始まります`,
           },
         ]),
     ...(resumable === undefined ? [] : resumable.facts),
@@ -209,7 +206,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
                 openWorkspaceMenu(
                   workspace,
                   { x: event.clientX, y: event.clientY },
-                  { deletesWorktree, fixed: identity.fixed },
+                  { deletesWorktree },
                 );
               }
             : undefined
@@ -222,7 +219,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
             glyph={
               <WorkspaceGlyph glyphName={identity.glyph} digit={chordDigit} />
             }
-            treeItemId={treeItemId}
+            treeItemId={itemId}
             workspaceId={workspace.id}
             issueTitled={issue !== undefined}
             context={{ kind: "workspace", workspaceId: workspace.id }}
@@ -557,7 +554,7 @@ function WorkspaceMarks({
           role="img"
           aria-label={unavailableText(repository.unavailable)}
         >
-          <Glyph name="statusError" />
+          <Glyph name="warning" />
         </span>
       ) : null}
       {/* Last, so the pull request is always the group's last mark and so in
@@ -633,7 +630,7 @@ export function ClosingGhostRow({ label }: { label: string }) {
 function queuedStartIn(
   board: SidebarValue["board"],
   workspaceId: string,
-): number | undefined {
+): TaskId | undefined {
   const id = board.startsIn?.[workspaceId];
   return id !== undefined &&
     board.tasks.some((task) => task.id === id && task.queued === true)
@@ -655,7 +652,7 @@ function stoppedWorkAt(
     if (agent?.workspaceId !== workspaceId || agent.live) continue;
     return {
       facts: [
-        { text: `%${String(task.id)}: ${task.title}` },
+        { text: `${taskMark(task.id)}: ${task.title}` },
         { text: stoppedSaid(agent.name, agent).sentence },
       ],
     };

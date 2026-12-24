@@ -117,7 +117,12 @@ describe("a motion's text, for an operator", () => {
 describe("visual selections and blocks", () => {
   it("a characterwise selection is inclusive", () => {
     expect(
-      selectionTarget(lines, p(1, 5), p(1, 3), "visual", 4, false),
+      selectionTarget(
+        lines,
+        { anchor: p(1, 5), head: p(1, 3), wantX: 0 },
+        "visual",
+        4,
+      ),
     ).toMatchObject({
       range: { startColumn: 3, endColumn: 6 },
     });

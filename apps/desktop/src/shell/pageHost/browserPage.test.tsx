@@ -22,6 +22,7 @@ import type {
 import { BrowserPage } from "./BrowserPage";
 import { runFind } from "../find/finds";
 import { PageHostProvider } from "./pageHostBridge";
+import { quietBridge } from "../bridge.testKit";
 import type { KeyboardPlacementWire } from "../../ipc/window";
 import {
   installPageKeyboard,
@@ -29,24 +30,13 @@ import {
   resetKeyboardForTests,
 } from "../window/keyboard";
 import { installQuestions } from "../window/questionHere";
-import { QuestionKey } from "../components/shell/QuestionWay";
+import { KeysHere } from "../model/keysByLine";
 
 afterEach(cleanup);
 
-/** A port that hears nothing and answers nothing, but `own`'s members. */
-function quiet<T>(own: Record<string, unknown>): T {
-  return new Proxy(own, {
-    get: (target, name: string) =>
-      target[name] ??
-      (name.startsWith("on")
-        ? () => () => undefined
-        : () => Promise.resolve(undefined)),
-  }) as unknown as T;
-}
-
 beforeAll(() => {
   // The window's own bridge, which the page's overlay listens on.
-  window.devhub = quiet({});
+  window.devhub = quietBridge({});
   // What floats is drawn in the float layer over its origin
   // (`window/floats.ts`): jsdom lays nothing out and observes no size.
   globalThis.ResizeObserver = class {
@@ -110,7 +100,7 @@ function port(first: PageHostWire, more: Record<string, unknown> = {}) {
     },
   };
   // The rest of the port the pane listens on: heard, never said.
-  const bridge = quiet<PageHostBridge>(own);
+  const bridge = quietBridge<PageHostBridge>(own);
   return { bridge, acts, push: (next: PageHostWire) => push?.(next) };
 }
 
@@ -157,7 +147,7 @@ describe("a browser view's strip", () => {
   it("lists the browser's web tabs with the one shown marked; a press shows that tab in this pane, a cross closes the tab", async () => {
     const { bridge, acts } = port(pageHostWith([1, 2], 1));
     const switched: unknown[] = [];
-    window.devhub = quiet({
+    window.devhub = quietBridge({
       paneAct: (workspace: string, words: readonly string[]) => {
         switched.push([workspace, words]);
         return Promise.resolve();
@@ -177,7 +167,7 @@ describe("a browser view's strip", () => {
     expect(switched).toEqual([["w1", ["switch", "p1", "2"]]]);
     act(() => drawn.getByLabelText("page 2 を閉じる").click());
     expect(acts).toContainEqual({ kind: "close-tab", id: 2 });
-    window.devhub = quiet({});
+    window.devhub = quietBridge({});
   });
 
   it("a middle click on a tab closes it, as its cross does, and no other button's click does", async () => {
@@ -292,7 +282,7 @@ describe("a page an Agent operates", () => {
     const { bridge } = port({ ...wire, browser });
     // Its press runs its command (`browser_take_over`), as its key does.
     const lines: string[] = [];
-    window.devhub = quiet({
+    window.devhub = quietBridge({
       runCommandLine: (line: string) => {
         lines.push(line);
         return Promise.resolve(null);
@@ -313,7 +303,7 @@ describe("a page an Agent operates", () => {
     expect(takeOver).toBeEnabled();
     act(() => takeOver!.click());
     expect(lines).toEqual(["browser_take_over"]);
-    window.devhub = quiet({});
+    window.devhub = quietBridge({});
   });
 });
 
@@ -693,6 +683,61 @@ describe("the find bar over a tab's page", () => {
     expect(field).not.toHaveFocus();
   });
 
+  it("keeps what is typed while the keyboard is elsewhere, each tab its own, until Escape or a page opened otherwise", async () => {
+    const wire = pageHostWith([1, 2], 1);
+    const { bridge, push } = port(wire);
+    const drawn = render(draw(bridge, 1, true));
+    await nextFrame();
+    const field = drawn.getByRole("textbox", { name: "アドレス" });
+    const own = (field as HTMLInputElement).value;
+    const type = (value: string) => {
+      act(() => {
+        field.focus();
+      });
+      fireEvent.change(field, { target: { value } });
+    };
+    type("example.com/half");
+    act(() => {
+      field.blur();
+    });
+    expect(field).toHaveValue("example.com/half");
+    expect(drawn.queryByRole("option")).toBeNull();
+    act(() => {
+      field.focus();
+    });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field).toHaveValue(own);
+
+    type("example.com/half");
+    act(() => {
+      field.blur();
+    });
+    drawn.rerender(draw(bridge, 2, true));
+    await nextFrame();
+    const second = drawn.getByRole("textbox", { name: "アドレス" });
+    expect(second).not.toHaveValue("example.com/half");
+    drawn.rerender(draw(bridge, 1, true));
+    await nextFrame();
+    expect(drawn.getByRole("textbox", { name: "アドレス" })).toHaveValue(
+      "example.com/half",
+    );
+    act(() => {
+      push({
+        ...wire,
+        browser: {
+          ...wire.browser,
+          tabs: wire.browser.tabs.map((one) =>
+            one.id === 1 ? { ...one, url: "https://elsewhere.test/" } : one,
+          ),
+        },
+      });
+    });
+    await nextFrame();
+    expect(drawn.getByRole("textbox", { name: "アドレス" })).toHaveValue(
+      "https://elsewhere.test/",
+    );
+  });
+
   it("offers the pages known that match while an address is typed, and Return goes to what was typed until one is highlighted", async () => {
     const { bridge, acts } = port(pageHostWith([1, 2], 1), {
       getKnownAddresses: () =>
@@ -809,9 +854,9 @@ describe("the find bar over a tab's page", () => {
   it("has a page's question laid out alike whether its pane has the keys, so a press that brings them moves no answer", async () => {
     const { bridge } = port(asked("q1"));
     const keyed = (focused: boolean) => (
-      <QuestionKey.Provider value="<D-q><CR>">
+      <KeysHere.Provider value={{ focus_question: ["<D-q><CR>"] }}>
         {draw(bridge, 1, focused)}
-      </QuestionKey.Provider>
+      </KeysHere.Provider>
     );
     const drawn = render(keyed(false));
     await nextFrame();

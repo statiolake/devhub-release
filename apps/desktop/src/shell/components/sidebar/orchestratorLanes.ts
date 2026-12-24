@@ -1,6 +1,6 @@
 /**
  * The orchestrator's work in the Sidebar, as it is drawn: which lane each item
- * is in is the shared rule (`model/orchestratorLanes.ts`, which main reads too);
+ * is in is the rule of `model/orchestratorLanes.ts`;
  * what is here is how a change of lane is held back and settled.
  */
 

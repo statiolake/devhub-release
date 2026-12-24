@@ -16,17 +16,7 @@ import type { PageHostBridge } from "../../ipc/contract";
 import type { BrowserChromeWire } from "../../ipc/pageHost";
 import { BrowserToolbar } from "./BrowserToolbar";
 import { PageHostProvider } from "./pageHostBridge";
-
-/** A port that hears nothing and answers nothing, but `own`'s members. */
-function quiet<T>(own: Record<string, unknown>): T {
-  return new Proxy(own, {
-    get: (target, name: string) =>
-      target[name] ??
-      (name.startsWith("on")
-        ? () => () => undefined
-        : () => Promise.resolve(undefined)),
-  }) as unknown as T;
-}
+import { quietBridge } from "../bridge.testKit";
 
 /** The row's room, in its children: jsdom lays nothing out. */
 let room = 100;
@@ -37,7 +27,7 @@ beforeEach(() => {
   room = 100;
   asked = undefined;
   chosen = undefined;
-  window.devhub = quiet({
+  window.devhub = quietBridge({
     showContextMenu: (request: ContextMenu) => {
       asked = request;
       return Promise.resolve(chosen);
@@ -76,7 +66,7 @@ function draw(
     ...own,
   };
   render(
-    <PageHostProvider instance={1} bridge={quiet<PageHostBridge>({})}>
+    <PageHostProvider instance={1} bridge={quietBridge<PageHostBridge>({})}>
       <BrowserToolbar
         browser={browser}
         tab={tabInFront(browser)!}

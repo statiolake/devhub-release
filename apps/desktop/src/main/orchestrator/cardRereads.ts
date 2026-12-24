@@ -1,5 +1,9 @@
 import { type Reread } from "../../model/taskMoment.js";
-import { type TaskId, type GateId } from "../../model/orchestrationIds.js";
+import {
+	taskMark,
+	type TaskId,
+	type GateId,
+} from "../../model/orchestrationIds.js";
 import { linkKey, gitHubItemUrl } from "../../model/github.js";
 import { reasonOf } from "../../model/failure.js";
 import { conditionKey, nextRung, type Row } from "../../model/row.js";
@@ -10,7 +14,7 @@ import { type Reason, reasonIn } from "../../model/refusal.js";
 import { laneItem } from "./taskCards.js";
 import { gateItems } from "./cardReads.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
-import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
+import { sweptSince } from "../../model/passTimes.js";
 import type { TaskCards } from "./taskCards.js";
 import type { TaskActs } from "./taskActs.js";
 import type { CardReads } from "./cardReads.js";
@@ -170,7 +174,7 @@ export class CardRereads {
 			this.#readAgain({
 				about: id,
 				key,
-				what: `%${String(id)}`,
+				what: taskMark(id),
 				cards: { tasks: [id] },
 				recent:
 					recent === undefined || recent.at < (this.#activeAt.get(id) ?? 0)
@@ -224,7 +228,7 @@ export class CardRereads {
 		if (
 			again !== undefined &&
 			(again.state !== "unread" ||
-				this.ports.now() - again.at < SWEEP_INTERVAL_MS ||
+				!sweptSince(again.at, this.ports.now()) ||
 				!telling.due())
 		)
 			return again.state;

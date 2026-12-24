@@ -1,5 +1,9 @@
+import {
+	taskMark,
+	taskTag,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
 import type { Ledger } from "./ledger.js";
-import { type TaskId } from "../../model/orchestrationIds.js";
 import {
 	gitHubUrlKey,
 	isPullKey,
@@ -13,7 +17,7 @@ import { failureText, reasonOf } from "../../model/failure.js";
 import type { Task } from "../../model/tasks.js";
 import type { LinkedDue } from "./githubItems.js";
 import type { Gate } from "../../model/plan.js";
-import { cardTreeOf } from "../../model/cardTree.js";
+import { cardTreeOf, pullKeysOf } from "../../model/cardTree.js";
 import { conditionKey } from "../../model/row.js";
 import {
 	type Cause,
@@ -309,10 +313,10 @@ export class CardReads {
 			if (task.done !== undefined) continue;
 			const issue = controllingIssue(task);
 			if (issue === undefined) continue;
-			const mine = task.pulls.flatMap((one) => gitHubUrlKey(one) ?? []);
+			const mine = pullKeysOf(task);
 			unread.push(
 				...task.pulls.filter(
-					(one) => laneItem(facts, gitHubUrlKey(one) ?? one) === undefined,
+					(one) => laneItem(facts, linkKey(one)) === undefined,
 				),
 			);
 			const related = (laneItem(facts, issue)?.related ?? []).filter(
@@ -340,7 +344,7 @@ export class CardReads {
 	 */
 	#readUnreadPulls(urls: readonly string[]): void {
 		const fresh = urls.filter((url) => {
-			const key = gitHubUrlKey(url) ?? url;
+			const key = linkKey(url);
 			if (this.#pullsRead.has(key)) return false;
 			this.#pullsRead.add(key);
 			return true;
@@ -360,23 +364,20 @@ export class CardReads {
 				const now = this.ports.now();
 				const told: string[] = [];
 				for (const one of gone) {
-					const key = gitHubUrlKey(one.url) ?? one.url;
+					const key = linkKey(one.url);
 					for (const task of store.tasks()) {
 						if (task.done !== undefined) continue;
-						if (
-							!task.pulls.some((each) => (gitHubUrlKey(each) ?? each) === key)
-						)
-							continue;
+						if (!pullKeysOf(task).includes(key)) continue;
 						store.syncPulls(
 							task.id,
-							task.pulls.filter((each) => (gitHubUrlKey(each) ?? each) !== key),
+							task.pulls.filter((each) => linkKey(each) !== key),
 							now,
 						);
 						this.ports.host.log(
-							`[devhub] orchestrator: %${String(task.id)}'s pull request ${one.url} was detached: it is not on GitHub or not this token's to read (${one.reason.message}).`,
+							`[devhub] orchestrator: ${taskMark(task.id)}'s pull request ${one.url} was detached: it is not on GitHub or not this token's to read (${one.reason.message}).`,
 						);
 						told.push(
-							`- %${String(task.id)}「${task.title}」: PR ${linkName(key)} を外した: GitHub で見つからないか、読めない (${one.reason.message})`,
+							`- ${taskTag(task)}: PR ${linkName(key)} を外した: GitHub で見つからないか、読めない (${one.reason.message})`,
 						);
 					}
 				}
@@ -516,16 +517,16 @@ export class CardReads {
 	}
 
 	/** The failed read that keeps a card of task `task`'s unread, when one does. */
-	unreadFailure(task: Pick<Task, "issue" | "pulls">): FailedAct | undefined {
+	unreadFailure(task: Task): FailedAct | undefined {
 		return shownFailure(
-			[...cardTreeOf(task.issue, task.pulls).cards].flatMap(
+			[...cardTreeOf(task).cards].flatMap(
 				(key) => this.#unreadable.get(key)?.failed ?? [],
 			),
 		);
 	}
 
 	/** What the reading of task `task`'s cards waits on, while one is not read (`unreadOn`). */
-	unreadWait(task: Pick<Task, "issue" | "pulls">): UnreadWait {
+	unreadWait(task: Task): UnreadWait {
 		return unreadOn(this.unreadFailure(task), {
 			at: this.ports.now(),
 			away: this.ports.network.away,
@@ -535,20 +536,10 @@ export class CardReads {
 
 	/** Why `reading` of task `task`'s workflow decides no step, and what will, as an Agent reads it. */
 	undecidedWords(
-		task: Pick<Task, "issue" | "pulls">,
+		task: Task,
 		reading: Exclude<WorkflowReading, { kind: "matched" }>,
 	): string {
-		return workflowStepWords(
-			reading.kind === "notRead"
-				? { kind: "unread", on: this.unreadWait(task) }
-				: reading.kind === "ambiguous"
-					? {
-							kind: "ambiguous",
-							candidates: reading.candidates.map((one) => one.name),
-						}
-					: reading,
-			"message",
-		);
+		return workflowStepWords(reading, this.unreadWait(task), "message");
 	}
 
 	/**
@@ -586,7 +577,7 @@ export class CardReads {
 			this.ports.store
 				.tasks()
 				.filter((one) => one.done === undefined)
-				.flatMap((one) => [...cardTreeOf(one.issue, one.pulls).cards]),
+				.flatMap((one) => [...cardTreeOf(one).cards]),
 		);
 		const prefix = "github_unread:";
 		for (const key of this.ports.ownFailures.keys(prefix)) {

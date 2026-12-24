@@ -15,7 +15,7 @@ import type {
 	StreamRequest,
 } from "../../runtime/runtime.js";
 import type { CancellationToken } from "../../terminal/ports.js";
-import type { ConversationHost } from "./conversationHost.js";
+import { type ConversationHost, SLEEP_MARK } from "./conversationHost.js";
 import { HostLinkFailure } from "./hostFailure.js";
 import {
 	LINK_COMMAND,
@@ -31,7 +31,7 @@ import {
 	type HostEnding,
 	type HostOver,
 } from "./hostOver.js";
-import { SLEEP_LINE, STREAM_EXIT, WRITE_EXIT } from "./hostScript.js";
+import { STREAM_EXIT, WRITE_EXIT } from "./hostScript.js";
 
 const gone = () =>
 	new HostLinkFailure("host_gone", "the host has ended", undefined);
@@ -252,7 +252,7 @@ export class FakeHost implements ConversationHost {
 	sayOver(mark: string, again: boolean): HostOver {
 		if (this.#ending === undefined) return "running";
 		const last = this.journal.at(-1)?.line ?? "";
-		if (!again && (last.startsWith(SLEEP_LINE) || overOf(last) !== undefined))
+		if (!again && (last === SLEEP_MARK || overOf(last) !== undefined))
 			return "known";
 		this.print(mark);
 		return "said";

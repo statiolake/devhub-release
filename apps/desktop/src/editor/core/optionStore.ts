@@ -200,7 +200,8 @@ export class OptionStore {
     id: BufferId,
   ): string | undefined {
     const buffer = this.buffers.get(id);
-    if (buffer === undefined) return "its buffer is not loaded";
+    if (buffer === undefined)
+      return "バッファの中身を読み込んでいないため、設定できません";
     return this.set(name, value, scope, buffer);
   }
 

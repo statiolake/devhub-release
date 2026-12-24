@@ -41,6 +41,7 @@
  * Pure.
  */
 
+import { cutTo } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import type { EscalationId } from "./orchestrationIds.js";
 import { approveAnswer } from "./escalationKinds.js";
@@ -101,10 +102,7 @@ const CASE_CHARS = 600;
 const LEADER_ANSWERS = 3;
 
 function clip(text: string, most: number): string {
-  const chars = [...text.trim()];
-  return chars.length <= most
-    ? chars.join("")
-    : `${chars.slice(0, most - 1).join("")}…`;
+  return cutTo(text.trim(), most);
 }
 
 /** `text` on one line: its line breaks as ` / `. */
@@ -346,6 +344,35 @@ export function lessonsAsText(lessons: readonly MemoryLesson[]): string {
 /** The lines of the list as text (`lessonsAsText`), as `memory show` numbers them. */
 export function memoryLines(text: string): readonly string[] {
   return text.split("\n").filter((line) => line.trim() !== "");
+}
+
+/**
+ * The list as text with its line `at` (from 1, as `memory show` numbers it)
+ * put as `text`, or gone with none; `was`: the line before. Refused: no such
+ * line, or a text that is more than one.
+ */
+export function withLine(
+  lessons: readonly MemoryLesson[],
+  at: number,
+  text: string | undefined,
+):
+  | { readonly text: string; readonly was: string; readonly count: number }
+  | { readonly refused: string } {
+  const lines = memoryLines(lessonsAsText(lessons));
+  const was = lines[at - 1];
+  if (was === undefined)
+    return {
+      refused: `リーダーの記憶に ${String(at)} 行目はありません (いま ${String(lines.length)} 行)。memory show で番号を確かめてください。`,
+    };
+  if (text !== undefined && /[\r\n]/u.test(text))
+    return {
+      refused:
+        "記憶は 1 行 1 件です。--text は 1 行で書いてください (分けるなら別の行を書き直してください)。",
+    };
+  const next = lines.flatMap((line, index) =>
+    index !== at - 1 ? [line] : text === undefined ? [] : [text],
+  );
+  return { text: next.join("\n"), was, count: next.length };
 }
 
 /**

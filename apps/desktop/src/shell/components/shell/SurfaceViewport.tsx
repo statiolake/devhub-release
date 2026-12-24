@@ -10,6 +10,7 @@
 
 import { selectedWorkspace } from "../../../model/sidebarOrder";
 import { RETRY_LABEL } from "../../../model/noticeWords";
+import { CLOSING_WORD } from "../../../model/stoppedAgent";
 import type { ReactNode } from "react";
 import type { WorkspaceWire } from "../../../ipc/appShell";
 import { boardAlone } from "../../../model/snapshotReading";
@@ -91,7 +92,7 @@ export function Unavailable({
   const state = workspace.state;
   const close = workspace.close;
   if (close.kind === "running") {
-    return <Waiting label="ワークスペースを閉じています…" />;
+    return <Waiting label={`ワークスペースを${CLOSING_WORD}`} />;
   }
   if (state.kind === "under_way") {
     return (

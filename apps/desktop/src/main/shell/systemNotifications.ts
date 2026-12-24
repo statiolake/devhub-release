@@ -18,12 +18,12 @@ import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
 import {
 	EscalationNotifier,
 	type EscalationNotification,
+	type EscalationRecords,
 } from "./escalationNotifications.js";
 import type { Notices } from "./notices.js";
 import type { Config } from "../../model/config.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { DirectOf } from "../../model/wire.js";
-import type { BoardWire } from "../orchestrator/boardWire.js";
 import type { UserIntent } from "../../model/intents.js";
 import type { DevhubLinks } from "./devhubLinks.js";
 
@@ -41,8 +41,8 @@ export interface SystemNotificationsPorts {
 	readonly config: () => Pick<Config, "general">;
 	readonly model: () => AppModel;
 	readonly directOf: DirectOf;
-	/** The Orchestrator, whose board is watched. */
-	readonly orchestrator: () => { readonly board: Pick<BoardWire, "wire"> };
+	/** The tasks, whose escalations are watched. */
+	readonly tasks: () => EscalationRecords;
 	readonly notices: Pick<Notices, "noteFailure">;
 	/** An intent of DevHub's own. */
 	readonly dispatchOwn: (intent: UserIntent) => void;
@@ -80,7 +80,7 @@ export class SystemNotifications {
 	 */
 	readonly escalationNotifier = new EscalationNotifier({
 		model: () => this.#ports.model(),
-		board: () => this.#ports.orchestrator().board.wire(),
+		store: () => this.#ports.tasks(),
 		notify: (notification) => {
 			this.#tellOfEscalation(notification);
 		},

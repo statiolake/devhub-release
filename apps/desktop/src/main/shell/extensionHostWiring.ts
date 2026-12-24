@@ -146,7 +146,7 @@ export function wireExtensionHosts(parts: ExtensionHostParts): ExtensionHosts {
 				}
 				await uiRunner.run(await uiPartStart(extension), port);
 			},
-			service: (params) => extensionServices.call(params),
+			service: (params, place) => extensionServices.call(params, place),
 			files: (workspace, role, files, to) =>
 				extensionServices.files(workspace, role, files, to),
 			uiHostGone: (reason) => uiRunner.endAll(reason),

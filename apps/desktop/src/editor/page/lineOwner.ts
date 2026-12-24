@@ -63,6 +63,7 @@ import {
 import type { Registry } from "../core/registry";
 import { searchHistory } from "../core/search";
 import { isTyping, isVisual, type Key } from "../core/types";
+import { isPlainChar } from "../../model/vimKeys";
 import { languageFacts } from "../monaco/languageConfig";
 import { listBuffers } from "../session/buffers";
 import {
@@ -722,9 +723,7 @@ export class LineOwner implements LineTarget {
    */
   private typedInLine(start: string): string {
     if (this.openLine !== undefined) return this.openLine.text;
-    const held = this.lineKeys.filter(
-      (key) => !key.startsWith("<") || key === "<",
-    );
+    const held = this.lineKeys.filter(isPlainChar);
     return start + held.join("");
   }
 

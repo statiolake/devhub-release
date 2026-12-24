@@ -15,22 +15,22 @@ import type {
 	RequestAnswer,
 	Transcript,
 } from "../../model/conversation.js";
+import type { Config } from "../../model/config.js";
 import { Refusal } from "../../model/refusal.js";
 import { wordsAfterTold } from "../../model/turns.js";
 import type { TakenWords } from "../orchestrator/eventDispatcher.js";
 import { leaderTurnOf } from "../orchestrator/leaderWords.js";
 import type { OrchestratorServicePorts } from "../orchestrator/orchestratorService.js";
+import { limitResumeSettingsOf } from "./agentConversations.js";
 import type { LateServices } from "./lateServices.js";
-import type { Notices } from "./notices.js";
 import { RunningTools } from "./runningTools.js";
 
 export interface MemberConversationsPorts {
-	readonly services: Pick<LateServices, "agents">;
+	readonly services: Pick<LateServices, "agents" | "engine">;
+	/** The settings as they are when asked. */
+	readonly config: () => Config;
 	/** The Agents there are. */
 	readonly agentIds: () => ReadonlySet<string>;
-	/** An Agent as the person knows it. */
-	readonly agentCalled: (agentId: string) => string;
-	readonly notices: Pick<Notices, "sayFailure">;
 }
 
 export type MemberConversations = Pick<
@@ -38,7 +38,8 @@ export type MemberConversations = Pick<
 	| "deliver"
 	| "declineQuestion"
 	| "answerPermission"
-	| "limitResumeWhenTold"
+	| "limitResumeWords"
+	| "membersAre"
 	| "interruptTurn"
 	| "leaderTurn"
 	| "personMessage"
@@ -50,7 +51,7 @@ export type MemberConversations = Pick<
 export function memberConversations(
 	ports: MemberConversationsPorts,
 ): MemberConversations {
-	const { services, agentIds, agentCalled, notices } = ports;
+	const { services, agentIds, config } = ports;
 	const runningTools = new RunningTools(agentIds);
 	const conversation = (agentId: string) =>
 		services.agents.conversations.of(parseAgentId(agentId));
@@ -82,17 +83,9 @@ export function memberConversations(
 			answerOpen(agentId, request, (open) => declineQuestions(open, words)),
 		answerPermission: (agentId, request, answer) =>
 			answerOpen(agentId, request, () => answer),
-		// A member stopped at a usage limit: the orchestrator resumes it
-		// through `max_running`, so when it goes on is not the clock's to say.
-		limitResumeWhenTold: (agentId) => {
-			if (!agentIds().has(agentId)) return;
-			void conversation(agentId)
-				.then((its) => its.limitResumeWhenTold())
-				.catch(
-					notices.sayFailure(
-						`${agentCalled(agentId)} の使用上限後の再開をオーケストレーターに任せる処理`,
-					),
-				);
+		limitResumeWords: () => limitResumeSettingsOf(config()).message,
+		membersAre: (ids) => {
+			services.engine.membersAre(ids);
 		},
 		// Settled when the agent's CLI took the words, with the write's
 		// receipt (or never will).

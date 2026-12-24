@@ -23,9 +23,10 @@ import type {
   OperatorTarget,
   TypedRange,
 } from "./context";
+import { tabstop } from "./options/indent";
 import type { Forced } from "./parser";
 import {
-  cellWidth,
+  cellsAt,
   colOfVcol,
   nextGrapheme,
   previousGrapheme,
@@ -40,9 +41,11 @@ import {
   type Pos,
   type Range,
   type TextEdit,
+  type Cursor,
   type VisualMode,
   range,
   order,
+  isVisual,
 } from "./types";
 
 /** The place of `lineNumber`'s first non-blank (`firstNonBlankIndex`). */
@@ -107,12 +110,7 @@ export function cellSpan(
     p.column - 1 < text.length
       ? text.slice(p.column - 1, nextGrapheme(text, p.column - 1))
       : undefined;
-  const width =
-    g === undefined
-      ? 1
-      : g === "\t"
-        ? tabSize - (start % tabSize)
-        : cellWidth(g);
+  const width = g === undefined ? 1 : cellsAt(g, start, tabSize);
   return { start, end: start + width };
 }
 
@@ -226,14 +224,12 @@ export function motionTarget(
   return char(start, end);
 }
 
-/** A visual selection as a target, by the visual mode (inclusive ends). */
+/** `cursor`'s visual selection as a target, by the visual mode (inclusive ends; a block to every line's end after `$`). */
 export function selectionTarget(
   lines: Lines,
-  anchor: Pos,
-  head: Pos,
+  { anchor, head, wantX }: Cursor,
   mode: VisualMode,
   tabSize: number,
-  toEol: boolean,
 ): TypedRange {
   const [start, end] = order(anchor, head);
   if (mode === "visualLine") {
@@ -244,8 +240,17 @@ export function selectionTarget(
     };
   }
   if (mode === "visualBlock")
-    return blockBetween(lines, anchor, head, tabSize, toEol);
+    return blockBetween(lines, anchor, head, tabSize, wantX === "eol");
   return char(start, afterGrapheme(lines, end));
+}
+
+/** What the primary's visual selection covers; `undefined` outside visual mode. */
+export function primarySelection(
+  ctx: Pick<ChangeContext, "buffer" | "cursors" | "mode" | "option">,
+): TypedRange | undefined {
+  if (!isVisual(ctx.mode)) return undefined;
+  const cursor = ctx.cursors.cursors[ctx.cursors.primary];
+  return selectionTarget(ctx.buffer, cursor, ctx.mode, ctx.option(tabstop));
 }
 
 function overlap(a: OperatorTarget, b: OperatorTarget): boolean {
@@ -341,6 +346,16 @@ export function startOf(t: TypedRange): Pos {
   if (t.type === "char") return rangeStart(t.range);
   if (t.type === "block") return rangeStart(t.ranges[0]);
   return { lineNumber: t.startLine, column: 1 };
+}
+
+/** Where a target's text ends, exclusive (a block's: its last line's part; whole lines': the end of the last). */
+export function endOf(lines: Lines, t: TypedRange): Pos {
+  if (t.type === "char") return rangeEnd(t.range);
+  if (t.type === "block") return rangeEnd(t.ranges[t.ranges.length - 1]);
+  return {
+    lineNumber: t.endLine,
+    column: lines.getLineContent(t.endLine).length + 1,
+  };
 }
 
 /** Two overlapping blocks as one: every line of either, on a line of both the columns of both. */

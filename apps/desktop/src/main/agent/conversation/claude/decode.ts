@@ -22,6 +22,7 @@
  * and they never raise the "DevHub does not know this event" notice.
  */
 
+import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import { programSaid } from "../../../../model/programSaid.js";
 import type { SessionId } from "../../../../model/ids.js";
 import {
@@ -31,6 +32,7 @@ import {
 } from "../../../../model/jsonValue.js";
 import { claudeWindow, inWindowOrder } from "./usageWindows.js";
 import type { CacheSample } from "./promptCache.js";
+import { type ClaudeAsk, readAsk } from "./control.js";
 import { SoftFields, UNREADABLE, Fields } from "./fields.js";
 import { textBlock } from "./cliText.js";
 import { taskEvent, type TaskEvent } from "./taskEvents.js";
@@ -670,7 +672,7 @@ export function decodeReceived(
 				: {
 						type: "said",
 						level: "error",
-						words: NOTICE_WORDS.signedOut("Claude", error),
+						words: NOTICE_WORDS.signedOut(AGENT_KIND_NAMES.claude, error),
 						detail: undefined,
 					};
 		}
@@ -824,20 +826,17 @@ function controlRequest(raw: JsonObject, f: Fields) {
 
 function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
 	const { requestId, request, subtype } = controlRequest(raw, f);
+	const ask = readAsk(request, f);
+	if (ask === undefined)
+		return { type: "control_request_unserved", requestId, subtype, raw };
 	const at = "control_request.request";
-	if (subtype === "elicitation") {
+	if (ask.subtype === "elicitation")
 		return {
 			type: "elicitation",
 			requestId,
-			elicitation: decodeElicitation(request, at, f),
+			elicitation: elicitationOf(ask, at, f),
 		};
-	}
-	if (subtype !== "can_use_tool") {
-		return { type: "control_request_unserved", requestId, subtype, raw };
-	}
-	const suggestions = request.permission_suggestions;
-	const toolName = f.string(request.tool_name, `${at}.tool_name`);
-	const input = f.object(request.input, `${at}.input`);
+	const { tool_name: toolName, input, decision_reason: reason } = ask;
 	return {
 		type: "can_use_tool",
 		requestId,
@@ -847,21 +846,10 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
 			toolName === ASK_USER_QUESTION
 				? decodeQuestions(input, `${at}.input`, f)
 				: undefined,
-		suggestions:
-			suggestions === undefined || suggestions === null
-				? []
-				: f
-						.array(suggestions, `${at}.permission_suggestions`)
-						.map((each, index) =>
-							f.object(each, `${at}.permission_suggestions[${index}]`),
-						),
-		// The reason's shape is not pinned down by any public document; a
-		// sentence is shown and anything else is left to the input it is about.
-		reason:
-			typeof request.decision_reason === "string"
-				? request.decision_reason
-				: undefined,
-		toolUseId: f.optionalString(request.tool_use_id, `${at}.tool_use_id`),
+		suggestions: ask.permission_suggestions ?? [],
+		// A sentence is shown; anything else is left to the input it is about.
+		reason: typeof reason === "string" ? reason : undefined,
+		toolUseId: ask.tool_use_id,
 	};
 }
 
@@ -870,25 +858,18 @@ function decodeControlRequest(raw: JsonObject, f: Fields): ClaudeLine {
  * no schema asks for nothing, so it is a plain confirmation. Claude documents
  * no way of remembering an acceptance, so none is offered.
  */
-function decodeElicitation(
-	request: JsonObject,
+function elicitationOf(
+	ask: Extract<ClaudeAsk, { subtype: "elicitation" }>,
 	at: string,
 	f: Fields,
 ): Elicitation {
-	const mode =
-		request.mode === undefined || request.mode === null
-			? "form"
-			: f.string(request.mode, `${at}.mode`);
-	if (mode !== "form" && mode !== "url") {
-		return f.fail(`${at}.mode`, `"form" or "url", not ${JSON.stringify(mode)}`);
-	}
-	const schema = request.requested_schema;
+	const { requested_schema: schema } = ask;
 	return elicited({
-		server: f.string(request.mcp_server_name, `${at}.mcp_server_name`),
-		message: f.string(request.message, `${at}.message`),
-		url: mode === "url" ? f.string(request.url, `${at}.url`) : undefined,
+		server: ask.mcp_server_name,
+		message: ask.message,
+		url: ask.url,
 		fields: () =>
-			schema === undefined || schema === null
+			schema === undefined
 				? []
 				: formFields(f, schema, `${at}.requested_schema`),
 		remember: () => [],
@@ -1353,7 +1334,7 @@ function decodeOtherSystem(subtype: string, raw: JsonObject): ClaudeLine {
 		words: NoticeLine,
 		detail?: string,
 	) => ({ type: "said", level, words, detail }) as const;
-	const AGENT = "Claude";
+	const AGENT = AGENT_KIND_NAMES.claude;
 	switch (subtype) {
 		// The CLI's own words to the person, as its REPL shows them.
 		case "notification": {
@@ -2120,6 +2101,46 @@ function decodeResult(
 							`result.usage.${CLAUDE_USAGE.cacheRead}`,
 						),
 					},
+	};
+}
+
+/** What a run of `claude -p` came to (`resultOf`). */
+export interface RunResult {
+	readonly isError: boolean;
+	readonly subtype: string;
+	/** Its answer, trimmed; of an API error, the error's words. */
+	readonly text: string;
+	/** All it says: its text, and the errors of a run the CLI itself ended. */
+	readonly words: readonly string[];
+	/** The message, for what else it holds. */
+	readonly raw: JsonObject;
+}
+
+/**
+ * What a run of `claude -p` that has ended came to, from the messages it
+ * wrote: its message of type `result`, wherever it is, for around it may be
+ * every other message of the run (`--output-format json` writes them all
+ * where the CLI's verbose output is on: by a `--verbose` among the profile's
+ * arguments, or by a `verbose` in the CLI's own `.claude.json`, which
+ * `--setting-sources ""` does not leave out). The last one counts: a run that
+ * goes on after a result ends with another. Undefined: it wrote none.
+ */
+export function resultOf(
+	messages: readonly JsonObject[],
+): RunResult | undefined {
+	const raw = messages.filter((message) => message.type === "result").at(-1);
+	if (raw === undefined) return undefined;
+	const { isError, subtype, result, errors } = decodeResult(
+		raw,
+		new SoftFields(undefined),
+	);
+	const text = (result ?? "").trim();
+	return {
+		isError,
+		subtype,
+		text,
+		words: [text, ...errors].filter((one) => one !== ""),
+		raw,
 	};
 }
 

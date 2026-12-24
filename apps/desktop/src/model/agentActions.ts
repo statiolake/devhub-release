@@ -45,15 +45,7 @@ import { errorWireAt, NamedFailure, withDetail } from "./failure.js";
  * action and picks between them where the Issue flow asks; the Smart Buttons
  * have no picker, because a button *is* the choice.
  */
-export type AgentActionTrigger =
-  | "issue"
-  | "commit"
-  | "push"
-  | "pull_request"
-  | "draft_pull_request"
-  | "unresolved_review_comments"
-  | "ci_failing"
-  | "always";
+export type AgentActionTrigger = (typeof ACTION_TRIGGERS)[number];
 
 /**
  * Every trigger there is, in the order a person meets them.
@@ -64,7 +56,7 @@ export type AgentActionTrigger =
  * reshuffles as conditions come and go. One list, so a trigger cannot be
  * spellable in the file and invisible in the window.
  */
-export const ACTION_TRIGGERS: readonly AgentActionTrigger[] = [
+export const ACTION_TRIGGERS = [
   "issue",
   "commit",
   "push",
@@ -73,7 +65,7 @@ export const ACTION_TRIGGERS: readonly AgentActionTrigger[] = [
   "unresolved_review_comments",
   "ci_failing",
   "always",
-];
+] as const;
 
 /** The actions the person has on, as they are arranged; `trigger`'s alone when given. */
 export function enabledActions(

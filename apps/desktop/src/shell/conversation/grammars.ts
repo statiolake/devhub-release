@@ -14,6 +14,7 @@
  */
 
 import type { LanguageRegistration } from "shiki/core";
+import { fenceWord } from "../../model/markdownCode";
 
 type Grammar = () => Promise<{ default: LanguageRegistration[] }>;
 
@@ -72,8 +73,7 @@ const ALIASES: Readonly<Record<string, GrammarId>> = {
  * `undefined` for a language this build does not colour.
  */
 export function grammarFor(info: string | undefined): GrammarId | undefined {
-  const word = info?.trim().split(/\s+/, 1)[0]?.toLowerCase();
-  if (!word) return undefined;
+  const word = fenceWord(info);
   if (Object.hasOwn(GRAMMARS, word)) return word as GrammarId;
   return Object.hasOwn(ALIASES, word) ? ALIASES[word] : undefined;
 }

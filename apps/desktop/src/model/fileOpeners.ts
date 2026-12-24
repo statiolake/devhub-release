@@ -15,9 +15,9 @@
 import type { CommandId } from "./commands.js";
 
 /** Where a file opens other than the Editor. */
-export type BrowserOpener = "builtin" | "system";
+export type BrowserOpener = (typeof BROWSER_OPENERS)[number];
 
-export const BROWSER_OPENERS: readonly BrowserOpener[] = ["builtin", "system"];
+export const BROWSER_OPENERS = ["builtin", "system"] as const;
 
 /** The Editor's item, beside the browsers': the default a click does. */
 export const OPEN_IN_EDITOR_LABEL = "エディタで開く";
@@ -37,7 +37,7 @@ export const BROWSER_OPENER_COMMANDS: Readonly<
 };
 
 export function isBrowserOpener(value: unknown): value is BrowserOpener {
-  return value === "builtin" || value === "system";
+  return BROWSER_OPENERS.some((one) => one === value);
 }
 
 /**

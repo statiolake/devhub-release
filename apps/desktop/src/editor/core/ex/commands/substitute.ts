@@ -23,7 +23,7 @@
 
 import { range } from "../../types";
 import { fromEnds, type LineSpan, mergeSharing } from "../../lineSpans";
-import { LineReader } from "../../../../model/lineHead";
+import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { vimError } from "../../../../model/vimErrors";
 import type { Lines } from "../../buffer";
 import type { View } from "../../view";
@@ -40,15 +40,15 @@ import type {
 } from "../../context";
 import { mapPos } from "../../cursors";
 import { inccommand } from "../../options/inccommand";
-import { ignorecase, smartcase } from "../../options/search";
 import { defineAction, defineEx, type Registry } from "../../registry";
 import {
   JoinedLines,
   lastSearch,
   mayCrossLines,
-  patternMatchCase,
+  matchCaseFor,
   regexError,
   takePattern,
+  compiled,
 } from "../../search";
 import type { TextEdit } from "../../types";
 import { exSpans, parseExLine, resolveCommand } from "../dispatch";
@@ -80,7 +80,8 @@ const FLAG_TAIL = /^\s*(&?[cegiInp#lr]*)\s*(\d*)\s*/u;
 /** `/{pattern}/{string}/[flags] [count]` with any non-alphanumeric delimiter. */
 export function parseSubstitute(args: string): ParsedSubstitute {
   const d = args[0];
-  if (d === undefined || /[A-Za-z0-9\s"|\\&]/u.test(d)) {
+  // `&` is a flag (`:s&`), and `\` starts Vim's names of earlier patterns.
+  if (!mayDelimit(d) || d === "&" || d === "\\") {
     const m = FLAG_TAIL.exec(args) as RegExpExecArray;
     const trailing = args.slice(m[0].length);
     return {
@@ -288,7 +289,7 @@ export function substituteMatches(
     crosses ? lines.getLineCount() : Math.max(...spans.map((span) => span.end)),
   );
   const { value } = text;
-  const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
+  const regex = compiled(pattern, matchCase);
   const out: SubstituteMatch[] = [];
   let consumed = 0;
   for (const span of spans) {
@@ -390,16 +391,20 @@ function sayReplaced(ctx: ExContext, places: number, lines: number): void {
     );
 }
 
+/** Whether `:s` matches case: its `i` or `I`, else as a search for its pattern does. */
+function matchesCase(
+  ctx: Pick<ExContext, "option">,
+  flags: SubstituteFlags,
+  wanted: { readonly pattern: string; readonly noSmartcase?: boolean },
+): boolean {
+  return flags.ignoreCase === undefined
+    ? matchCaseFor(ctx, wanted)
+    : !flags.ignoreCase;
+}
+
 function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   const { pattern, replacement, flags } = wanted;
-  const matchCase =
-    flags.ignoreCase !== undefined
-      ? !flags.ignoreCase
-      : patternMatchCase(
-          pattern,
-          ctx.option(ignorecase),
-          ctx.option(smartcase) && !wanted.noSmartcase,
-        );
+  const matchCase = matchesCase(ctx, flags, wanted);
   let spans = exSpans(ctx, command, ".");
   if (wanted.count !== undefined) {
     const last = ctx.buffer.getLineCount();
@@ -811,14 +816,7 @@ export function previewSubstitute(
   if (parsed.pattern === undefined || parsed.pattern === "") return [];
   if (regexError(parsed.pattern) !== undefined) return [];
   const { flags } = readFlags(parsed.flags, undefined);
-  const matchCase =
-    flags.ignoreCase !== undefined
-      ? !flags.ignoreCase
-      : patternMatchCase(
-          parsed.pattern,
-          host.option(ignorecase),
-          host.option(smartcase),
-        );
+  const matchCase = matchesCase(host, flags, { pattern: parsed.pattern });
   return substituteMatches(
     host.buffer,
     spans,

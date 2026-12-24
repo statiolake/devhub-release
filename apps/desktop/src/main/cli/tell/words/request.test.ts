@@ -54,8 +54,10 @@ describe("an answer from option numbers", () => {
 	});
 
 	it("says an answer from a terminal of the person's as one of no Agent", () => {
-		expect(answeredBy(parsePaneOrigin("local\tw1\tnone"), [])).toBe(
-			"devhub CLI で エージェント外のターミナル が回答",
-		);
+		expect(
+			answeredBy(parsePaneOrigin("local\tw1\tnone"), {
+				workspaces: () => [],
+			}),
+		).toBe("devhub CLI で エージェント外のターミナル が回答");
 	});
 });

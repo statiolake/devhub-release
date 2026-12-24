@@ -10,6 +10,7 @@
  * `main/agent/conversation/loopKeeper.ts`.
  */
 
+import { slashArgs } from "./slashLine.js";
 import { DAY_MS, MINUTE_MS } from "./clock.js";
 import type { SessionId } from "./ids.js";
 import { clockTime, dateTime } from "./clockTime.js";
@@ -26,9 +27,8 @@ import {
   type Transcript,
 } from "./conversation.js";
 import { timeLength } from "./amounts.js";
-import { everyWords } from "./gateTerms.js";
 import { AGENTS } from "./configTables/agents.js";
-import { parseInterval } from "./interval.js";
+import { formatInterval, parseInterval } from "./interval.js";
 import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
 
 /** Who set it: the person, the Agent itself, or another Agent, by its name. */
@@ -129,8 +129,7 @@ export const FIRST_AGENT_INTERVAL_MS = 10 * MINUTE_MS;
  * first word, alone or followed by whitespace — else undefined.
  */
 export function loopArgsOf(text: string): string | undefined {
-  const found = new RegExp(`^\\s*/${LOOP_COMMAND}(?:\\s+|$)`, "u").exec(text);
-  return found === null ? undefined : text.slice(found[0].length);
+  return slashArgs(text, LOOP_COMMAND);
 }
 
 type Read =
@@ -203,7 +202,7 @@ export function loopRefused(
     if (request.instruction.trim() === "")
       return `繰り返す指示が空です。${LOOP_USAGE}`;
     if (request.every !== undefined && request.every < MIN_LOOP_INTERVAL_MS)
-      return `間隔は ${intervalWords(MIN_LOOP_INTERVAL_MS)} (${everyWords(MIN_LOOP_INTERVAL_MS)}) 以上にしてください。`;
+      return `間隔は ${intervalWords(MIN_LOOP_INTERVAL_MS)} (${formatInterval(MIN_LOOP_INTERVAL_MS)}) 以上にしてください。`;
     if (request.every !== undefined && request.every > caps.maxDays * DAY_MS)
       return `繰り返しは ${String(caps.maxDays)} 日で終わるので、間隔はそれより短くしてください（上限は設定の「${SETTINGS_SECTION_NAMES.Agents}」の「${AGENTS.keys.loop_max_days.row.label}」）。`;
     if (request.times !== undefined && request.times > caps.maxRuns)
@@ -221,7 +220,7 @@ export function loopRefused(
     request.every < MIN_LOOP_INTERVAL_MS ||
     request.every > MAX_AGENT_INTERVAL_MS
   )
-    return `次までの間隔は ${everyWords(MIN_LOOP_INTERVAL_MS)} から ${everyWords(MAX_AGENT_INTERVAL_MS)} の間で指定してください。`;
+    return `次までの間隔は ${formatInterval(MIN_LOOP_INTERVAL_MS)} から ${formatInterval(MAX_AGENT_INTERVAL_MS)} の間で指定してください。`;
   return undefined;
 }
 
@@ -313,7 +312,9 @@ export function intervalWords(ms: number): string {
 }
 
 /** Whether it goes on: neither over nor paused. */
-export function loopGoesOn(loop: ShownLoop | undefined): boolean {
+export function loopGoesOn<L extends Pick<ShownLoop, "ended" | "paused">>(
+  loop: L | undefined,
+): loop is L {
   return (
     loop !== undefined && loop.ended === undefined && loop.paused === undefined
   );
@@ -402,7 +403,7 @@ export function loopMessage(loop: AgentLoop): string {
         : `DevHub の繰り返し、最後の ${String(loop.runs)} 回目`
       : `DevHub の繰り返し、${String(loop.runs)} 回目。${
           loop.paced === "agent"
-            ? `次に来る時は devhub --tell agent loop next <${everyWords(MIN_LOOP_INTERVAL_MS)}〜${everyWords(MAX_AGENT_INTERVAL_MS)}> で決める。決めなければ ${intervalWords(loop.every)}後にまた来る`
+            ? `次に来る時は devhub --tell agent loop next <${formatInterval(MIN_LOOP_INTERVAL_MS)}〜${formatInterval(MAX_AGENT_INTERVAL_MS)}> で決める。決めなければ ${intervalWords(loop.every)}後にまた来る`
             : `${intervalWords(loop.every)}ごとに来る`
         }。用が済んだら ${stop} で終える`;
   return `${loop.instruction}\n\n(${note}。)`;

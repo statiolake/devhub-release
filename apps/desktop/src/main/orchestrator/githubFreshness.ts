@@ -49,12 +49,14 @@ import {
 	type GitHubItem,
 	gitHubItemUrl,
 	isItemOpen,
-	issueName,
-	type IssueReference,
+	issueNameKey,
 	type ItemSummary,
 	type KnownItem,
 } from "../../model/github.js";
 import {
+	PROJECT_OWNER_KINDS,
+	type ProjectOwnerKind,
+	projectPath,
 	type RestAnswer,
 	REST_PER_MINUTE,
 	repoPath,
@@ -63,7 +65,9 @@ import { GitHubUnavailable } from "../shell/githubHttp.js";
 import { parseProjectRef } from "../../model/projectRef.js";
 import { restSummaryOf } from "../shell/githubItemParts.js";
 import { MAX_LINKED_ITEMS } from "./githubPace.js";
+import { MINE_OPEN } from "./githubQuery.js";
 import type { PollPace } from "../shell/pollCadence.js";
+import type { SetTimer } from "./heldTimers.js";
 
 /** How often a round asks, at most. */
 export const FRESH_MS = 20_000;
@@ -94,16 +98,12 @@ const ASKING_REASONS = new Set(["mention", "team_mention", "review_requested"]);
  */
 export interface RestSignals {
 	/** Read for this pull request: whether it conflicts. Absent: not read yet. */
-	readonly conflict?: boolean;
+	readonly conflict?: KnownItem["conflict"];
 	/**
 	 * The notifications read: the newest asking the viewer, or null (none).
 	 * Absent: not read yet (since a start, or never readable).
 	 */
-	readonly asked?: {
-		readonly reason: "mention" | "review_requested";
-		/** The thread's `updated_at`: one mark per notification. */
-		readonly at: string;
-	} | null;
+	readonly asked?: KnownItem["asked"];
 }
 
 /** What the watch reads from, and tells. */
@@ -128,7 +128,7 @@ export interface FreshnessPorts {
 	readonly refresh: (urls: readonly string[]) => Promise<void>;
 	/** The population may have changed: a full pass, soon. */
 	readonly wake: () => void;
-	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	readonly setTimer: SetTimer;
 	/**
 	 * What the wait between rounds is armed on, stretched while nobody is
 	 * looking (`main/shell/pollCadence.ts`). Never
@@ -158,11 +158,6 @@ type Get = (
 /** `more` for a list that is read to its end. */
 const toTheEnd = (): boolean => true;
 
-/** What REST names an item by, an Issue and a pull request alike: `o/r#5`, lower case. */
-function keyOf(item: IssueReference): string {
-	return issueName(item).toLowerCase();
-}
-
 /** A notification subject's API URL (`…/repos/o/r/pulls/5`) as a key. */
 export function notificationKey(url: unknown): string | undefined {
 	if (typeof url !== "string") return undefined;
@@ -171,7 +166,7 @@ export function notificationKey(url: unknown): string | undefined {
 	);
 	return match === null
 		? undefined
-		: keyOf({
+		: issueNameKey({
 				owner: match[1]!,
 				repository: match[2]!,
 				number: Number(match[3]),
@@ -192,7 +187,7 @@ export class GitHubFreshness {
 	#members: string | undefined;
 	readonly #cards = new Map<string, string>();
 	/** Which owner kind each registered Project is under, once found. */
-	readonly #boardOwners = new Map<string, "orgs" | "users">();
+	readonly #boardOwners = new Map<string, ProjectOwnerKind>();
 	/** Notifications: the newest `updated_at` seen; off once refused. */
 	#notifiedUpTo: string | undefined;
 	/** Whether REST last read each pull request as conflicting, by key (`o/r#5`); absent: not read. */
@@ -202,7 +197,7 @@ export class GitHubFreshness {
 
 	/** What REST says of `repo#number` beyond GraphQL's reading. */
 	signals(item: GitHubItem): RestSignals {
-		const key = keyOf(item);
+		const key = issueNameKey(item);
 		const conflict = this.#conflicts.get(key);
 		return {
 			...(conflict === undefined ? {} : { conflict }),
@@ -340,11 +335,13 @@ export class GitHubFreshness {
 			}
 			// Each tracked item.
 			const tracked = this.ports.tracked();
-			const byKey = new Map(tracked.map((one) => [keyOf(one), one] as const));
+			const byKey = new Map(
+				tracked.map((one) => [issueNameKey(one), one] as const),
+			);
 			for (const item of tracked) {
 				if (!isItemOpen(item.state) && this.#round % CLOSED_EVERY !== 1)
 					continue;
-				const key = keyOf(item);
+				const key = issueNameKey(item);
 				const stamp = await this.#stampOf(item, token, get);
 				const before = this.#stamps.get(key);
 				if (before !== undefined && before !== stamp) refresh.add(key);
@@ -400,15 +397,15 @@ export class GitHubFreshness {
 		const project = parseProjectRef(ref);
 		if (project === undefined)
 			throw new Error(`Invalid GitHub Project: ${ref}`);
-		const q = encodeURIComponent("is:open assignee:@me");
+		const q = encodeURIComponent(MINE_OPEN);
 		const kinds = this.#boardOwners.has(ref)
 			? [this.#boardOwners.get(ref)!]
-			: (["orgs", "users"] as const);
+			: PROJECT_OWNER_KINDS;
 		for (const kind of kinds) {
 			let answer: RestAnswer;
 			try {
 				answer = await get(
-					`/${kind}/${encodeURIComponent(project.owner)}/projectsV2/${String(project.number)}/items?per_page=100&q=${q}`,
+					`${projectPath(kind, project)}/items?per_page=100&q=${q}`,
 					token,
 					toTheEnd,
 				);
@@ -516,7 +513,7 @@ export class GitHubFreshness {
 			said(pull.body);
 			const stamps = [pull.stamp];
 			// `mergeable_state` `dirty`: it no longer merges cleanly.
-			const key = keyOf(item);
+			const key = issueNameKey(item);
 			this.#conflicts.set(
 				key,
 				asRecord(pull.body)?.["mergeable_state"] === "dirty",

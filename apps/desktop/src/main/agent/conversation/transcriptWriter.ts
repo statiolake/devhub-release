@@ -39,10 +39,15 @@ import {
 	type Transcript,
 	type TranscriptEntry,
 	type TurnEndEntry,
+	type TurnStopped,
 	turnOf,
 	isUp,
 } from "../../../model/conversation.js";
-import { inWords, usageLimitSaid } from "../../../model/providerWords.js";
+import {
+	inWords,
+	signInSaid,
+	usageLimitSaid,
+} from "../../../model/providerWords.js";
 import {
 	NO_USAGE,
 	withRateLimits,
@@ -85,10 +90,22 @@ export interface TranscriptWriterOptions {
 	readonly asked: () => readonly SessionAsk[];
 	/** Whether a message DevHub wrote waits for the end of the turn that answers it. */
 	readonly waits: () => boolean;
+	/** What the person does to sign it in, after which Retry gets past a stop for it (`signInHow`). */
+	readonly signIn: () => string;
+	/** Whether its CLI runs on a plan, as far as it says: on an API key it meets no limit of a plan's (`TurnStopped`). */
+	readonly onPlan: () => boolean;
 	/** Whether the protocol took back what `event` would draw on: then it is not told. Asked once an event. */
 	readonly takenBack?: (event: ConversationEvent) => boolean;
 	/** What the protocol ends before a notice is drawn, for one whose message goes on until something else is. */
 	readonly beforeNotice?: () => void;
+}
+
+/** A turn's end, as an adapter tells of it. */
+export interface TurnEnded extends Omit<TurnEndEntry, "kind"> {
+	/** `history`: read back from a session's past, which stops nothing now. */
+	readonly when: "live" | "history";
+	/** The protocol's own signal that the provider refused the turn for want of a sign-in. */
+	readonly signedOut?: boolean;
 }
 
 export class TranscriptWriter {
@@ -170,14 +187,6 @@ export class TranscriptWriter {
 		if (this.spent) {
 			throw new Error(
 				`this ${this.options.adapter()} adapter is spent: an earlier line broke it, and it takes nothing further`,
-			);
-		}
-	}
-
-	refuseIfBroken(): void {
-		if (this.broken) {
-			throw new Error(
-				`the ${this.options.adapter()} conversation is broken and takes no more commands`,
 			);
 		}
 	}
@@ -290,18 +299,26 @@ export class TranscriptWriter {
 	}
 
 	/**
-	 * Stopped for want of a sign-in, which the person does (`how`,
-	 * `signInHow`) and Retry gets past. `words` are the CLI's own; none when
-	 * it only said that it has no account.
+	 * Whether what the provider refused, it refused for want of a sign-in: by
+	 * the protocol's own `signal`, else by its words (`signInSaid`).
 	 */
-	notSignedIn(words: string | undefined, how: string): void {
+	signInRefused(signal: boolean, words: string | undefined): boolean {
+		return signal || signInSaid(words);
+	}
+
+	/**
+	 * Stopped for want of a sign-in, which the person does and Retry gets
+	 * past. `words` are the CLI's own; none when it only said that it has no
+	 * account.
+	 */
+	notSignedIn(words: string | undefined): void {
 		this.breaks(
 			"not_signed_in",
 			`${
 				words === undefined || words === ""
 					? `${this.program} はサインインしていません。`
 					: `${this.program} の応答: “${inWords(words)}”。`
-			}${how}`,
+			}${this.options.signIn()}`,
 		);
 	}
 
@@ -321,8 +338,9 @@ export class TranscriptWriter {
 		return runs || this.options.waits() ? "running" : "none";
 	}
 
-	/** The CLI is up, and runs a turn or none (`underWay`). */
+	/** The CLI is up, and runs a turn or none (`underWay`). A conversation that stopped stays so. */
 	turnNow(runs: boolean): void {
+		if (this.broken) return;
 		const turn = this.underWay(runs);
 		const { state, turnStartedAt } = this.current;
 		// A turn whose start nothing recorded (its message read back from the
@@ -400,16 +418,41 @@ export class TranscriptWriter {
 	}
 
 	/**
-	 * A turn ended. A failure in the CLI's own words of its usage limit
-	 * (`usageLimitSaid`) is one, where no signal of the protocol said so.
+	 * A turn ended. A failure in the provider's own words of a usage limit
+	 * (`usageLimitSaid`) or of a missing sign-in (`signInRefused`) is one,
+	 * where no signal of the protocol said so. The second stops the
+	 * conversation: no turn gets past it until the person signs in again.
 	 */
-	turnEnd(end: Omit<TurnEndEntry, "kind">): void {
-		const limited =
-			end.outcome === "failed" && usageLimitSaid(end.detail) !== undefined;
-		const stopped =
-			end.stopped ??
-			(limited ? { kind: "limit" as const, resetsAt: undefined } : undefined);
-		this.emit({ type: "entry", entry: { ...end, kind: "turn-end", stopped } });
+	turnEnd({ when, signedOut = false, ...end }: TurnEnded): void {
+		const failed = end.outcome === "failed" ? end.detail : undefined;
+		this.emit({
+			type: "entry",
+			entry: {
+				...end,
+				kind: "turn-end",
+				stopped: this.stopOf(end, when, failed),
+			},
+		});
+		if (when === "live" && this.signInRefused(signedOut, failed))
+			this.notSignedIn(end.detail);
+	}
+
+	/**
+	 * What stopped a turn, which `failed` in those words. A limit is the
+	 * plan's, or none; one that stopped a turn of the past is over by now, and
+	 * was not this Agent's.
+	 */
+	private stopOf(
+		{ stopped }: Pick<TurnEndEntry, "stopped">,
+		when: TurnEnded["when"],
+		failed: string | undefined,
+	): TurnStopped | undefined {
+		if (stopped !== undefined && stopped.kind !== "limit") return stopped;
+		if (when === "history" || !this.options.onPlan()) return undefined;
+		if (stopped !== undefined) return stopped;
+		return usageLimitSaid(failed) === undefined
+			? undefined
+			: { kind: "limit", resetsAt: undefined };
 	}
 
 	/**
@@ -435,6 +478,7 @@ export class TranscriptWriter {
 				usage: undefined,
 				durationMs: undefined,
 				stopped: { kind: "cut" },
+				when: "live",
 				answers: [],
 			});
 			this.notice(

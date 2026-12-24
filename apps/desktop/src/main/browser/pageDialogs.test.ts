@@ -113,7 +113,7 @@ describe("a page's dialog", () => {
 			'confirm example.com "削除しますか？"',
 		);
 		const long = dialogAuditTarget({ ...confirm, message: "x".repeat(300) });
-		expect(long).toContain(`${"x".repeat(200)}…`);
+		expect(long).toContain(`${"x".repeat(199)}…`);
 		expect(long).not.toContain("x".repeat(201));
 	});
 });

@@ -7,6 +7,7 @@
  * is `hostOver.ts`.)
  */
 
+import { devhubLine, lineTypeOf } from "./devhubLines.js";
 import { type SessionId, sessionId } from "../../../model/ids.js";
 import { entryId, type EntryId } from "../../../model/conversation.js";
 
@@ -30,10 +31,9 @@ export type JournalMark =
 	/** It could not be cut, and why. */
 	| { readonly type: "devhub_fork_failed"; readonly reason: string };
 
-/** A mark's line; its type comes first, which is how one is known. */
+/** A mark's line. */
 export function markLine(mark: JournalMark): string {
-	const { type, ...facts } = mark;
-	return JSON.stringify({ type, ...facts });
+	return devhubLine(mark);
 }
 
 export const RESTART_MARK = markLine({ type: "devhub_restart" });
@@ -51,7 +51,8 @@ export class UnreadableMark extends Error {}
 
 /** The mark `line` is, or undefined for one a CLI printed (or a line of DevHub's that is no mark). */
 export function markOf(line: string): JournalMark | undefined {
-	if (!line.startsWith('{"type":"devhub_')) return undefined;
+	const type = lineTypeOf("mark", line);
+	if (type === undefined) return undefined;
 	let raw: Readonly<Record<string, unknown>>;
 	try {
 		raw = JSON.parse(line) as typeof raw;
@@ -64,11 +65,11 @@ export function markOf(line: string): JournalMark | undefined {
 		const value = raw[key];
 		if (typeof value !== "string")
 			throw new UnreadableMark(
-				`the journal's ${String(raw["type"])} line has no ${key}: ${line.slice(0, 200)}`,
+				`the journal's ${type} line has no ${key}: ${line.slice(0, 200)}`,
 			);
 		return value;
 	};
-	switch (raw["type"] as JournalMark["type"]) {
+	switch (type) {
 		case "devhub_restart":
 			return { type: "devhub_restart" };
 		case "devhub_resume":
@@ -83,22 +84,5 @@ export function markOf(line: string): JournalMark | undefined {
 			return { type: "devhub_forked", session: sessionId(word("session")) };
 		case "devhub_fork_failed":
 			return { type: "devhub_fork_failed", reason: word("reason") };
-		default:
-			return undefined;
 	}
-}
-
-/**
- * Where OpenCode's session is cut, as `OPENCODE_FORK_SCRIPT` is handed it: at
- * the person's message, or at a reply to it, whose parent it is (ACP names the
- * replies of a live turn, not the person's message).
- */
-export const FORK_AT = { user: "user:", reply: "reply:" } as const;
-
-export function isForkAt(at: string): boolean {
-	return Object.values(FORK_AT).some(
-		(prefix) =>
-			at.startsWith(prefix) &&
-			/^msg_[A-Za-z0-9]+$/u.test(at.slice(prefix.length)),
-	);
 }

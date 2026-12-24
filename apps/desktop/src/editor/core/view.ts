@@ -147,6 +147,9 @@ export interface InsertPrimitives {
 export type Reveal = "minimal" | "place" | "centerIfOutside";
 
 /** A window on screen: its geometry and what the engine tells it to do. */
+/** Where in the window a line is put. */
+export type ScrollPlace = "top" | "center" | "bottom";
+
 export interface WindowView extends View {
   /**
    * Draw these cursors. Outside insert and replace mode they are DevHub's
@@ -156,7 +159,7 @@ export interface WindowView extends View {
    */
   showCursors(set: CursorSet, mode: Mode): void;
   setHighlights(kind: HighlightKind, ranges: readonly Range[]): void;
-  scrollToViewLine(viewLine: number, at: "top" | "center" | "bottom"): void;
+  scrollToViewLine(viewLine: number, at: ScrollPlace): void;
   /** The first row on screen, `n` rows down (negative: up), to the file's last row at most. */
   scrollByViewLines(n: number): void;
   /**

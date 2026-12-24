@@ -133,7 +133,8 @@ export function isContainerKey(key: string): boolean {
  * The place of a part of a Workspace. A toolchain part of a Workspace
  * with no container runs in the machine host, so it is the machine's
  * place; in a container it is `<machine>/toolchain` (`local/toolchain` for
- * this Mac's Docker).
+ * this Mac's Docker). The key is the one the person writes in the settings
+ * (`HostGrants`): the host as they call it, not a `MachineId`.
  */
 export function partPlace(
   role: PartRole,

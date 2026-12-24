@@ -55,28 +55,6 @@ class TestSupport(unittest.TestCase):
 		self.assertEqual(package_nightly.ignore_tests("/x/out/main", ["a.js", "testKit.js", *support]), set(support))
 
 
-class ClaudeSdkExecutable(unittest.TestCase):
-	"""The Agent SDK's Claude Code goes into the app for the platform it is built for."""
-
-	def test_names_the_platform_package(self) -> None:
-		self.assertEqual(
-			package_nightly.claude_sdk_package("darwin-arm64"),
-			"@anthropic-ai/claude-agent-sdk-darwin-arm64",
-		)
-		self.assertEqual(
-			package_nightly.claude_sdk_package("linux-x64"),
-			"@anthropic-ai/claude-agent-sdk-linux-x64",
-		)
-
-	def test_resolves_this_machines_from_the_installed_sdk(self) -> None:
-		sdk = package_nightly.DESKTOP_DIR / "node_modules" / "@anthropic-ai" / "claude-agent-sdk"
-		if not sdk.is_dir():
-			self.skipTest("pnpm install has not been run")
-		name, directory = package_nightly.claude_sdk_executable(sdk.resolve(), package_nightly.node_platform())
-		self.assertEqual(name, package_nightly.claude_sdk_package(package_nightly.node_platform()))
-		self.assertTrue((directory / "claude").is_file())
-
-
 class NightlyPlist(unittest.TestCase):
 	"""What only the packaged bundle's Info.plist says."""
 

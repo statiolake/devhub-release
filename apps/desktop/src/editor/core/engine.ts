@@ -32,8 +32,12 @@
  * drive; the engine owns the state it runs against (`EngineCore`).
  */
 
+import { replaceMode } from "./insert/replace";
+import { insertBefore } from "./actions/insertEntry";
+import { resolveWantX } from "./run";
 import { failureText } from "../../model/failure";
 import type { ShellOutcome } from "../../model/shellRequest";
+import { isPlainChar } from "../../model/vimKeys";
 import type { TextBuffer } from "./buffer";
 import { UNRESOLVED } from "./change";
 import { clamp, normalise } from "./cursors";
@@ -725,8 +729,7 @@ export class Engine implements EngineCore {
         `engine: ${key} while the command line is open; the command line takes its keys`,
       );
     }
-    if (this.modeNow === "insert" && (!key.startsWith("<") || key === "<"))
-      this.typedNow = key;
+    if (this.modeNow === "insert" && isPlainChar(key)) this.typedNow = key;
     this.guard(() => {
       this.recordKeys([key]);
       this.processKey(key);
@@ -1036,14 +1039,7 @@ export class Engine implements EngineCore {
    * cursor is: before a command runs here, the only reader of curswant.
    */
   private measureWant(): void {
-    const set = this.cursorSet;
-    if (!set.cursors.some((c) => Number.isNaN(c.wantX))) return;
-    this.cursorSet = {
-      ...set,
-      cursors: set.cursors.map((c) =>
-        Number.isNaN(c.wantX) ? { ...c, wantX: this.view.xOf(c.head) } : c,
-      ),
-    };
+    this.cursorSet = resolveWantX(this, this.cursorSet);
   }
 
   arrive(): void {
@@ -1287,9 +1283,13 @@ export class Engine implements EngineCore {
     if (session.command && session.log.length > 0) {
       this.shared.lastChange = { command: session.command, log: session.log };
     }
-    const id = this.modeNow === "replace" ? "replaceMode" : "insertBefore";
-    const key = this.modeNow === "replace" ? "R" : "i";
-    session.command = { kind: "action", id, chars: [], keys: [key] };
+    const begins = this.modeNow === "replace" ? replaceMode : insertBefore;
+    session.command = {
+      kind: "action",
+      id: begins.id,
+      chars: [],
+      keys: begins.keys.map(keyNotation),
+    };
     session.log = [];
     session.options = { ...session.options, count: undefined };
     session.restarted = true;
@@ -1498,10 +1498,7 @@ export class Engine implements EngineCore {
     }
   }
 
-  pressAction(
-    binding: Extract<BoundTo, { kind: "action" }>,
-    count: number | undefined,
-  ): Outcome {
+  pressAction(binding: BoundTo, count: number | undefined): Outcome {
     this.failedNow = false;
     const { command } = this.press(
       count === undefined ? this.parser : { ...this.parser, count },

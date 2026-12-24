@@ -86,7 +86,7 @@ export class EscalationFolders {
 	}
 
 	/** How many files escalation `id`'s folder holds (its attachments): none read. */
-	fileCount(id: number): number {
+	fileCount(id: EscalationId): number {
 		try {
 			return readdirSync(
 				join(ownDirectory(this.#ports.userDataPath), "escalations", String(id)),

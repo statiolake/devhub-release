@@ -7,7 +7,7 @@ import {
 	FULL_SESSION,
 	type BrowserContainer,
 } from "../../model/browserContainer.js";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
@@ -15,11 +15,14 @@ import { makeTempDir } from "../../model/temp.testKit.js";
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 import { BrowserComments, type CommentsPorts } from "./browserComments.js";
+import { BrowserFile } from "./browserFile.js";
+import { STATE_FILES } from "../storage/recordFiles.js";
 import { RunPictures } from "./runPictures.js";
 import { CommentPins } from "./commentPins.js";
 import { DocumentGuard } from "./documentGuard.js";
 import {
 	addRefusal,
+	commentPictures,
 	commentsMessage,
 	keptComments,
 	MAX_COMMENTS,
@@ -350,6 +353,42 @@ function host(
 	return { comments, delivered, saved, folder, told };
 }
 
+describe("the pictures of comments whose file did not read", () => {
+	const DAYS_AGO = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+	/** The user data with `text` as the browser's file and one old picture; the file read, and the comments made of it. */
+	const start = (text: string) => {
+		const userData = makeTempDir("devhub-comments-");
+		const pictures = commentPictures(userData);
+		mkdirSync(pictures, { recursive: true });
+		writeFileSync(join(pictures, "c1.jpg"), "x");
+		utimesSync(join(pictures, "c1.jpg"), DAYS_AGO, DAYS_AGO);
+		writeFileSync(join(userData, STATE_FILES.browser), text);
+		const again = () => {
+			const file = new BrowserFile(userData);
+			new BrowserComments(
+				fakeOf<CommentsPorts>("CommentsPorts", { folder: pictures }),
+				file.comments(),
+				file.read,
+			);
+		};
+		again();
+		return { pictures, again };
+	};
+
+	it("are moved aside as the file was, and are there at every start after", () => {
+		const { pictures, again } = start("{ not json");
+		again();
+		expect(existsSync(join(pictures, "c1.jpg"))).toBe(false);
+		expect(existsSync(join(`${pictures}.corrupt`, "c1.jpg"))).toBe(true);
+	});
+
+	it("go after their day when the file read, and names them no more", () => {
+		const { pictures } = start("{}");
+		expect(existsSync(join(pictures, "c1.jpg"))).toBe(false);
+		expect(existsSync(`${pictures}.corrupt`)).toBe(false);
+	});
+});
+
 describe("the comments of a Workspace", () => {
 	it("draws the list as it is: a deleted comment's outline goes at once, the last one's too", async () => {
 		const { browser, drawn } = fakeBrowser(
@@ -372,6 +411,22 @@ describe("the comments of a Workspace", () => {
 		]);
 		comments.remove("w1", "b");
 		expect(drawn.at(-1)).toEqual([]);
+	});
+
+	it("sends all a person wrote, however long, and reads all of it back", () => {
+		const { browser } = fakeBrowser(
+			"https://app.example.test/settings",
+			() => ({}),
+		);
+		const words = `${"長".repeat(20_000)}終わり`;
+		const { comments, delivered, saved } = host(browser, {
+			w1: [comment("a")],
+		});
+		comments.edit("w1", "a", words);
+		expect(readComments(saved.at(-1), "/kept")["w1"]![0]!.comment).toBe(words);
+		comments.send("w1", []);
+		expect(delivered[0]!.text).toContain(words);
+		comments.dispose();
 	});
 
 	it("an element with no place on the page now is listed, sent, said — never dropped", async () => {

@@ -32,9 +32,9 @@
 import type { WorkspaceId } from "../../model/ids";
 import { useLayoutEffect, useRef } from "react";
 import { allPanes, type WorkspaceLayout } from "../../model/layoutShape";
-import { pageHeld } from "../../model/pageKinds";
 import { renderings } from "../../model/layoutRenderings";
 import {
+  pageOfPane,
   regionKey,
   PANE_SEAM,
   treePanes,
@@ -127,13 +127,7 @@ function elementsOf(
     // A guest's place is measured off its slot: never moved by a transform.
     node.of !== "browser"
   ) {
-    const key = regionKey({
-      kind: "page",
-      workspaceId,
-      of: node.of,
-      page: pageHeld(node),
-      pane: node.id,
-    });
+    const key = regionKey(pageOfPane(workspaceId, node));
     page = [
       ...document.querySelectorAll<HTMLElement>(".region[data-region='page']"),
     ].find((one) => one.dataset["regionKey"] === key);

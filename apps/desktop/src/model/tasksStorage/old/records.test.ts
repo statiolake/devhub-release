@@ -43,6 +43,25 @@ const escalation = (more: Record<string, unknown>) => ({
 });
 
 describe("a record of an older DevHub in a file of this version (todaysForm)", () => {
+  it("what a cleanup is held at is each thing left and its worktree, once one sentence", () => {
+    const { file, said } = read({
+      tasks: [
+        task({
+          cleanupHold: {
+            what: "完了",
+            why: "w",
+            leftovers: ["/w/x:  M src/a: b.ts"],
+            at: 5,
+          },
+        }),
+      ],
+    });
+    expect(file.tasks[0]?.cleanupHold?.leftovers).toEqual([
+      { root: "/w/x", reason: " M src/a: b.ts" },
+    ]);
+    expect(said).toEqual([]);
+  });
+
   it("a trouble's row is its condition, whether kept as `ladder` or named by a stop's key", () => {
     const row = { subject: "task 1", kind: "task_stalled", marks: "x" };
     const key = "member_stopped agent=agent-1";

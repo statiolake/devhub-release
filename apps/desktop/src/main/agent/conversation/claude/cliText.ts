@@ -7,6 +7,9 @@
 import type { UserBlock } from "./decode.js";
 import { taskEvent } from "./taskEvents.js";
 
+/** What each task notification of a text opens with. */
+export const TASK_NOTIFICATION_TAG = "<task-notification>";
+
 /** Whether a text is task notifications: it opens with one, bare or in a system reminder. */
 export function isTaskNotificationText(text: string): boolean {
 	return /^\s*(?:<system-reminder>[\s\S]*?)?<task-notification>/u.test(text);

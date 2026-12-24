@@ -115,7 +115,7 @@ export class FailureAnswers {
 				return;
 			case "close":
 				// Asked first where something is lost, as its row's close is.
-				this.#ports.closeQuestions.closeAgent(id);
+				await this.#ports.closeQuestions.closeAgent(id);
 				return;
 			case "restart":
 				await this.#ports.closeQuestions.restartAgent(id);

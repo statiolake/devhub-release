@@ -130,13 +130,21 @@ describe("a wait in words", () => {
 });
 
 it("says apart a step not decided because none fits, several fit or it is not read, each with what decides it", () => {
+  const reading = { kind: "github" } as const;
   const said = [
-    workflowStepWords({ kind: "unmatched" }, "message"),
+    workflowStepWords({ kind: "unmatched" }, reading, "message"),
     workflowStepWords(
-      { kind: "ambiguous", candidates: ["計画", "実装"] },
+      {
+        kind: "ambiguous",
+        candidates: [
+          { name: "計画", when: [] },
+          { name: "実装", when: [] },
+        ],
+      },
+      reading,
       "message",
     ),
-    workflowStepWords({ kind: "unread", on: { kind: "github" } }, "message"),
+    workflowStepWords({ kind: "notRead" }, reading, "message"),
   ];
   expect(said).toEqual([
     expect.stringMatching(/^どの工程にも当てはまらない。GitHub で/u),

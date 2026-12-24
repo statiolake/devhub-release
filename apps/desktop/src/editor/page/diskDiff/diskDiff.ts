@@ -79,6 +79,10 @@ class OwnSurface extends PageSurface {
     super();
   }
 
+  override hears(): boolean {
+    return true;
+  }
+
   override event(
     _page: ExtensionPage,
     event: Parameters<PageSurface["event"]>[1],

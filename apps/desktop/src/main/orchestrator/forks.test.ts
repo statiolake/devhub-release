@@ -596,8 +596,8 @@ describe("the pool", () => {
 
 	it("drops a queued delivery another handler handled while it waited: a task it acted on, an escalation it settled", async () => {
 		const handled = {
-			tasks: new Map<number, number>(),
-			escalations: new Map<number, number>(),
+			tasks: new Map(),
+			escalations: new Map(),
 		};
 		const run = pool({
 			stale: (events, queuedAt) =>
@@ -634,8 +634,8 @@ describe("the pool", () => {
 	it("keeps what a handler acted on only before it was queued, and what no handler touched", () => {
 		const at = 1_000;
 		const read = {
-			tasks: new Map([[9, at - 1]]),
-			escalations: new Map([[5, at + 1]]),
+			tasks: new Map([[taskId(9), at - 1]]),
+			escalations: new Map([[escalationId(5), at + 1]]),
 		};
 		expect(handledWhileQueued(needs(taskId(9)), at, read)).toBe(false);
 		expect(handledWhileQueued(needs(taskId(3)), at, read)).toBe(false);

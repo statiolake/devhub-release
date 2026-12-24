@@ -37,7 +37,7 @@ describe("the duplicate check of an agent's report", () => {
     expect(prompt).toContain("# DevHub への要望: --purpose");
     expect(prompt).toContain("## 3: --purpose を案内している");
     expect(prompt).toContain(
-      `## 7: review-relay が送れない\n${"x".repeat(SAME_BODY_CHARS)}…`,
+      `## 7: review-relay が送れない\n${"x".repeat(SAME_BODY_CHARS - 1)}…`,
     );
     expect(prompt).toContain("ツールは使わないでください");
     expect(prompt).not.toContain("ghp_");

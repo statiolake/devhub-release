@@ -55,7 +55,6 @@ export class CliTell implements Pick<ControlHandlers, "tell"> {
 		origin: string | undefined,
 		machine: MachineId,
 		as?: string | undefined,
-		context?: string | undefined,
 		/** The asking command went away (`ControlHandlers.tell`). */
 		gone?: AbortSignal,
 		/** The command's connection; none for a line DevHub runs itself. */
@@ -67,7 +66,6 @@ export class CliTell implements Pick<ControlHandlers, "tell"> {
 				origin,
 				machine,
 				as,
-				context,
 				gone,
 				connection: callerDecides(command) ? connection : undefined,
 			}),
@@ -97,14 +95,13 @@ export class CliTell implements Pick<ControlHandlers, "tell"> {
 		readonly origin: string | undefined;
 		readonly machine: MachineId;
 		readonly as?: string | undefined;
-		readonly context: string | undefined;
 		readonly gone: AbortSignal | undefined;
 		readonly connection: Socket | undefined;
 	}): Promise<TellCaller> {
-		const { origin, machine, as, context, gone, connection } = asked;
+		const { origin, machine, as, gone, connection } = asked;
 		checkOrigin(origin, machine, this.#ports.model());
 		const claimed: TellCaller = {
-			...tellCaller(origin, machine, as, context),
+			...tellCaller(origin, machine, as),
 			...(gone === undefined ? {} : { gone }),
 		};
 		return connection === undefined

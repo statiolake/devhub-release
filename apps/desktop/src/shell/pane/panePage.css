@@ -265,9 +265,9 @@ body.is-moving-pane {
 }
 
 /*
- * A pane's handle (`PaneHandle.tsx`): one element in two sizes at the
- * card's top right, at the inset from its top and right edges, 20 high,
- * taking no height. Its right edge never moves; it widens leftward.
+ * A pane's handle (`PaneHandle.tsx`): one element in two sizes, centred on
+ * the gap over the card's top right corner (`handleTop`), at the inset from
+ * its right edge, 20 high, taking no height. Its right edge never moves; it widens leftward.
  *
  * At rest it is a mark, and only when the pane has state: the ground at
  * 70%, no elevation, one 12 glyph per state in the primary ink (the zoom

@@ -24,9 +24,9 @@ import { extraUsageRemains } from "../../model/usage.js";
 import { orchestratorLaunchProfile } from "../../model/orchestratorLaunch.js";
 import {
 	PURPOSES,
+	pickedWords,
 	pickPurposeProfile,
 	workingPurposes,
-	type OrchestratorPurposes,
 	type Purpose,
 	type PurposePick,
 	type Unusable,
@@ -276,19 +276,25 @@ export class ProfileUsability {
 	}
 
 	/**
-	 * `purpose`'s first usable profile now (`pickPurposeProfile`), each switch
-	 * logged and put on the board (`purposesActive`).
+	 * `purpose`'s first usable profile now, from its list as it is picked from
+	 * (`workingPurposes`): the one pick of it, for a start and for the board.
 	 */
-	pickPurpose(purpose: Purpose): PurposePick {
-		const pick = pickPurposeProfile(
-			this.#workingPurposes(),
+	#pick(purpose: Purpose): PurposePick {
+		return pickPurposeProfile(
+			workingPurposes(
+				this.#ports.config().orchestrator.purposes,
+				(id) => this.#ports.configuredProfile(id)?.bare === true,
+			),
 			purpose,
 			(id, pass) => this.profileUnusable(id, pass),
 		);
+	}
+
+	/** The profile a new session of `purpose` starts on; each switch is logged. */
+	pickPurpose(purpose: Purpose): PurposePick {
+		const pick = this.#pick(purpose);
 		const now =
-			pick.kind === "profile"
-				? `${pick.profile}${pick.purpose === purpose ? "" : ` (${pick.purpose})`}${pick.route === undefined ? "" : pick.route === "api" ? " (API 経由)" : " (Extra usage)"}`
-				: pick.kind;
+			pick.kind === "profile" ? pickedWords(pick, purpose) : pick.kind;
 		if (this.#purposePicks.get(purpose) !== now) {
 			const skipped = pick.kind === "exhausted" ? pick.skipped : [];
 			console.info(
@@ -301,37 +307,25 @@ export class ProfileUsability {
 
 	/**
 	 * Each purpose's active profile now, for the board's Orchestrator row:
-	 * every purpose whose chain names a profile, with the one a new session
-	 * would start on (a fallback's or a paid route said), or `exhausted`.
+	 * every purpose with a profile to pick from, with the one a new session
+	 * would start on, or that none is usable.
 	 */
 	purposesActive(): readonly {
 		readonly purpose: Purpose;
 		readonly profile: string;
 	}[] {
 		return PURPOSES.flatMap((purpose) => {
-			const pick = pickPurposeProfile(
-				this.#ports.config().orchestrator.purposes,
-				purpose,
-				(id, pass) => this.profileUnusable(id, pass),
-			);
+			const pick = this.#pick(purpose);
 			if (pick.kind === "unset") return [];
-			const profile =
-				pick.kind === "profile"
-					? `${pick.profile}${pick.purpose === purpose ? "" : ` (${pick.purpose})`}${pick.route === undefined ? "" : pick.route === "api" ? " (API 経由)" : " (Extra usage)"}`
-					: "使えるものがない";
-			return [{ purpose, profile }];
+			return [
+				{
+					purpose,
+					profile:
+						pick.kind === "profile"
+							? pickedWords(pick, purpose)
+							: "使えるものがない",
+				},
+			];
 		});
-	}
-
-	/**
-	 * `[orchestrator.purposes]` as the gate checker picks from: no bare
-	 * profile (`workingPurposes`). Only `quickText` reads the purposes as
-	 * configured.
-	 */
-	#workingPurposes(): OrchestratorPurposes {
-		return workingPurposes(
-			this.#ports.config().orchestrator.purposes,
-			(id) => this.#ports.configuredProfile(id)?.bare === true,
-		);
 	}
 }

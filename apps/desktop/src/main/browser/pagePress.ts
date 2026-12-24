@@ -42,6 +42,7 @@
  */
 
 import { failureStack } from "../../model/failure.js";
+import { MODIFIER_BITS } from "./keys.js";
 import {
 	clientPoint,
 	intoFrame,
@@ -77,6 +78,16 @@ const BUTTON_BIT: Readonly<Record<string, number>> = {
 	forward: 16,
 };
 
+/** The event's own word of each modifier, from the bits the page is handed. */
+const KEYS_HELD = Object.entries({
+	altKey: MODIFIER_BITS.Alt,
+	ctrlKey: MODIFIER_BITS.Control,
+	metaKey: MODIFIER_BITS.Meta,
+	shiftKey: MODIFIER_BITS.Shift,
+})
+	.map(([key, bit]) => `${key}: (modifiers & ${String(bit)}) !== 0`)
+	.join(", ");
+
 /**
  * The press, release or move, done in the page by `this`, the node at the
  * point; `x` and `y` its client point, in its own frame.
@@ -91,8 +102,7 @@ const PRESS_IN_PAGE = `function (kind, x, y, button, buttons, detail, modifiers,
     bubbles: true, cancelable: true, composed: true, view,
     clientX: x, clientY: y, screenX: x, screenY: y,
     button, buttons, detail,
-    altKey: (modifiers & 1) !== 0, ctrlKey: (modifiers & 2) !== 0,
-    metaKey: (modifiers & 4) !== 0, shiftKey: (modifiers & 8) !== 0,
+    ${KEYS_HELD},
   };
   const pointer = { ...init, pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1, pressure: buttons === 0 ? 0 : 0.5 };
   const Pointer = view.PointerEvent, Mouse = view.MouseEvent;

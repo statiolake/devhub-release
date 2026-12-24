@@ -27,6 +27,7 @@ import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { askingTask, questionWire, taskWire } from "./task.fixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agents.fixture";
+import { seedModel } from "../model/model.fixture";
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -161,6 +162,67 @@ describe("a question about a secret", () => {
     expect(popover).toHaveTextContent("ここには文章を書けません");
     fireEvent.click(screen.getByRole("button", { name: "断る" }));
     expect(answerEscalation).toHaveBeenCalledWith(12, "断る", "断る", []);
+  });
+});
+
+describe("a question about a secret that stands", () => {
+  it("is answered on its task by the card's call, what is typed never in the escalation's answer", () => {
+    const answerCredentialQuestion = vi.fn(() => Promise.resolve());
+    Object.assign(window.devhub!, { answerCredentialQuestion });
+    seedModel({
+      snapshot: {
+        workspaces: [
+          {
+            agents: [
+              {
+                id: "worker",
+                credentialQuestions: [
+                  {
+                    id: "q7",
+                    title: "SSH のパスワード",
+                    question: "alice@example.com のパスワード",
+                    rows: [
+                      { word: "send", label: "渡す" },
+                      { word: "no", label: "渡さない", refuses: true },
+                    ],
+                    input: { row: "send", label: "パスワード" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      } as unknown as AppSnapshotWire,
+    });
+    answerEscalation.mockClear();
+    render(
+      view(
+        board(1, [
+          askingTask(taskId(9), {
+            escalations: [
+              questionWire({
+                id: escalationId(12),
+                taskId: taskId(9),
+                kind: "credential_question",
+                agentId: "worker" as never,
+                credentialQuestion: "q7",
+              }),
+            ],
+          }),
+        ]),
+      ),
+    );
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    fireEvent.change(screen.getByLabelText("パスワード"), {
+      target: { value: "typed-for-tests-only" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "渡す" }));
+    expect(answerCredentialQuestion).toHaveBeenCalledWith("q7", {
+      word: "send",
+      text: "typed-for-tests-only",
+      remember: false,
+    });
+    expect(answerEscalation).not.toHaveBeenCalled();
   });
 });
 

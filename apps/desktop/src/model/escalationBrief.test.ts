@@ -9,11 +9,8 @@ import {
   screeningConcerns,
   urlsIn,
 } from "./escalationBrief.js";
-import {
-  moveHeldBy,
-  pendingSteps,
-  type WorkflowState,
-} from "./projectWorkflow.js";
+import { moveHeldBy, pendingSteps } from "./projectWorkflow.js";
+import { type WorkflowState } from "./configTables/workflows.js";
 
 const plain = {
   title: "本番の API キーを入れてほしい",
@@ -77,7 +74,7 @@ describe("the pre-checks: suspicions put to the screener, never a refusal", () =
       ...plain,
       title: "PR 123 をマージしてよいか",
       body: "123 の CI が通った。PR 123 をマージしたい。#9 も見た。",
-      ownPulls: ["123"],
+      ownPulls: ["https://github.com/acme/app/pull/123"],
     });
     expect(lines[0]).toBe(
       "題に「PR 123」とかいてありますが、これは自分自身の PR 123 をさしていませんか？マスターは題を最初に読むので、何の件かが言葉で書かれているか確かめてください。",

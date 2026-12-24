@@ -21,14 +21,18 @@ import type {
 } from "./types.js";
 import type { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
 import {
-	CONTAINER_NAME,
+	CONTAINER_NAME_RULE,
 	FULL_SESSION,
 	FULL_SESSION_NAME,
 	inReach,
+	isContainerName,
+	keeps,
 	takesNewTabs,
 	type BrowserContainer,
 } from "../../model/browserContainer.js";
 import { Refusal } from "../../model/refusal.js";
+
+const notYours = () => new NotAllowed("そのタブはあなたのものではない。");
 
 /**
  * A Workspace's browser as one of its Agents sees it: its own containers'
@@ -95,8 +99,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 	ready(tab: BrowserTab): Promise<void> {
 		// Loading already (shown, or reached by another road) is no reason
 		// to refuse: it waits for that load.
-		if (!this.inReach(tab))
-			return Promise.reject(new NotAllowed("そのタブはあなたのものではない。"));
+		if (!this.inReach(tab)) return Promise.reject(notYours());
 		return this.browser.ready(tab);
 	}
 
@@ -120,10 +123,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 				`${named} はあなたのコンテナではない。使えるのは自分のコンテナだけ (${this.agent.label}:<name>、または名前だけ)。`,
 			);
 		const name = named.slice(at + 1);
-		if (!CONTAINER_NAME.test(name) || name === FULL_SESSION_NAME)
-			throw new Refusal(
-				"コンテナの名前に使えるのは、英字・数字・'.'・'_'・'-' の 32 文字まで。",
-			);
+		if (!isContainerName(name)) throw new Refusal(CONTAINER_NAME_RULE);
 		return this.browser.containers.named(this.agent.id, name);
 	}
 
@@ -134,32 +134,56 @@ export class AgentBrowser implements WorkspaceBrowser {
 			readonly disposition?: TabDisposition;
 			readonly incognito?: boolean;
 			readonly named?: string;
+			readonly unkept?: () => void;
 		} = {},
 	): Promise<BrowserTab> {
+		const place = this.placeFor(options);
+		// Without プライベート there is no such tab, and a refusal is kept.
+		if (this.has("private") && !place.kept) options.unkept?.();
 		const refused = navigationRefusal(url);
 		if (refused !== undefined) throw new NotAllowed(refused);
-		const front = this.activeTab();
-		// The one named; a fresh one of its own for `incognito`; else where
-		// its tab in front is; else the full session with Full Session,
-		// and its own first container without.
 		if (options.incognito === true && !this.has("private"))
 			throw new NotTheAgentsTurn(this.refusal("private"));
-		const container =
-			options.named !== undefined
-				? this.containerOf(options.named)
-				: options.incognito === true
-					? this.browser.containers.freshOf(this.agent.id)
-					: front !== undefined && takesNewTabs(front.container)
-						? front.container
-						: this.has("full_session")
-							? FULL_SESSION
-							: this.privateFirst();
 		return this.browser.openTab(url, {
 			...(options.disposition === undefined
 				? {}
 				: { disposition: options.disposition }),
+			container: place.container(),
+		});
+	}
+
+	/**
+	 * The container a new tab of the Agent's goes in: the one named; a fresh
+	 * one of its own for `incognito`; else where its tab in front is; else the
+	 * full session with Full Session, and its own first container without.
+	 * Whether it is one that is kept is known before it is made, or refused,
+	 * by `container`.
+	 */
+	private placeFor({
+		named,
+		incognito,
+	}: {
+		readonly incognito?: boolean;
+		readonly named?: string;
+	}): { readonly kept: boolean; readonly container: () => BrowserContainer } {
+		const own = (container: () => BrowserContainer) => ({
+			kept: false,
 			container,
 		});
+		const at = (container: BrowserContainer) => ({
+			kept: keeps(container),
+			container: () => container,
+		});
+		if (named === FULL_SESSION_NAME)
+			return { kept: true, container: () => this.containerOf(named) };
+		if (named !== undefined) return own(() => this.containerOf(named));
+		if (incognito === true)
+			return own(() => this.browser.containers.freshOf(this.agent.id));
+		const front = this.activeTab()?.container;
+		if (front !== undefined && takesNewTabs(front)) return at(front);
+		return this.has("full_session")
+			? at(FULL_SESSION)
+			: own(() => this.privateFirst());
 	}
 
 	/** Its own first container, with プライベート; refused without it. */
@@ -213,8 +237,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		text: string | undefined,
 		road: AgentRoad,
 	): PageDialog {
-		if (!this.visible(tab))
-			throw new NotAllowed("そのタブはあなたのものではない。");
+		if (!this.visible(tab)) throw notYours();
 		// A dialog of a page the person drives is theirs alone to answer:
 		// an Agent with the full session sees it, and waits.
 		const open = this.browser.dialogs.of(tab);
@@ -241,8 +264,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		tab: BrowserTab,
 		request: FileInputRequest,
 	): Promise<readonly string[]> {
-		if (!this.visible(tab))
-			return Promise.reject(new NotAllowed("そのタブはあなたのものではない。"));
+		if (!this.visible(tab)) return Promise.reject(notYours());
 		return this.browser.sendFilesAs(this.agent, tab, request);
 	}
 
@@ -250,8 +272,7 @@ export class AgentBrowser implements WorkspaceBrowser {
 		tab: BrowserTab,
 		paths: readonly string[],
 	): Promise<readonly PageFile[]> {
-		if (!this.visible(tab))
-			return Promise.reject(new NotAllowed("そのタブはあなたのものではない。"));
+		if (!this.visible(tab)) return Promise.reject(notYours());
 		return this.browser.allowFilesAs(this.agent, tab, { paths });
 	}
 

@@ -45,7 +45,6 @@ import {
   downsample,
   insertDictation,
   DICTATION_UNAVAILABLE_TITLE,
-  level,
   MICROPHONE_OPEN_MS,
   nextLanguage,
   pcm16,
@@ -100,12 +99,6 @@ describe("the recording, as Whisper reads it", () => {
     expect([
       ...concatenate([Float32Array.from([1, 2]), Float32Array.from([3])]),
     ]).toEqual([1, 2, 3]);
-  });
-
-  it("reads silence as no level and speech as some", () => {
-    expect(level(new Float32Array(100))).toBe(0);
-    expect(level(new Float32Array(100).fill(0.1))).toBeGreaterThan(0.5);
-    expect(level(new Float32Array(100).fill(1))).toBe(1);
   });
 });
 

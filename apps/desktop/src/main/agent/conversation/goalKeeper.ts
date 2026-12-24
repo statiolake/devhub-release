@@ -36,8 +36,10 @@
  * until the past has been read (`KeeperPorts.live`).
  */
 
+import { cutTo } from "../../../model/cutText.js";
 import {
 	standsHeld,
+	underReview,
 	type ConversationEvent,
 	type Transcript,
 	type TurnEndEntry,
@@ -53,7 +55,6 @@ import {
 	GOAL_REASON_CHARS,
 	goalPrompt,
 	goalVerdict,
-	QUICK_ASK_TIMEOUT_MS,
 } from "../../orchestrator/quickAsk.js";
 import { reasonOf } from "../../../model/failure.js";
 import { reasonIn } from "../../../model/refusal.js";
@@ -67,9 +68,6 @@ import type { OwnLine } from "./ownLines.js";
 
 /** Checks in a row over turns that called no tool, after which it only talks. */
 export const SILENT_CHECKS = 3;
-
-/** The longest a check is waited for: the question's own bound, and its session's start. */
-export const CHECK_TIMEOUT_MS = 2 * QUICK_ASK_TIMEOUT_MS;
 
 /**
  * How long after each failure in a row of a turn's check it is asked for
@@ -123,7 +121,7 @@ export interface GoalSettings {
 export interface GoalJudge {
 	/** Rejects, with what to set and where, when no `quick_text` could answer now. */
 	readonly ready: () => Promise<void>;
-	/** One `quick_text` question: its reply. Rejects with why there is none. */
+	/** One `quick_text` question: its reply. Rejects with why there is none, one that did not come in time included (`withinStep`). */
 	readonly ask: (prompt: string) => Promise<string>;
 }
 
@@ -234,7 +232,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 	protected readonly origin = "goal";
 	protected readonly shows = "goal";
 	/** The check that is out: on which turn's end. */
-	#check: { readonly end: string; readonly disarm: () => void } | undefined;
+	#check: { readonly end: string } | undefined;
 	/** Set while a check that failed is due again. */
 	readonly #retry: DueTimer;
 
@@ -410,9 +408,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 			return this.#pause("別のセッションに移ったため");
 		if (state.phase === "broken")
 			return this.#pause(`会話が止まったため (${state.failure.detail})`);
-		const next = transcript.pending.find(
-			(each) => each.state.kind !== "review",
-		);
+		const next = transcript.pending.find((each) => !underReview(each));
 		if (next !== undefined && standsHeld(next))
 			return this.#pause("送れなかったメッセージが残っているため");
 		const marker = goalMarker(transcript);
@@ -514,17 +510,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 			this.ports.clock.now(),
 			() => undefined,
 		);
-		const check = {
-			end: end.id,
-			disarm: this.ports.clock.after(CHECK_TIMEOUT_MS, () => {
-				if (this.#check !== check) return;
-				this.#check = undefined;
-				failed(
-					`達成を確かめる短い問いに ${String(CHECK_TIMEOUT_MS / 1000)} 秒以内に答えがありませんでした。`,
-				);
-				this.look();
-			}),
-		};
+		const check = { end: end.id };
 		this.#check = check;
 		this.draw();
 		const after: KeptGoal = {
@@ -543,7 +529,7 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 					const verdict = goalVerdict(reply);
 					if (verdict === undefined)
 						return failed(
-							`達成を確かめる短い問いの答えが読めませんでした: ${reply.trim().slice(0, GOAL_REASON_CHARS) || "(空の答え)"}`,
+							`達成を確かめる短い問いの答えが読めませんでした: ${cutTo(reply.trim(), GOAL_REASON_CHARS) || "(空の答え)"}`,
 						);
 					this.#take(after, verdict, silent);
 				},
@@ -640,7 +626,6 @@ export class GoalKeeper extends RecordKeeper<KeptGoal> {
 	}
 
 	#dropCheck(): void {
-		this.#check?.disarm();
 		this.#check = undefined;
 	}
 

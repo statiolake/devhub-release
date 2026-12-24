@@ -17,8 +17,8 @@ import {
 	snapshotSecretsToSweep,
 	unreadKeyNotice,
 	type SnapshotKeyReport,
+	type SnapshotKeysKept,
 } from "../../model/snapshotKeys.js";
-import type { PersistedAppState } from "../../model/stateRecord.js";
 
 /** Where a start's words go: the notices, the standing ones, the log. */
 export interface SnapshotKeySink {
@@ -71,14 +71,14 @@ export function announceSnapshotKeys(
  */
 export async function sweepSnapshotSecrets(
 	store: Pick<SecretStore, "list" | "delete">,
-	state: Readonly<PersistedAppState>,
+	kept: SnapshotKeysKept,
 	referenced: Iterable<string>,
 	sink: SnapshotKeySink,
 	shown: ReadonlySet<string>,
 ): Promise<ReadonlySet<string>> {
 	const { remove, unread } = snapshotSecretsToSweep(
 		(await store.list(DEFAULT_NAMESPACE)).map((ref) => ref.uri),
-		state,
+		kept,
 		referenced,
 	);
 	const removed: string[] = [];

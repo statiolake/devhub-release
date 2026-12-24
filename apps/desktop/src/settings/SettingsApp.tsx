@@ -210,9 +210,22 @@ const HELD_BY_CHANGE = `${SETTINGS_FILE_NAME} が DevHub の外で変更され�
 const HELD_BY_BROKEN = `${SETTINGS_FILE_NAME} を読み取れないため、まだ保存していません。ファイルを直すと、この変更も保存します。`;
 const heldBy = (snapshot: SettingsSnapshot | undefined): string =>
   snapshot?.pending === undefined ? HELD_BY_BROKEN : HELD_BY_CHANGE;
-/** Why text typed in a field is not saved as the window closes; the field says what is wrong with it. */
+/** Why text typed in a field is not saved as its field goes; the field says what is wrong with it. */
 const NO_VALUE_TYPED =
-  "入力欄に、そのままでは保存できない値があります。閉じずに直すと保存します。";
+  "入力欄に、まだ保存していない値があります。残って、直すか登録すると保存します。";
+/** The question before what is typed goes with its field, by what takes it. */
+const DROPS = {
+  close: {
+    title: "保存していない変更を捨てて閉じますか？",
+    drop: "捨てて閉じる",
+    stay: "閉じない",
+  },
+  leave: {
+    title: "保存していない入力を捨てて移動しますか？",
+    drop: "捨てて移動",
+    stay: "移動しない",
+  },
+} as const;
 const TAKE_BACK_LABEL = "変更を取り消す";
 
 /** And of the window's first reading that did not come. */
@@ -454,15 +467,29 @@ function SettingsWindow({ client }: SettingsAppProps) {
         .every(Boolean),
     [typed],
   );
+  /** What is not saved is asked about before it is dropped: why it is not, and where to `go` then; absent: the window closes. */
+  const [leaving, setLeaving] = useState<{
+    readonly why: string;
+    readonly go?: () => void;
+  }>();
+  const asksToDrop = DROPS[leaving?.go === undefined ? "close" : "leave"];
+  const leave = useCallback(
+    (go: () => void) => {
+      if (commitTyped()) go();
+      else setLeaving({ why: NO_VALUE_TYPED, go });
+    },
+    [commitTyped],
+  );
   /** Put a place on screen, out of what a search found. */
   const show = useCallback(
     (next: Place) => {
       // What is on screen goes, and its fields with it.
-      commitTyped();
-      setQuery("");
-      setPlace(next);
+      leave(() => {
+        setQuery("");
+        setPlace(next);
+      });
     },
-    [commitTyped],
+    [leave],
   );
   useEffect(
     () =>
@@ -553,7 +580,6 @@ function SettingsWindow({ client }: SettingsAppProps) {
   /** What this window asked that is not answered: whether each was done. The window stays for it. */
   const asks = useRef(new Set<Promise<boolean>>()).current;
   /** The person closes the window over what is not saved: they are asked, and why it is not. */
-  const [leaving, setLeaving] = useState<string>();
   /** The row the person acts in (`RowChanges`); none: outside every row. */
   const actingRow = useRef<string>(undefined);
 
@@ -788,6 +814,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
         actingRow.current = row;
       },
       typed,
+      leave,
       unsaved: new Map([
         ...[...refusedRows].map(([row, why]) => [row, rowWords(why)] as const),
         ...(notSaved ? made : []).flatMap(({ row }) =>
@@ -795,7 +822,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
         ),
       ]),
     }),
-    [typed, refusedRows, notSaved, made, heldWhy],
+    [typed, leave, refusedRows, notSaved, made, heldWhy],
   );
 
   const reload = () => {
@@ -885,7 +912,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
           : waiting.current.length > 0
             ? heldBy(held.current)
             : undefined;
-        setLeaving(why);
+        setLeaving(why === undefined ? undefined : { why });
         return why === undefined && done.every(Boolean)
           ? transport.close()
           : transport.stays();
@@ -1190,8 +1217,11 @@ function SettingsWindow({ client }: SettingsAppProps) {
           placeholder="設定を検索"
           value={query}
           onChange={(event) => {
-            setQuery(event.target.value);
-            setPlace({ section });
+            const next = event.target.value;
+            leave(() => {
+              setQuery(next);
+              setPlace({ section });
+            });
           }}
           onKeyDown={(event) => {
             if (isImeComposing(event.nativeEvent)) return;
@@ -1270,16 +1300,20 @@ function SettingsWindow({ client }: SettingsAppProps) {
 
       {leaving !== undefined ? (
         <Dialog
-          title="保存していない変更を捨てて閉じますか？"
-          question={leaving}
-          cancel={{ label: "閉じない" }}
+          title={asksToDrop.title}
+          question={leaving.why}
+          cancel={{ label: asksToDrop.stay }}
           answers={{
-            destructive: { id: DROP_AND_CLOSE, label: "捨てて閉じる" },
+            destructive: { id: DROP_TYPED, label: asksToDrop.drop },
           }}
           onChoose={() => {
             setLeaving(undefined);
-            takeBack();
             typed.clear();
+            if (leaving.go !== undefined) {
+              leaving.go();
+              return;
+            }
+            takeBack();
             void transport.close();
           }}
           onCancel={() => {
@@ -1302,7 +1336,7 @@ function SettingsWindow({ client }: SettingsAppProps) {
   );
 }
 
-const DROP_AND_CLOSE = "devhub:drop-and-close";
+const DROP_TYPED = "devhub:drop-typed";
 const CHANGE_SOCKET = "devhub:change-socket";
 
 /**

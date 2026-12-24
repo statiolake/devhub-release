@@ -3,7 +3,7 @@
  * a mock of it would only prove that this file agrees with itself.
  */
 
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/failure.js";
@@ -11,6 +11,7 @@ import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
 import { PortFailure } from "../terminal/ports.js";
 import { ensureWorktree, unlockWorktree } from "./gitCheckouts.js";
 import {
+	commonDirectory,
 	parseWorktrees,
 	readAhead,
 	readBranch,
@@ -161,6 +162,26 @@ describe("reading a repository", () => {
 		expect((await readRepository(command, repository))?.remote).toBe(
 			"github.com/example/widget",
 		);
+	});
+});
+
+describe("a git older than DevHub needs", () => {
+	it("is refused for where a clone is, saying what to do, and for its main checkout alike", async () => {
+		const git = join(parent, "old-git");
+		// What a git before 2.31 answers to an option it does not know.
+		await writeFile(
+			git,
+			"#!/bin/sh\nprintf '%s\\n' --path-format=absolute '' .git .git false\n",
+		);
+		await chmod(git, 0o755);
+		const old = { ...command, git };
+		await expect(commonDirectory(old, repository)).rejects.toThrow(
+			/Git を 2\.31 以降に更新してください/,
+		);
+		expect(await readCheckout(old, repository)).toMatchObject({
+			kind: "unknown",
+			reason: expect.stringContaining("git 2.31 or newer") as string,
+		});
 	});
 });
 

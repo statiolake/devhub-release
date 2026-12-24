@@ -94,7 +94,8 @@ export class PreviewWindowsModel {
     return language === "markdown";
   }
 
-  private isPreview(buffer: BufferNumber): boolean {
+  /** Whether `buffer` is a preview's own. */
+  isPreview(buffer: BufferNumber): boolean {
     return this.controller.session.buffers.get(buffer)?.kind === "preview";
   }
 
@@ -204,17 +205,21 @@ export class PreviewWindowsModel {
 
   /**
    * A key in the preview's window: `j k <C-d> <C-u> <C-f> <C-b> gg G`,
-   * the arrows, `<PageDown>` and `<PageUp>` scroll it: they are taken
-   * (true); every other key is the engine's (`CTRL-W`, `:`), as in any
-   * window. The find bar's own keys are the table's (`find_in_page`, in
+   * the arrows, `<PageDown>` and `<PageUp>` scroll it; every other key is
+   * the engine's (`CTRL-W`, `:`), as in any window. Answers what the engine
+   * is typed now: nothing for a key that scrolls or a `g` that may, and
+   * that `g` with the key after it when they were not `gg`. The find bar's
+   * own keys are the table's (`find_in_page`, in
    * `preview`), which main takes before the page.
    */
-  key(key: Key): boolean {
+  key(key: Key): readonly Key[] {
     const current = this.controller.session.current;
     const { state, action } = floatKey(this.keyState, key);
     this.keyState = state;
-    if (state.pendingG) return true;
-    if (action.kind !== "scroll") return false;
+    if (action.kind === "none") return [];
+    if (action.kind === "pass") return action.keys;
+    // What copies or closes a float does neither here.
+    if (action.kind !== "scroll") return [key];
     const el = current === undefined ? undefined : this.scrollers.get(current);
     if (el !== undefined) {
       el.scrollTop = scrolled(action, {
@@ -223,6 +228,6 @@ export class PreviewWindowsModel {
         content: el.scrollHeight,
       });
     }
-    return true;
+    return [];
   }
 }

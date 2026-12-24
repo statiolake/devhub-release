@@ -1,5 +1,5 @@
 import { isItemOpen } from "../../model/github.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import type { ShownHeads } from "../../model/escalations.js";
 import { failureText } from "../../model/failure.js";
 import type { Task } from "../../model/tasks.js";
@@ -63,7 +63,7 @@ export class CardHeads {
 				},
 				(error: unknown) => {
 					this.ports.host.log(
-						`[loop] %${String(id)}: its worktree's HEAD could not be read: ${failureText(error)}`,
+						`[loop] ${taskMark(id)}: its worktree's HEAD could not be read: ${failureText(error)}`,
 					);
 					// The one read before stands: not read is not moving.
 					if (!this.#localHeads.has(id)) this.#localHeads.set(id, null);

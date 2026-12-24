@@ -32,7 +32,7 @@ import { ownMark } from "../components/sidebar/status";
 import { workMark, type SaidStatus } from "../components/StatusMark";
 import {
   PHASE_WORDS,
-  taskKind,
+  TASK_KINDS,
   type BackgroundRow,
 } from "../conversation/BackgroundTasks";
 import type {
@@ -215,9 +215,7 @@ export function childRow(
     title: child.spawns.label,
     kind:
       child.note ??
-      (failed
-        ? child.mark.word
-        : (fork?.activity ?? taskKind("subagent").word)),
+      (failed ? child.mark.word : (fork?.activity ?? TASK_KINDS.subagent.word)),
     phase: failed ? ("failed" as const) : ("running" as const),
     mark: child.mark,
     since: fork?.startedAt,
@@ -231,7 +229,7 @@ export function childRow(
     ...line,
     stop: {
       stoppable: refused === undefined ? true : { reason: refused },
-      question: taskKind("subagent").stop,
+      question: TASK_KINDS.subagent.stop,
       run: () => shellBridge().conversation.interrupt(agent.id),
     },
   };
@@ -293,7 +291,7 @@ export function deliveryRow(
                 ? "メインリーダー自身のターンです。入力欄の停止ボタンで停止します。"
                 : NOT_STARTED_YET,
           },
-          question: taskKind("subagent").stop,
+          question: TASK_KINDS.subagent.stop,
           run: () => Promise.resolve(),
         },
       };

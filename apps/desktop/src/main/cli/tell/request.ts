@@ -50,7 +50,7 @@ export type TellWords =
 	 */
 	| { readonly kind: "needs-stdin" }
 	/**
-	 * The words attach files (`--attach PATH`): the
+	 * The words name files (`--attach PATH`, a script, a settings file): the
 	 * command is to read these, on its machine, and ask again with `files`.
 	 */
 	| { readonly kind: "needs-files"; readonly paths: readonly string[] };
@@ -129,9 +129,12 @@ function isBrowsers(
 	return command.verb.startsWith("browser-");
 }
 
-/** The files the command attaches, by absolute path, each once. */
+/** The files the command names to be read, by absolute path, each once. */
 function attachedPaths(command: TellCommand): readonly string[] {
-	// A script is read where the command ran: a host's own file there.
+	// A script and a settings file are read where the command ran, by whoever
+	// ran it: a host's own file there, and none of DevHub's machine's.
+	if (command.verb === "settings-check")
+		return command.file === undefined ? [] : [command.file];
 	if (command.verb === "browser-run")
 		return command.source === undefined ? [command.filename] : [];
 	return [
@@ -143,7 +146,7 @@ function attachedPaths(command: TellCommand): readonly string[] {
 	];
 }
 
-/** Each attached path, with the bytes the command read of it. */
+/** Each of those paths, with the bytes the command read of it. */
 function withAttachedFiles(
 	command: TellCommand,
 	files: Readonly<Record<string, string>>,
@@ -155,7 +158,13 @@ function withAttachedFiles(
 					? { ...one, kind: "file", base64: files[one.path]! }
 					: one,
 		);
+	const textOf = (path: string) =>
+		Buffer.from(files[path]!, "base64").toString("utf8");
 	switch (command.verb) {
+		case "settings-check":
+			return command.file === undefined
+				? command
+				: { ...command, source: textOf(command.file) };
 		case "escalation-new":
 		case "escalation-edit":
 		case "task-done":
@@ -164,12 +173,7 @@ function withAttachedFiles(
 				: { ...command, attachments: filled(command.attachments)! };
 		case "browser-run":
 			return command.source === undefined
-				? {
-						...command,
-						source: Buffer.from(files[command.filename]!, "base64").toString(
-							"utf8",
-						),
-					}
+				? { ...command, source: textOf(command.filename) }
 				: command;
 		default:
 			return command;

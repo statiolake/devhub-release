@@ -186,7 +186,10 @@ export const PlanGraphView = memo(function PlanGraphView({
   if (box === undefined)
     return (
       <div className="orchestrator-graph-empty">
-        <NoTasks asks={mayRun?.("orchestrator_request") !== false} />
+        <NoTasks
+          off={board.off}
+          asks={mayRun?.("orchestrator_request") !== false}
+        />
       </div>
     );
   return (
@@ -308,13 +311,18 @@ export const PlanGraphView = memo(function PlanGraphView({
 
 /** The board with nothing on it, and the way to put something there. */
 function NoTasks({
+  off,
   asks,
 }: {
+  /** Why there is no board, if there is none. */
+  readonly off: string | undefined;
   /** A request can be written here. */
   readonly asks: boolean;
 }) {
   const keys = useKeysByLine();
   const label = commandTitle("orchestrator_request");
+  if (off !== undefined)
+    return <Empty title="タスクを表示できません" message={off} />;
   return (
     <Empty
       title="未完了のタスクはありません"

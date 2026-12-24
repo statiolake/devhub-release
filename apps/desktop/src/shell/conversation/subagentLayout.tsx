@@ -35,7 +35,12 @@
  * A maximized one's header has the way back to the conversation.
  */
 
-import type { EntryId, ToolEntry, Transcript } from "../../model/conversation";
+import {
+  WORK_ENDED,
+  type EntryId,
+  type ToolEntry,
+  type Transcript,
+} from "../../model/conversation";
 import type { SaidStatus } from "../components/StatusMark";
 import {
   createContext,
@@ -121,21 +126,6 @@ function endedChild(child: ChildAgent): ChildAgent {
       };
 }
 
-/**
- * Whether a subagent has ended: it will not run again, so the column lets it
- * go. An idle one (a teammate waiting between tasks) has not.
- */
-export const SUBAGENT_ENDED: Readonly<
-  Record<SubagentEntry["spawns"]["state"], boolean>
-> = {
-  running: false,
-  idle: false,
-  succeeded: true,
-  failed: true,
-  interrupted: true,
-  unknown: true,
-};
-
 /** Every call that started a subagent, at any depth, in transcript order. */
 export function subagentsOf(transcript: Transcript): readonly SubagentEntry[] {
   return transcript.entries.filter(
@@ -153,8 +143,7 @@ export function listedSubagents<S extends Subagent>(
   chosen: ReadonlyMap<EntryId, boolean>,
 ): readonly S[] {
   return subagents.filter(
-    (each) =>
-      !SUBAGENT_ENDED[each.spawns.state] && (chosen.get(each.id) ?? true),
+    (each) => !WORK_ENDED[each.spawns.state] && (chosen.get(each.id) ?? true),
   );
 }
 

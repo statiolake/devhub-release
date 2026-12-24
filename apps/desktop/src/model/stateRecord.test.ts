@@ -14,6 +14,7 @@ import {
 import {
   JsonStateStore,
   type LoadMetadata,
+  type StateLoad,
 } from "../main/storage/stateStore.js";
 import { makeScratchDir, removeScratchDir } from "./scratch.testKit.js";
 import {
@@ -71,7 +72,7 @@ describe("decoding the state file", () => {
   /** A good file with one thing changed, loaded, and what the load said. */
   async function loadWith(
     mutate: (document: Record<string, unknown>) => void,
-  ): Promise<LoadMetadata & { readonly state: PersistedAppState }> {
+  ): Promise<LoadMetadata & Pick<StateLoad, "state" | "sessionNames">> {
     const good = stateFromSnapshot(populatedModel().snapshot());
     const document = JSON.parse(JSON.stringify(good)) as Record<
       string,
@@ -80,7 +81,7 @@ describe("decoding the state file", () => {
     mutate(document);
     await writeFile(path, JSON.stringify(document), { mode: 0o600 });
     const load = await new JsonStateStore(path).loadState();
-    return { ...load.metadata, state: load.state };
+    return { ...load, ...load.metadata };
   }
 
   const whyOf = (load: LoadMetadata) =>
@@ -174,7 +175,7 @@ describe("decoding the state file", () => {
     expect(load.mended?.mends[0]?.what).toContain("\u{1f600}");
     // Nothing is out: only the names are shorter.
     expect(load.setAside).toEqual([]);
-    expect(load.state.session_names[0]?.name).toBe(cut);
+    expect(load.sessionNames[0]?.name).toBe(cut);
     const agent = hydrateModel(load.state, today()).agent(AG_A);
     expect(agent?.name).toBe(cut);
     expect(agent?.profile.displayName).toBe(cut);

@@ -1,3 +1,4 @@
+import { taskMark } from "../../../model/orchestrationIds";
 import { itemGlyph } from "../itemGlyph";
 import { worktreeOf } from "../../../model/worktrees";
 import type { NeedsActionKind } from "../../../model/condition";
@@ -28,7 +29,7 @@ import {
   projectsTooltip,
 } from "../../../model/projectStatus";
 import { clockTime } from "../../../model/clockTime";
-import { type AgentStatus, agentStatusWord } from "../../../model/agentStatus";
+import { agentStatusWord } from "../../../model/agentStatus";
 import { abbreviateHome } from "../../../model/location";
 import {
   silenceLine,
@@ -53,6 +54,7 @@ import {
   CLOSING_WORD,
 } from "../../../model/stoppedAgent";
 import {
+  agentStatus,
   TROUBLE_STOPPED_WORD,
   troubleStopped,
   unreadShows,
@@ -138,6 +140,7 @@ export function rowSpoken(facts: readonly RowFact[]): string {
 export function tooltipLines(facts: readonly RowFact[]): TooltipLine[] {
   return facts.map((fact) => ({
     ...(fact.icon === undefined ? {} : { icon: fact.icon }),
+    ...(fact.status === undefined ? {} : { status: fact.status }),
     text: fact.text,
     ...(fact.style === undefined ? {} : { style: fact.style }),
     ...(fact.tone === undefined ? {} : { tone: fact.tone }),
@@ -498,16 +501,14 @@ export function workspaceRowFacts(
       ? undefined
       : workspace.terminals.status === "working"
         ? {
-            icon: "statusWorking",
+            status: "working",
             text: "ターミナルでコマンドを実行中",
             spoken: "ターミナル処理中",
-            tone: "working",
           }
         : {
-            icon: "statusUnread",
+            status: "unread",
             text: "ターミナルのコマンドが終了",
             spoken: "ターミナル終了、未読",
-            tone: "idle",
           },
     // What it is on.
     repository?.branch === undefined
@@ -560,7 +561,7 @@ export function workspaceRowFacts(
     // Why it cannot say what it is working on.
     repository?.unavailable
       ? {
-          icon: "statusError",
+          icon: "warning",
           text: `使用不可: ${unavailableText(repository.unavailable)}`,
           spoken: `Issue を使用不可: ${unavailableText(repository.unavailable)}`,
           style: "danger",
@@ -579,7 +580,7 @@ function closeFailedFact(close: CloseWire): RowFact | undefined {
   if (close.kind !== "failed") return undefined;
   const why = closeFailureLabel(close);
   return {
-    icon: "statusError",
+    icon: "warning",
     text: `閉じる処理を再試行: ${why}`,
     spoken: `閉じる処理に失敗: ${why}`,
     style: "danger",
@@ -605,15 +606,6 @@ export function agentNote(agent: AgentWire): string | undefined {
   if (agent.launch?.kind === "under_way") return launchNote(agent.launch.step);
   return undefined;
 }
-
-const STATUS_GLYPH: Record<AgentStatus, GlyphName> = {
-  working: "statusWorking",
-  background: "statusBackground",
-  waiting: "statusWaiting",
-  idle: "statusIdle",
-  error: "statusError",
-  unknown: "statusUnknown",
-};
 
 /**
  * The machine of `workspace` does not answer: the facts beside this one, its
@@ -655,17 +647,13 @@ export function agentRowFacts(
     agent.launch !== undefined
       ? undefined
       : {
-          icon: unread ? "statusUnread" : STATUS_GLYPH[agent.drawn.status],
+          status: agentStatus(agent.drawn.status, agent.drawn.unread),
           text: unread
             ? `${agentStatusWord(agent.drawn.status)} · 未読`
             : agentStatusWord(agent.drawn.status),
           spoken: unread
             ? `${agentStatusWord(agent.drawn.status)} エージェント、未読`
             : `${agentStatusWord(agent.drawn.status)} エージェント`,
-          tone:
-            agent.drawn.unread !== undefined && unread
-              ? agent.drawn.unread
-              : agent.drawn.status,
         },
     // What it says it is doing, in its own words.
     agent.activity === undefined
@@ -691,8 +679,7 @@ export function agentRowFacts(
 /**
  * An Agent's tooltip: its mark with its name, what it says it is doing, and
  * what its row has no room to say. On the rail it is the only place to read
- * any of it. The mark and its tone are the row's, taken from the same place
- * `agentRowFacts` takes them.
+ * any of it. The mark is the row's (`agentStatus`).
  *
  * The spoken sentence is not cut down with it: `agentRowFacts` is what the
  * row's `aria-label` is composed from, for a reader with no mark to look at.
@@ -705,15 +692,10 @@ export function agentTooltipFacts(
   /** The model it was given over its profile's own (`chosenModel`). */
   model?: string,
 ): RowFact[] {
-  const unread = unreadShows(agent.drawn.status, agent.drawn.unread);
   return said([
     {
-      icon: unread ? "statusUnread" : STATUS_GLYPH[agent.drawn.status],
+      status: agentStatus(agent.drawn.status, agent.drawn.unread),
       text: agent.name,
-      tone:
-        agent.drawn.unread !== undefined && unread
-          ? agent.drawn.unread
-          : agent.drawn.status,
     },
     agent.activity !== undefined
       ? { text: agent.activity, style: "muted" }
@@ -735,11 +717,11 @@ export function agentTooltipFacts(
       : {
           icon: taskGlyph(task.state.kind) ?? "orchestrator",
           // 処理中 held for a run slot says so (`TaskWire.queued`).
-          text: `%${String(task.id)} (${taskStateDisplayWords(task.state)}${task.queued === true ? ` · ${QUEUED_WORDS}` : ""}): ${task.title}`,
+          text: `${taskMark(task.id)} (${taskStateDisplayWords(task.state)}${task.queued === true ? ` · ${QUEUED_WORDS}` : ""}): ${task.title}`,
           style: "muted",
         },
     troubleStopped(task)
-      ? { icon: "statusError", text: TROUBLE_STOPPED_WORD, style: "danger" }
+      ? { status: "failed", text: TROUBLE_STOPPED_WORD, style: "danger" }
       : undefined,
     agent.turnCut === true
       ? { text: CUT_SENTENCE, style: "muted" }

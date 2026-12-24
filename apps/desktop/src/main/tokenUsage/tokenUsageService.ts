@@ -22,7 +22,11 @@
  */
 
 import type { SessionId } from "../../model/ids.js";
-import { claudeTranscriptOf } from "../agent/conversation/claude/sessionFiles.js";
+import {
+	claudeSubagentLabel,
+	claudeSubagentMeta,
+	claudeTranscriptOf,
+} from "../agent/conversation/claude/sessionFiles.js";
 import { rolloutThread } from "../agent/conversation/codex/sessionFiles.js";
 import type { ReadExtraUsage } from "../../model/usageClis.js";
 import { failureText } from "../../model/failure.js";
@@ -148,21 +152,6 @@ const ownerKey = (machine: MachineId, cli: string, session: SessionId) =>
 
 interface OwnerEntry extends SessionOwner {
 	readonly at: number;
-}
-
-/** What a subagent was asked to do, from its `agent-<id>.meta.json`. */
-export function subagentLabel(meta: Buffer): string | undefined {
-	try {
-		const value = JSON.parse(meta.toString("utf8")) as Record<string, unknown>;
-		const description = value["description"];
-		const type = value["agentType"];
-		if (typeof description === "string" && description.trim() !== "")
-			return description.trim();
-		if (typeof type === "string" && type !== "") return type;
-	} catch {
-		// Not there yet, or cut short: the subagent is named by its id.
-	}
-	return undefined;
 }
 
 /** Why what DevHub's Agents used on the API, which only this machine's Claude is, is not all read. */
@@ -374,14 +363,9 @@ export class TokenUsageService {
 		const { root } = source;
 		const days = Math.ceil(TOKEN_RETENTION_MS / (24 * 60 * 60 * 1000)) + 1;
 		const listed = await source.machine.list(root, days);
-		const metas = new Set(
-			listed
-				.filter((one) => one.path.endsWith(".meta.json"))
-				.map((one) => one.path),
-		);
+		const there = new Set(listed.map((one) => one.path));
 		const wanted: { file: ListedFile; of: TranscriptOf; start: number }[] = [];
 		for (const file of listed) {
-			if (!file.path.endsWith(".jsonl")) continue;
 			const of = transcriptOfFile(root.cli, root.root, file.path);
 			if (of === undefined) continue;
 			const known = this.#index.file(root.machine, file.path);
@@ -428,11 +412,11 @@ export class TokenUsageService {
 			const labels = new Map<string, string>();
 			for (const one of batch) {
 				if (one.of.subagent === undefined) continue;
-				const meta = one.file.path.replace(/\.jsonl$/u, ".meta.json");
+				const meta = claudeSubagentMeta(one.file.path);
 				const known = this.#index.file(root.machine, one.file.path);
 				if (
 					known?.subagentLabel !== undefined ||
-					!metas.has(meta) ||
+					!there.has(meta) ||
 					this.#labelsAsked.has(meta)
 				)
 					continue;
@@ -453,7 +437,7 @@ export class TokenUsageService {
 				const label = meta === undefined ? undefined : reads.get(meta);
 				this.#ingest(
 					{ root, ...one, data, state: known?.state },
-					label === undefined ? undefined : subagentLabel(label),
+					label === undefined ? undefined : claudeSubagentLabel(label),
 					now,
 				);
 				// Parsing is main's own time: a file at a time, between turns.

@@ -33,7 +33,7 @@ function transcript(
 
 const task = (id: string, stoppable: true | { readonly reason: string }) => ({
 	id,
-	kind: "shell",
+	kind: "shell" as const,
 	title: id,
 	call: undefined,
 	startedAt: undefined,

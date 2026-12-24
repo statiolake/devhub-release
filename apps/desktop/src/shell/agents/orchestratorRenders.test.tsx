@@ -80,6 +80,7 @@ vi.mock("./NodeState", async (original) => {
 });
 
 window.devhub = {
+  onSnapshot: () => () => undefined,
   saveDraft: () => Promise.resolve(true),
   onDraftElsewhere: () => () => undefined,
   onDraftPictures: () => () => undefined,

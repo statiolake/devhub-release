@@ -3,6 +3,7 @@
  * `/devhub` skill, written there once. A container has none (`container.ts`).
  */
 
+import { skillFileIn } from "../../model/skillFile.js";
 import type { MachineId } from "../../model/machineId.js";
 import { Buffer } from "node:buffer";
 import { posix } from "node:path";
@@ -10,6 +11,8 @@ import type { Reason } from "../../model/refusal.js";
 import { failureText } from "../../model/failure.js";
 import { programWhy } from "../../model/programSaid.js";
 import {
+	REMOTE_CLI_DIRECTORY_PREFIX,
+	REMOTE_CLI_NAME,
 	remoteCliScript,
 	remoteTerminalPaths,
 	type RemoteTerminalPaths,
@@ -71,7 +74,7 @@ const REMOVE_LEFT_OVER = [
 	`\t[ -n "$(find "$version" -prune -type d -mtime +${String(LEFT_OVER_DAYS)})" ] || continue`,
 	'\tcase $running in *"/$version/"*) continue ;; esac',
 	// 1 is "no launcher names it"; 2 is a launcher that could not be read.
-	'\tgrep -qF -- "/$version/" "$2"/bin-*/devhub 2>/dev/null',
+	`\tgrep -qF -- "/$version/" "$2"/${REMOTE_CLI_DIRECTORY_PREFIX}-*/${REMOTE_CLI_NAME} 2>/dev/null`,
 	"\t[ $? -eq 1 ] || continue",
 	'\trm -rf -- "$version" && echo "$version"',
 	"done",
@@ -205,13 +208,7 @@ export class HostLauncher {
 							skillDirectory,
 							paths.skillFile,
 							...others.flatMap(([name, text]) => {
-								const file = posix.join(
-									paths.skillRoot,
-									".claude",
-									"skills",
-									name,
-									"SKILL.md",
-								);
+								const file = skillFileIn(paths.skillRoot, name);
 								return [posix.dirname(file), file, text];
 							}),
 						]),

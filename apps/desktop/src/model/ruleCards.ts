@@ -247,7 +247,7 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
       ja: "原則。言葉はメンバーへの指示として届く",
       en: "the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide; never with 「通知を止めてよい」 on a mute, a button only the master may press (refused, telling it to answer otherwise or release; a step's approval, the other such button, never reaches it)",
     },
-    then: "answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」)",
+    then: "answered; the leader's words go to the member (its `instruction`, after `leader_prefix`)",
   },
   {
     verdict: "release",
@@ -390,7 +390,7 @@ export function screenerLine(
   reader: ReasonReader,
 ): string {
   return screener.verdict === "failed"
-    ? `${SCREENER_FAILED_LABEL} (${origin === "leader" ? "あなたへ" : "リーダーへ"}): ${screener.reason[reader]}`
+    ? `${SCREENER_FAILED_LABEL} (${SCREENER_CARDS[origin === "leader" ? "master" : "leader"].label}): ${screener.reason[reader]}`
     : `${SCREENER_CARDS[screener.verdict].label}: ${screener.reason}`;
 }
 

@@ -24,6 +24,7 @@ import {
 import { useGlide } from "../../glide";
 import { CutLead, CutName } from "../shell/CutName";
 import { StatusMark, type SaidStatus } from "../StatusMark";
+import { useDropped } from "../useDropped";
 import { useLingering } from "../../motion";
 import "./tabStrip.css";
 import { DRAG_THRESHOLD } from "../../../model/hand";
@@ -228,15 +229,13 @@ export function TabStrip({
   // from the current leave into a count at the strip's end, one more each
   // time the row still does not fit; measured again when the tabs or the
   // strip's width change.
-  const [dropped, setDropped] = useState(0);
   const [width, setWidth] = useState(0);
   const current = tabs.findIndex((tab) => tab.current);
-  const measured = `${String(width)}:${String(current)}:${tabs.map((tab) => tab.key).join("|")}`;
-  const lastMeasured = useRef(measured);
-  if (lastMeasured.current !== measured) {
-    lastMeasured.current = measured;
-    if (dropped !== 0) setDropped(0);
-  }
+  const dropped = useDropped(
+    () => strip.current,
+    tabs.length - 1,
+    `${String(width)}:${String(current)}:${tabs.map((tab) => tab.key).join("|")}`,
+  );
   useLayoutEffect(() => {
     const own = strip.current;
     if (own === null) return undefined;
@@ -250,12 +249,6 @@ export function TabStrip({
       observer.disconnect();
     };
   }, []);
-  useLayoutEffect(() => {
-    const own = strip.current;
-    if (own === null) return;
-    if (own.scrollWidth > own.clientWidth && dropped < tabs.length - 1)
-      setDropped(dropped + 1);
-  }, [dropped, measured, tabs.length]);
   const staying = kept(tabs.length, current, dropped);
   const startDrag = (
     event: ReactPointerEvent<HTMLDivElement>,

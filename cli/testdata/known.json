@@ -3,7 +3,6 @@
     "controlSocket": "DEVHUB_CONTROL_SOCKET",
     "machine": "DEVHUB_MACHINE",
     "origin": "DEVHUB_ORIGIN",
-    "context": "DEVHUB_CONTEXT",
     "launchCommand": "DEVHUB_LAUNCH_COMMAND"
   },
   "installHint": "DevHub のコマンドライン (Cmd+Q :) の「'devhub' コマンドを PATH にインストール」",

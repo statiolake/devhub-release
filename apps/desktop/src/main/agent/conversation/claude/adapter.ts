@@ -46,6 +46,7 @@
  */
 
 import { resumeArgs } from "../sessionArgs.js";
+import { cutArgs } from "./sessionArgs.js";
 import type { JsonObject } from "../../../../model/jsonValue.js";
 import { atLeast } from "../../../../model/versions.js";
 import { SCHEDULE_TOOLS } from "./argv.js";
@@ -132,11 +133,7 @@ import {
 	type GoalControls,
 	type GoalRequest,
 } from "../../../../model/goal.js";
-import {
-	creditRefusal,
-	signInHow,
-	signInSaid,
-} from "../../../../model/providerWords.js";
+import { creditRefusal, signInHow } from "../../../../model/providerWords.js";
 import {
 	toolEntry,
 	modelSettings,
@@ -305,9 +302,9 @@ interface CliScope {
 	 * (`refusedFor`), and the reset of the window a `rate_limit_event` with
 	 * status `rejected` named (`rejected`, whose `resetsAt` may be unknown).
 	 */
-	refusedFor: "limit" | "credit" | undefined;
+	refusedFor: "limit" | "credit" | "sign-in" | undefined;
 	rejected: { readonly resetsAt: number | undefined } | undefined;
-	/** It runs on an API key: a rate limit it meets is the key's, not the plan's. */
+	/** It runs on an API key: a limit it meets is the key's, not the plan's, and lifts in moments. */
 	onKey: boolean;
 }
 
@@ -332,6 +329,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		mcp: () => this.mcpState(),
 		asked: () => this.asked(),
 		waits: () => this.sends.waiting,
+		signIn: () => signInHow("claude"),
+		onPlan: () => !this.cli.onKey,
 		takenBack: (event) => this.drawn.takenBack(event),
 	});
 
@@ -524,10 +523,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		}
 		return {
 			kind: "restart",
-			session:
-				cut === null
-					? []
-					: [...resumeArgs("claude", sessionId), "--resume-session-at", cut],
+			session: cut === null ? [] : cutArgs(sessionId, cut),
 			mark: [rewindMark(message, cut === null)],
 		};
 	}
@@ -1421,16 +1417,13 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						.filter((text) => text.length > 0)
 						.join(" ");
 		if (
-			line.error === SIGNED_OUT ||
-			(line.error !== undefined && signInSaid(refusal))
+			line.error !== undefined &&
+			this.writer.signInRefused(line.error === SIGNED_OUT, refusal)
 		) {
-			// The one API error no turn can get past: the CLI has no sign-in to
-			// use (its own `authentication_failed`, or another API error whose
-			// words say so: `signInSaid`). What it said stays in the transcript
-			// above, and is the reason the failure gives; the fix is the CLI's
-			// documented sign-in, after which Retry starts it again on the same
-			// session and goes on with the turn (`AgentConversation.restart`).
-			this.writer.notSignedIn(refusal, signInHow("claude"));
+			// The one API error no turn can get past: the turn's end, which
+			// comes next, stops the conversation for it, and says there what
+			// stands in the transcript above.
+			if (when === "live" && parent === null) this.cli.refusedFor = "sign-in";
 		} else if (line.error !== undefined) {
 			const said = line.content
 				.flatMap((block) => (block.kind === "text" ? [block.text] : []))
@@ -1790,11 +1783,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	/**
-	 * What stopped the turn that ends as `outcome`. A usage limit of the
-	 * plan's, which a CLI on an API key has none of (a limit of the key's lifts
-	 * in moments, and the CLI has tried again by itself; the turn failed, with
-	 * the API's words): the model's
-	 * answer was the API's limit error, or the turn failed after the CLI was
+	 * What stopped the turn that ends as `outcome`. A usage limit (one of the
+	 * plan's: on an API key it is none, `onPlan`): the model's answer was the API's limit error, or the turn failed after the CLI was
 	 * refused by a limit; a turn the person stopped was stopped by them. No
 	 * credit comes before a limit: no reset ends it.
 	 */
@@ -1802,7 +1792,6 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (outcome !== "completed" && this.cli.refusedFor === "credit")
 			return { kind: "credit" };
 		return outcome !== "interrupted" &&
-			!this.cli.onKey &&
 			(this.cli.refusedFor === "limit" ||
 				(outcome === "failed" && this.cli.rejected !== undefined))
 			? { kind: "limit", resetsAt: this.cli.rejected?.resetsAt }
@@ -1858,6 +1847,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				usage,
 				durationMs: line.durationMs,
 				stopped,
+				signedOut: this.cli.refusedFor === "sign-in",
+				when: "live",
 				answers: answered.map((each) => each.message.id),
 			});
 			this.sends.answered(answered);

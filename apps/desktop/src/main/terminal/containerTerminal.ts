@@ -4,6 +4,47 @@
  * `docker` in front, idle shell or build alike, so the container is asked.
  */
 
+import { asRecord } from "../../model/record.js";
+
+/**
+ * A container terminal as it was made: all that is needed to ask the
+ * container about it. The PTY keeps it (`PtySpec.context`), so nothing reads
+ * it back from a command line.
+ */
+export interface ContainerTerminal {
+	/** `docker`, as the machine resolved it. */
+	readonly docker: string;
+	readonly containerId: string;
+	/** Who it runs as; absent, the container's own default. */
+	readonly user?: string;
+	/** A word no other terminal has: what its shell is found by in the container. */
+	readonly mark: string;
+}
+
+/** `terminal` as its window's option keeps it, across DevHubs (`readContainerTerminal`). */
+export function containerTerminalText(terminal: ContainerTerminal): string {
+	return JSON.stringify(terminal);
+}
+
+/** `containerTerminalText`'s text, read; undefined when it does not say what one is. */
+export function readContainerTerminal(
+	text: string,
+): ContainerTerminal | undefined {
+	let said: Record<string, unknown> | undefined;
+	try {
+		said = asRecord(JSON.parse(text));
+	} catch {
+		return undefined;
+	}
+	const { docker, containerId, user, mark } = said ?? {};
+	return typeof docker === "string" &&
+		typeof containerId === "string" &&
+		typeof mark === "string" &&
+		(user === undefined || typeof user === "string")
+		? { docker, containerId, mark, ...(user === undefined ? {} : { user }) }
+		: undefined;
+}
+
 /** The variable that marks a container terminal's shell, and all it starts. */
 const MARK = "DEVHUB_TERMINAL";
 
@@ -25,32 +66,32 @@ export const CONTAINER_SHELL_SCRIPT =
  * machine resolved it. tmux runs it on the machine (this Mac, or the host
  * over ssh), so nothing is needed of the container: no tmux, no DevHub.
  * `folder` is the Workspace's folder as the container names it
- * (`PathMap.toToolchain`), and `mark` a word no other terminal has: what its
- * shell is found by in the container (`containerJobsArgv`).
+ * (`PathMap.toToolchain`).
  */
-export function containerTerminalArgv(input: {
-	readonly docker: string;
-	readonly containerId: string;
-	readonly user: string | undefined;
-	readonly folder: string;
-	readonly mark: string;
-}): readonly string[] {
+export function containerTerminalArgv(
+	terminal: ContainerTerminal,
+	folder: string,
+): readonly string[] {
 	return [
-		input.docker,
+		terminal.docker,
 		"exec",
 		"-it",
-		...(input.user === undefined ? [] : ["-u", input.user]),
+		...asUser(terminal),
 		"-e",
-		`${MARK}=${input.mark}`,
+		`${MARK}=${terminal.mark}`,
 		"-w",
-		input.folder,
-		input.containerId,
+		folder,
+		terminal.containerId,
 		"/bin/sh",
 		"-c",
 		CONTAINER_SHELL_SCRIPT,
 		"devhub-container-shell",
 	];
 }
+
+/** `docker exec`'s words for who a terminal runs as. */
+const asUser = ({ user }: ContainerTerminal): readonly string[] =>
+	user === undefined ? [] : ["-u", user];
 
 /**
  * Prints the command line of what runs in front of the terminal marked `$1`,
@@ -82,27 +123,19 @@ for pid in $front $stopped; do
   tr '\\0\\n' '  ' < "/proc/$pid/cmdline" && echo
 done`;
 
-/**
- * The command that asks what a container terminal runs in its container, from the terminal's own command line as `ps` gives it
- * (`containerTerminalArgv`), its `docker` behind an interpreter when that is a
- * script; undefined for any other command line.
- */
-export function containerJobsArgv(line: string): readonly string[] | undefined {
-	const read = new RegExp(
-		`^(?:\\S+ )?(/.+?) exec -it (?:-u (\\S+) )?-e ${MARK}=(\\S+) -w .+? (\\S+) /bin/sh -c `,
-		"u",
-	).exec(line);
-	if (read === null) return undefined;
-	const [, docker = "", user, mark = "", container = ""] = read;
+/** The command that asks the container what `terminal` runs in it. */
+export function containerJobsArgv(
+	terminal: ContainerTerminal,
+): readonly string[] {
 	return [
-		docker,
+		terminal.docker,
 		"exec",
-		...(user === undefined ? [] : ["-u", user]),
-		container,
+		...asUser(terminal),
+		terminal.containerId,
 		"/bin/sh",
 		"-c",
 		CONTAINER_JOBS_SCRIPT,
 		"devhub-container-jobs",
-		mark,
+		terminal.mark,
 	];
 }

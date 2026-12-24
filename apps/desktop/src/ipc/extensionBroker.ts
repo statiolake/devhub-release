@@ -250,15 +250,17 @@ export interface PaneLineWire {
  * browser, a Workspace's terminal, notifications and questions, secrets,
  * storage, Agents. `workspace` is the caller's own Workspace (a `ui` part's
  * is the page that last activated it; `null` before any); `args` are the
- * member's as a part sent them, a Workspace member's first one the id.
+ * member's as a part sent them, a Workspace member's first one the id
+ * (`page.reveal`'s too: the one its page is open in).
  */
 export interface MainServiceParams {
 	readonly repository: string;
 	readonly role: PartRole;
 	readonly workspace: string | null;
 	/**
-	 * The Workspaces the caller may reach with its Agents: a host
-	 * part's own; a `ui` part's, those it has a page open in.
+	 * The Workspaces the caller serves: a host part's own; a `ui` part's,
+	 * those it has a page open in. What acts on an Agent or a page of a
+	 * Workspace goes by it (`API_MEMBERS`' `served` and `agent`).
 	 */
 	readonly reach: readonly string[];
 	/** An `API_MEMBERS` path. */

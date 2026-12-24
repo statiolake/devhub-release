@@ -7,7 +7,15 @@
 import type { SessionId } from "../../../../model/ids.js";
 import type { UserInput } from "./protocol/v2/UserInput.js";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
-import { MODE_TURNS, WORKSPACE_PROFILE } from "./modes.js";
+import {
+	MODE_TURNS,
+	modeOf,
+	reviewerOf,
+	NOTHING_MORE,
+	WORKSPACE_PROFILE,
+	withWorkspace,
+	type WorkspaceWrite,
+} from "./modes.js";
 import type { ModelChoice, SkillChoice } from "./decode.js";
 import type { TranscriptWriter } from "../transcriptWriter.js";
 import { sessionCommands } from "../../../../model/devhubCommands.js";
@@ -36,6 +44,8 @@ interface ThreadDefaults {
 	readonly effort: string | undefined;
 	readonly mode: string | undefined;
 	readonly cwd: string;
+	/** What its workspace-write sandbox gives, where it opened on one. */
+	readonly workspace: WorkspaceWrite | undefined;
 }
 
 /**
@@ -58,6 +68,10 @@ type Listing =
 	| { readonly state: "failed"; readonly reason: string };
 
 const NOTHING_LISTED: Listing = { state: "listing", models: [] };
+
+/** Said on Auto where a turn put on it goes without the person's settings. */
+const WORKSPACE_UNREAD =
+	"Codex の [sandbox_workspace_write] (書き込める追加のフォルダ、ネットワークなど) を読めていないため、自動に切り替えても使われません。セッションを再起動すると読み直します。";
 
 /** A thread's goal is app-server's own. */
 const GOALS: GoalControls = { by: "cli", pause: true, budget: true };
@@ -93,7 +107,11 @@ export class CodexSession {
 	 */
 	private listing: Listing = NOTHING_LISTED;
 
-	constructor(private readonly writer: TranscriptWriter) {}
+	constructor(
+		private readonly writer: TranscriptWriter,
+		/** What was read as Codex was started (`CodexNow.workspace`). */
+		private readonly readAtStart: () => WorkspaceWrite | undefined,
+	) {}
 
 	/** app-server was replaced: the new one is asked for its models again. */
 	serverReplaced(): void {
@@ -103,6 +121,16 @@ export class CodexSession {
 	/** The server was greeted, with or without permission profiles. */
 	greeted(profiles: boolean): void {
 		this.profiles = profiles;
+	}
+
+	/**
+	 * The person's `[sandbox_workspace_write]`, which a turn put on Auto keeps:
+	 * its policy takes the place of the configured one whole. The thread says
+	 * it where it opened on that sandbox, else what was read as Codex was
+	 * started; undefined: not read, and Auto says so (`facts`).
+	 */
+	private workspace(): WorkspaceWrite | undefined {
+		return this.defaults?.workspace ?? this.readAtStart();
 	}
 
 	/** A thread was opened, on these settings of its own. */
@@ -140,15 +168,13 @@ export class CodexSession {
 		this.rerouted = undefined;
 		if (params.model != null) this.chosen.model = params.model;
 		if (params.effort != null) this.chosen.effort = params.effort;
-		const mode = MODE_TURNS.find(
-			(candidate) =>
-				candidate.approvalPolicy === params.approvalPolicy &&
-				candidate.sandboxPolicy.type ===
-					(params.permissions === WORKSPACE_PROFILE
-						? "workspaceWrite"
-						: params.sandboxPolicy?.type),
-		);
-		if (mode !== undefined) this.chosen.mode = mode.id;
+		const mode = modeOf(params.approvalPolicy ?? null, {
+			type:
+				params.permissions === WORKSPACE_PROFILE
+					? "workspaceWrite"
+					: (params.sandboxPolicy?.type ?? null),
+		});
+		if (mode !== undefined) this.chosen.mode = mode;
 	}
 
 	/** The skills `text` mentions (`$name`), as the protocol's input. */
@@ -175,8 +201,7 @@ export class CodexSession {
 		// The server's workspace-write default is shown as Auto. Route its
 		// approvals to the reviewer while preserving its configured sandbox.
 		const approvalsReviewer =
-			mode?.approvalsReviewer ??
-			(this.defaults?.mode === "auto" ? "auto_review" : undefined);
+			mode?.approvalsReviewer ?? reviewerOf(this.defaults?.mode);
 		return {
 			approvalsReviewer,
 			...(this.chosen.model === undefined ? {} : { model: this.chosen.model }),
@@ -189,7 +214,12 @@ export class CodexSession {
 						approvalPolicy: mode.approvalPolicy,
 						...(this.profiles && mode.sandboxPolicy.type === "workspaceWrite"
 							? { permissions: WORKSPACE_PROFILE }
-							: { sandboxPolicy: mode.sandboxPolicy }),
+							: {
+									sandboxPolicy: withWorkspace(
+										mode.sandboxPolicy,
+										this.workspace() ?? NOTHING_MORE,
+									),
+								}),
 					}),
 		};
 	}
@@ -271,6 +301,10 @@ export class CodexSession {
 				})),
 			},
 		);
+		const unread =
+			this.defaults !== undefined &&
+			!this.profiles &&
+			this.workspace() === undefined;
 		return {
 			...EMPTY_SESSION,
 			agentVersion: thread.version,
@@ -283,7 +317,13 @@ export class CodexSession {
 			effort: { ...settings.effort, ...notListed },
 			mode: {
 				current: this.chosen.mode ?? this.defaults?.mode,
-				choices: MODE_TURNS.map((mode) => ({ id: mode.id, label: mode.label })),
+				choices: MODE_TURNS.map((mode) => ({
+					id: mode.id,
+					label: mode.label,
+					...(mode.sandboxPolicy.type === "workspaceWrite" && unread
+						? { detail: WORKSPACE_UNREAD }
+						: {}),
+				})),
 			},
 			commands: [
 				...sessionCommands(

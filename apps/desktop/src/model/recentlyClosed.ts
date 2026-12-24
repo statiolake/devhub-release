@@ -84,13 +84,18 @@
  */
 
 import type { SessionId } from "./ids.js";
-import { abbreviateHome, locationKey, locationLabel } from "./location.js";
+import {
+  abbreviateHome,
+  locationKey,
+  locationLabel,
+  type RequestedLocation,
+} from "./location.js";
 import { AGENT_PROFILE_KINDS, isFollowedKind } from "./agentProfile.js";
 import { readTrail } from "./browserTrail.js";
 import { agoWords } from "./clockTime.js";
 import type { WorktreeDisposition } from "./intents.js";
 import { pageKindWords } from "./pageKinds.js";
-import { cliSession } from "./sessionNames.js";
+import { cliSession } from "./sessionMeta.js";
 import {
   absolutePath,
   storedAgentName,
@@ -106,12 +111,10 @@ import {
   text,
   type ReadBy,
 } from "./stateReading.js";
+import { isIdOrPrefix, onlyNamed } from "./idNames.js";
 
 /** How many closed things are remembered. The oldest is forgotten first. */
 export const RECENTLY_CLOSED_LIMIT = 50;
-
-/** What an Agent's id may spell, as `devhub:agent/` reads one. */
-const AGENT_ID = /^[A-Za-z0-9-]{4,64}$/u;
 
 /** A path, a branch or a host: never the empty one. */
 const said = checked(text, (one) => one !== "", "not empty");
@@ -121,8 +124,6 @@ const place = tagged("kind", {
   local: { path: absolutePath },
   ssh: { host: said, path: absolutePath },
 });
-
-export type ClosedPlaceRecord = ReadBy<typeof place>;
 
 /** A closed Agent, as reopening it needs it. */
 const index = (value: unknown): number | undefined =>
@@ -145,7 +146,7 @@ const closedAgent = record({
    * and where it does not read: that is only a link that cannot find it.
    */
   agent_id: lenient((value) =>
-    typeof value === "string" && AGENT_ID.test(value) ? value : undefined,
+    typeof value === "string" && isIdOrPrefix(value) ? value : undefined,
   ),
   /**
    * Its loop and DevHub's goal, stopped, as the journal of the Agent that
@@ -272,7 +273,7 @@ export function closeRemembers(
  * its machine's, and `host:path` when it is not this machine.
  */
 export function closedPlaceLabel(
-  place: ClosedPlaceRecord,
+  place: RequestedLocation,
   home: string | undefined,
 ): string {
   return locationLabel({ ...place, path: abbreviateHome(place.path, home) });
@@ -459,22 +460,10 @@ export function closedAgentNamed(
   stack: readonly ClosedEntryRecord[],
   name: string,
 ): ClosedAgentFound | undefined {
-  const lower = name.toLowerCase();
-  const all = closedAgents(stack)
-    .filter(({ agent }) => agent.agent_id !== undefined)
-    .map((one) => ({ ...one, id: one.agent.agent_id!.toLowerCase() }));
-  const exact = all.find((one) => one.id === lower);
-  if (exact !== undefined) return { entry: exact.entry, agent: exact.agent };
-  if (lower.length < 4) return undefined;
-  const ids = new Set(
-    all.filter((one) => one.id.startsWith(lower)).map((one) => one.id),
-  );
-  if (ids.size !== 1) return undefined;
-  const one = all.find((each) => ids.has(each.id))!;
-  return { entry: one.entry, agent: one.agent };
+  return onlyNamed(closedAgents(stack), name, ({ agent }) => agent.agent_id);
 }
 
-const aliasId = checked(text, (id) => AGENT_ID.test(id), "an Agent's id");
+const aliasId = checked(text, isIdOrPrefix, "an Agent's id");
 
 /**
  * A closed Agent brought back: the id it had, and the id it has now.
@@ -512,19 +501,12 @@ export function rememberAlias(
   ].slice(0, limit);
 }
 
-/** The id that took the place of the one `name` names (its id or a 4+ prefix). */
+/** The id that took the place of the one `name` names (`onlyNamed`). */
 export function aliasedAgent(
   aliases: readonly AgentAliasRecord[],
   name: string,
 ): string | undefined {
-  const lower = name.toLowerCase();
-  const exact = aliases.find((alias) => alias.from.toLowerCase() === lower);
-  if (exact !== undefined) return exact.to;
-  if (lower.length < 4) return undefined;
-  const prefixed = aliases.filter((alias) =>
-    alias.from.toLowerCase().startsWith(lower),
-  );
-  return prefixed.length === 1 ? prefixed[0]!.to : undefined;
+  return onlyNamed(aliases, name, (alias) => alias.from)?.to;
 }
 
 /** The state file's `agent_aliases`. */

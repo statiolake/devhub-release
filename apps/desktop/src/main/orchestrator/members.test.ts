@@ -2,7 +2,6 @@ import { escalationsShown } from "./boardWire.testKit.js";
 import { anAgentId } from "../../model/ids.testKit.js";
 import { agentMarks, agentOfMarks } from "../../model/condition.js";
 import { sessionId } from "../../model/ids.js";
-import { knownItem } from "../../model/github.testKit.js";
 import { stateWhy } from "../../model/taskState.js";
 import { tasksIn } from "../../ipc/orchestratorBoard.testKit.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -29,13 +28,13 @@ import {
 	tick,
 	answerDeliveries,
 	world,
-	issue,
 	REC,
 	BODY,
 	REVIEW_BODY,
 	settle,
 	asks,
 	HERE,
+	issueAt,
 } from "./orchestratorWorld.testKit.js";
 
 describe("never swallowed: a DevHub bug is the person's, as a rule-based escalation", () => {
@@ -234,16 +233,14 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			});
 			run.service.tasks.bindTask(task.id, [WORKER], "primary");
 			run.invariant.items = [
-				issue({
-					...knownItem(ISSUE1),
+				issueAt(ISSUE1, {
 					title: "API整理",
 					comments: { count: 0 },
 				}),
 			];
 			run.later(1_000);
 			run.invariant.items = [
-				issue({
-					...knownItem(ISSUE1),
+				issueAt(ISSUE1, {
 					title: "API整理",
 					comments: {
 						count: 1,

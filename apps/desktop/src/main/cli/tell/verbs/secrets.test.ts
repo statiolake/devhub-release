@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { secretRef, type DevhubRef } from "../../../../model/secretRef.js";
 import { tellFromWords } from "../request.js";
 import { LoginBook } from "../../../secrets/logins.js";
+import { FileSecretStore } from "../../../secrets/secretStore.js";
 import { handedOut } from "../../../secrets/handedOut.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -255,6 +256,36 @@ describe("devhub --tell secrets", () => {
 		).rejects.toThrow(`devhub --tell secrets delete ${ref}`);
 		expect(kept.get(ref)).toBe(SECRET);
 		expect(ports.secrets.credentials.book.find(ref)).toBeUndefined();
+	});
+
+	it("changes a login whole or not at all: a password the store does not take leaves its record too", async () => {
+		const { service, ports } = withStore();
+		const dir = mkdtempSync(join(tmpdir(), "dh-logins-"));
+		const book = new LoginBook(join(dir, "logins.json"));
+		const store = new FileSecretStore(join(dir, "secrets"));
+		Object.assign(ports.secrets, {
+			store,
+			credentials: { book, forget: () => undefined },
+		});
+		const ref = "devhub://web/a";
+		const origins = ["https://example.com"];
+		book.add({ ref, origins, user: "alice", hints: [] });
+		const edit = (value: string) =>
+			service.run(
+				{
+					verb: "secrets-logins-edit",
+					ref,
+					user: "bob",
+					password: true,
+					value,
+				},
+				undefined,
+			);
+		await expect(edit("x".repeat(200_000))).rejects.toThrow(/上限/u);
+		expect(book.find(ref)?.user).toBe("alice");
+		await edit("pw");
+		expect(book.find(ref)?.user).toBe("bob");
+		expect(await store.get(secretRef(ref) as DevhubRef)).toBe("pw");
 	});
 
 	it("reads logins add's password from stdin only, and refuses an edit with nothing to change", () => {

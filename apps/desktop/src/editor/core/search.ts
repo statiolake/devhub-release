@@ -15,7 +15,7 @@ import { pushHistory } from "../../model/lineHistory";
 import { vimError } from "../../model/vimErrors";
 import type { Lines } from "./buffer";
 import type { CommandContext, StateRef } from "./context";
-import { wrapscan } from "./options/search";
+import { ignorecase, smartcase, wrapscan } from "./options/search";
 import { defineState } from "./registry";
 import { graphemes } from "./text";
 import type { Pos } from "./types";
@@ -50,11 +50,47 @@ export const searchHistory = defineState<readonly string[]>({
 /** Why a JavaScript regular expression does not compile, or `undefined`. */
 export function regexError(pattern: string): string | undefined {
   try {
-    new RegExp(pattern, "gmu");
+    compiled(pattern, true);
     return undefined;
   } catch (e) {
     return failureText(e);
   }
+}
+
+/**
+ * `pattern` (which must compile: `regexError`) as the searches run it: each
+ * match in turn, from `lastIndex` on, or the first in one line.
+ */
+export function compiled(
+  pattern: string,
+  matchCase: boolean,
+  finds: "each" | "first" = "each",
+): RegExp {
+  return new RegExp(
+    pattern,
+    `${finds === "each" ? "gm" : ""}${matchCase ? "" : "i"}u`,
+  );
+}
+
+/** Where a search is among what it finds, 0 before the first. */
+export interface SearchPlace {
+  readonly index: number;
+  readonly total: number;
+}
+
+/** A search's matches, as the status bar counts them. */
+export interface SearchCount extends SearchPlace {
+  readonly pattern: string;
+}
+
+/** What a search line typed so far finds. */
+export type TypedCount =
+  | ({ readonly kind: "count" } & SearchPlace)
+  | { readonly kind: "invalid"; readonly reason: string };
+
+/** `3/17`. */
+export function placeWords({ index, total }: SearchPlace): string {
+  return `${String(index)}/${String(total)}`;
 }
 
 /** A pattern and what goes with it for its case. */
@@ -167,16 +203,15 @@ export function patternMatchCase(
   return /\p{Lu}/u.test(bare);
 }
 
-/** Whether the last search matches case, by the options (`editor.ignore_case`, `editor.smart_case`). */
-export function searchMatchCase(
+/** Whether a search for `search` matches case, by the options (`editor.ignore_case`, `editor.smart_case`). */
+export function matchCaseFor(
+  ctx: Pick<CommandContext, "option">,
   search: Pattern,
-  ignorecase: boolean,
-  smartcase: boolean,
 ): boolean {
   return patternMatchCase(
     search.pattern,
-    ignorecase,
-    smartcase && search.noSmartcase !== true,
+    ctx.option(ignorecase),
+    ctx.option(smartcase) && search.noSmartcase !== true,
   );
 }
 
@@ -357,7 +392,7 @@ export function findMatch(
   backwards: boolean,
   wrap: boolean,
 ): FoundMatch | undefined {
-  const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
+  const regex = compiled(pattern, matchCase);
   if (!mayCrossLines(pattern))
     return findInLines(lines, regex, from, backwards, wrap);
   const text = joinedLines(lines);
@@ -480,7 +515,7 @@ export function matchesIn(
   first: number,
   last: number,
 ): Match[] {
-  const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
+  const regex = compiled(pattern, matchCase);
   const out: Match[] = [];
   if (!mayCrossLines(pattern)) {
     for (let line = first; line <= last; line++) {
@@ -519,6 +554,21 @@ export function matchesIn(
       start: text.pos(m.index),
       end: text.pos(m.index + m[0].length),
     });
+  }
+  return out;
+}
+
+/** The lines of `lines` that have a match of `pattern`, an empty one too, in order. `pattern` must compile. */
+export function matchingLines(
+  lines: Lines,
+  pattern: string,
+  matchCase: boolean,
+): number[] {
+  const regex = compiled(pattern, matchCase);
+  const out: number[] = [];
+  for (let line = 1; line <= lines.getLineCount(); line++) {
+    regex.lastIndex = 0;
+    if (regex.test(lines.getLineContent(line))) out.push(line);
   }
   return out;
 }

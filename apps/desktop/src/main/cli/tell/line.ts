@@ -23,11 +23,13 @@ import {
 	TEXT_RULE,
 	type GathersTexts,
 	type ReadsText,
+	type Said,
 	type TellFlag,
 	type TellPositional,
 	type TellSignature,
 	type Unsaid,
 } from "../../../model/tellArguments.js";
+import { typed } from "../../../model/verbForms.js";
 import { Refusal } from "../../../model/refusal.js";
 
 // --- what a card's signature says of its values, as types --------------------
@@ -61,7 +63,7 @@ type KeyOf<A> = A extends { readonly key: infer K extends string }
 
 type Optional<A> = A extends { readonly optional: true } ? A : never;
 type Many<A> = A extends { readonly many: true } ? A : never;
-type Required<A> = A extends { readonly required: string } ? A : never;
+type Required<A> = A extends { readonly required: Said } ? A : never;
 type WithAbsent<A> = A extends { readonly absent: unknown } ? A : never;
 type AbsentOf<A> = A extends { readonly absent: infer T } ? T : never;
 type Wide<T> = T extends boolean ? boolean : T extends number ? number : T;
@@ -127,11 +129,13 @@ export class TellLine<const S extends TellSignature = TellSignature> {
 	constructor(
 		private readonly signature: S,
 		readonly words: readonly string[],
+		/** How the verb is typed, for a refusal that says so. */
+		private readonly synopsis: () => string = () => "",
 	) {}
 
 	/** Other words, read by the same signature: a verb whose line has parts. */
 	of(words: readonly string[]): TellLine<S> {
-		return new TellLine(this.signature, words);
+		return new TellLine(this.signature, words, this.synopsis);
 	}
 
 	/** The value of a flag or a positional, undefined where it is not given. */
@@ -166,7 +170,7 @@ export class TellLine<const S extends TellSignature = TellSignature> {
 
 	/** What is said where the positionals are not as declared, of a verb that says so. */
 	get wants(): string {
-		return this.signature.wants!;
+		return this.#said(this.signature.wants!);
 	}
 
 	/** What is given, by name: the fields of a command that is its arguments. */
@@ -180,10 +184,14 @@ export class TellLine<const S extends TellSignature = TellSignature> {
 		for (const one of this.signature.positionals ?? []) add(one, one.absent);
 		for (const one of this.signature.flags ?? []) {
 			if (one.required !== undefined && !this.#taken().flags.has(one.name))
-				throw new Refusal(one.required);
+				throw new Refusal(this.#said(one.required));
 			add(one, one.absent);
 		}
 		return fields as ByName<S>;
+	}
+
+	#said(words: Said): string {
+		return typeof words === "string" ? words : words(this.synopsis());
 	}
 
 	#value(name: string): unknown {
@@ -232,11 +240,11 @@ export class TellLine<const S extends TellSignature = TellSignature> {
 
 	/** The positionals are not as declared: which are missing, or the first too many. */
 	#countWords(given: GivenArguments): string {
-		const { form, wants, positionals = [] } = this.signature;
+		const { text, wants, positionals = [] } = this.signature;
 		const extra = given.positionals[positionals.length];
 		const apart = extra === undefined ? undefined : splitDateTime(given, extra);
 		if (apart !== undefined) return apart;
-		if (wants !== undefined) return wants;
+		if (wants !== undefined) return this.#said(wants);
 		const missing = positionals
 			.slice(given.positionals.length)
 			.filter((one) => one.optional !== true);
@@ -244,9 +252,9 @@ export class TellLine<const S extends TellSignature = TellSignature> {
 			return missingWords(
 				...missing.map((one) => one.shown ?? `<${one.name}>`),
 			);
-		return form === undefined
+		return text === undefined
 			? leftOverWords(extra!.text)
-			: `${JSON.stringify(extra!.text)} は余分です。${TEXT_RULE}: ${form}`;
+			: `${JSON.stringify(extra!.text)} は余分です。${TEXT_RULE}: ${typed(this.synopsis())}`;
 	}
 }
 

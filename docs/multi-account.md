@@ -1,11 +1,12 @@
 # Several accounts: going on with the next one when one runs out
 
-For Claude Agents on this Mac. Two separate options:
+For Claude Agents. Two separate options:
 
-- **`[claude] accounts`**: several Claude subscriptions. When the one an
-  Agent uses runs out, the Agent moves to the next and the conversation
+- **`[claude] accounts`**: several Claude subscriptions, for Agents on this
+  Mac (the accounts are its folders). When the one an Agent uses runs out, the Agent moves to the next and the conversation
   goes on.
-- **`[claude] api_keys`**: several API keys for the API backend. When one
+- **`[claude] api_keys`**: several API keys for Claude Agents on the API
+  key, on this Mac or an SSH host. When one
   has no credit left, the next is used.
 
 They are separate because they run out separately: a subscription has usage
@@ -97,7 +98,7 @@ is on now, so what it saves is where that Agent's CLI reads it.
 
 ### Not covered yet
 
-- Agents on an SSH host stay on their profile's account.
+- Agents on an SSH host stay on their profile's account (they still move to the API key: [claude-billing.md](claude-billing.md)).
 - The Sidebar's usage readout still shows the first Claude profile only.
 - `[orchestrator.purposes]` does not know about accounts.
 - Codex: not built (no Codex here to check that a copied rollout resumes).

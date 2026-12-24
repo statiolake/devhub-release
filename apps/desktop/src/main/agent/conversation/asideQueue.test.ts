@@ -6,7 +6,17 @@ import { describe, it, expect } from "vitest";
 import { HandClock } from "./limitResume.testKit.js";
 import { scriptedCli, settle } from "./conversation.testKit.js";
 import { FakeHost } from "./fakeHost.testKit.js";
-import { type AsideFork, ASIDE_TIMED_OUT, ASIDE_TAKEN_AWAY } from "./aside.js";
+import {
+	type AsideFork,
+	ASIDE_TIMED_OUT,
+	ASIDE_TAKEN_AWAY,
+	asideMessage,
+} from "./aside.js";
+import { AsideQueue } from "./asideQueue.js";
+import {
+	EMPTY_SESSION,
+	EMPTY_TRANSCRIPT,
+} from "../../../model/conversation.js";
 import type { AsideOutcome } from "../../../model/aside.js";
 import { SLEEP_OFF } from "./sleepPlan.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
@@ -141,5 +151,43 @@ describe("a question on the side", () => {
 		forks[0]!.resolve({ kind: "answered", answer: "late" });
 		await settle();
 		expect(asides()).toEqual([]);
+	});
+
+	it("is put to a CLI that answers itself with what its session says a question may do", async () => {
+		const put: string[] = [];
+		const aside = {
+			id: "a",
+			question: "which file?",
+			by: undefined,
+			at: 1,
+			outcome: undefined,
+		};
+		for (const tools of ["none", "read"] as const) {
+			const queue = new AsideQueue({
+				transcript: () => ({
+					...EMPTY_TRANSCRIPT,
+					session: { ...EMPTY_SESSION, aside: { way: "request", tools } },
+					asides: [aside],
+				}),
+				clock: new HandClock(0),
+				unfollowed: () => false,
+				request: (_id, message) => {
+					put.push(message);
+					return Promise.resolve();
+				},
+				fork: () => Promise.reject(new Error("asks its own CLI")),
+				settle: () => Promise.resolve(),
+				failed: (error) => {
+					throw error;
+				},
+			});
+			queue.add("a");
+			await settle();
+		}
+		expect(put).toEqual(
+			(["none", "read"] as const).map((tools) =>
+				asideMessage("which file?", [], tools),
+			),
+		);
 	});
 });

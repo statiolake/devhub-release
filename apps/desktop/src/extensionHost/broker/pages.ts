@@ -47,10 +47,11 @@ import type {
   PageEventParams,
   PageOpenParams,
 } from "../../ipc/extensionBroker.js";
-import { RPC_ERRORS, RpcError, type RpcPeer } from "../../ipc/extensionHost.js";
+import { isRefused, type RpcPeer } from "../../ipc/extensionHost.js";
 import type { ApiMemberName } from "../../model/extensions/apiMembers.js";
 import { frameBase64, readConfined } from "../frames.js";
-import { refused, type Caller, type Service } from "./access.js";
+import { refused, type Caller } from "../../ipc/extensionAccess.js";
+import type { Service } from "./access.js";
 import type { Subscriptions } from "./subscriptions.js";
 import { isNoticeLevel } from "../../model/notice.js";
 
@@ -65,7 +66,7 @@ export interface PagesBroker extends Pick<Subscriptions, "publish"> {
   openUi(repository: string, workspace: string): Promise<void>;
   /** A Workspace's facts, from main. */
   workspace(workspace: string): Promise<WorkspaceInfo>;
-  /** The extension's page shown in `workspace`, with the keys, by main (`pages.show`). */
+  /** The page of the caller's extension that is open in `workspace` shown there, with the keys, by main. */
   showPage(caller: Caller, workspace: string): Promise<void>;
   /** A file of a served directory (`BrokerFrames.read`), base64. */
   readServed(
@@ -418,8 +419,7 @@ export class BrokerPages {
         page.surface.rpc.notify("page/failed", {
           pageId: page.surfaceId,
           message: this.#broker.masked(failureText(failure)),
-          refused:
-            failure instanceof RpcError && failure.code === RPC_ERRORS.refused,
+          refused: isRefused(failure),
         });
       },
     );

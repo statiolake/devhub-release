@@ -36,8 +36,9 @@ import {
   entryModes,
   lookupIn,
   type Tables,
+  BARE_MODES,
 } from "./keymapTables";
-import type { CharCount, Entry } from "./registry";
+import type { Entry } from "./registry";
 import { noSuchCommand } from "../../model/noSuchCommand";
 
 /** What is read of a binding whose keys main's layer takes before the Editor. */
@@ -48,7 +49,6 @@ type Resolved =
   | {
       readonly kind: "add";
       readonly binding: BoundTo;
-      readonly chars?: CharCount;
     }
   | { readonly kind: "remove" };
 
@@ -56,14 +56,14 @@ type Resolved =
 type FindEntry = (kind: string, id: string) => Entry | undefined;
 
 /** The keymap with the person's bindings, what is left out of it, and an action's keys in it. */
+/** What has keys of its own in normal mode. */
+export type KeyedKind = "action" | "motion" | "alias" | "operator";
+
 export interface PersonKeymap {
   readonly keymap: Keymap;
   readonly problems: readonly string[];
-  /** The keys pressed for the action, the motion or the alias `id` in normal mode, as they are written, the person's own first. */
-  readonly keysOf: (
-    kind: "action" | "motion" | "alias",
-    id: string,
-  ) => readonly string[];
+  /** The keys pressed for the entry `id` of `kind` in normal mode, as they are written, the person's own first. */
+  readonly keysOf: (kind: KeyedKind, id: string) => readonly string[];
 }
 
 /** The acts' own keys: a menu types them, no keyboard does. */
@@ -225,7 +225,6 @@ function bindPerson(
   }
   table.add(rest, {
     binding: resolved.binding,
-    chars: resolved.chars,
     source: bindingSourceSaid(b.source),
     person: true,
   });
@@ -277,13 +276,12 @@ function resolvePerson(
       return {
         kind: "add",
         binding: bindingOf(entry),
-        chars: entry.chars,
       };
     }
     case "textObject": {
       // Bound on keys of its own it stands alone, as a bare object does
       // (`gn`): its inner kind.
-      const no = misplaced(["operator", "visual"]);
+      const no = misplaced(BARE_MODES);
       if (no !== undefined) return no;
       return { kind: "add", binding: bindingOf(entry) };
     }
@@ -293,7 +291,6 @@ function resolvePerson(
       return {
         kind: "add",
         binding: bindingOf(entry),
-        chars: entry.charsAfterTarget,
       };
     }
     case "action": {
@@ -302,7 +299,6 @@ function resolvePerson(
       return {
         kind: "add",
         binding: bindingOf(entry),
-        chars: entry.chars,
       };
     }
     case "insert": {
@@ -315,7 +311,6 @@ function resolvePerson(
       return {
         kind: "add",
         binding: bindingOf(entry),
-        chars: entry.chars,
       };
     }
     case "alias": {

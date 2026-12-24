@@ -29,6 +29,8 @@
  * (`ConversationHeldWire`), only what came since.
  */
 
+import type { PhoneAsk } from "./modals.js";
+import type { WorkspacePickerEvent } from "./workspaceOpening.js";
 import type { LineAnswer } from "../model/commandLine.js";
 import type { Transcript, TranscriptEntry } from "../model/conversation.js";
 import type { AgentId } from "../model/ids.js";
@@ -200,11 +202,12 @@ export interface CallAskWire {
 }
 
 /**
- * What it answers: the call's value, or where the call stands. A refusal is
+ * What it answers: the call's value, or where the call stands; `asks`: what
+ * the page is to ask the person first (`main/shell/phoneAsks.ts`). A refusal is
  * not one of these: it is `{ error }`, an `AppErrorWire`, with its status.
  */
 export type CallAnswerWire =
-	| { readonly value: unknown }
+	| { readonly value: unknown; readonly asks?: readonly PhoneAsk[] }
 	| {
 			/**
 			 * `nothing`: done, and its value is `undefined`, which JSON does not
@@ -213,6 +216,7 @@ export type CallAnswerWire =
 			 * is no longer kept.
 			 */
 			readonly state: "nothing" | "working" | "never-arrived" | "forgotten";
+			readonly asks?: readonly PhoneAsk[];
 	  };
 
 /** What a page has of a conversation: all of it up to an event of the following it began. */
@@ -312,6 +316,15 @@ export const PHONE_PAGE_CALLS = family("phonePage", {
 	/** What Copy Link (or Copy Markdown Link) copies for a `devhub:` link: the phone puts it on its own clipboard. */
 	devhubLinkText: call<(link: string, markdown: boolean) => string>({
 		heard: takes(["link", text], ["markdown", flag]),
+		phone: "reads",
+	}),
+	/**
+	 * The workspace picker's search, all of one run at once: the window hears
+	 * each thing as it is found (`onWorkspacePicker`), which a phone out of
+	 * touch would miss for good. A newer one of a phone's ends the one before.
+	 */
+	findWorkspaces: call<(query: string) => readonly WorkspacePickerEvent[]>({
+		heard: takes(["query", text]),
 		phone: "reads",
 	}),
 	/**

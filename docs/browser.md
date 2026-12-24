@@ -100,6 +100,16 @@ last web tab. Its rules:
   after the kept ones, unless a kept tab is for the page, which it then is
   (and loads).
 
+- **A tab no one uses sleeps** (`main/browser/tabSleep.ts`): out of every pane
+  on screen for `[browser] sleep_minutes` (60; 0: never), it is a tab not
+  loaded yet again, in its place, under its id, with its title and its Back
+  and Forward, and its page's memory is free. It is loaded as a kept one is:
+  shown, or reached by an Agent. One whose page would lose something or be cut
+  short does not sleep (`WorkspaceBrowserImpl.mayRest`): with sound, an Agent
+  or its debugger on it, a dialog, a popup of its own, its developer tools
+  open, something the person typed, while a download runs, or in a container
+  that is not kept. What a page keeps for its tab alone (`sessionStorage`,
+  where it was scrolled to) goes, as over a restart.
 - **Back and Forward: whose history** is said in one place
   (`historyOwner`, `main/shell/historyKeys.ts`). In a browser view — its
   page, and its own chrome (the address, the strip, the toolbar) — they are
@@ -392,7 +402,8 @@ of visits is kept for it. A tab is offered its own container's alone, so a
 secret tab's pages are listed in that container only. None is highlighted
 until an arrow is pressed: Return goes to what was typed. Return, Tab or a
 press on a row goes there in this tab; Escape closes the list, and once more
-lets go of what was typed.
+lets go of what was typed. What was typed also stays while the keyboard is
+elsewhere, for each tab its own, until its tab goes to another page.
 
 **A page that shows nothing says why.** Electron draws none of these cases
 itself: a navigation that fails (DNS, refused, a certificate refused, …)
@@ -1095,7 +1106,8 @@ says so, and so does the Agent's answer.
 
 **Reloading the answer to a form.** Chromium asks before it sends a form
 again, and Electron has no such question: its reload does nothing there. So
-DevHub sees that nothing began (`readAgain`, `guestCommands.ts`) and asks the
+DevHub sees that nothing began (`readAgain`, `guestCommands.ts`; of a page still
+loading, after two seconds in which it neither went nor asked to stay) and asks the
 person in the same float (**もう一度送る** / **やめる**); yes sends the form again
 with its body. An Agent's reload of such a page, by any road, is refused with
 the reason and what to do instead. Back, Forward and a move to an entry of the
@@ -1243,6 +1255,10 @@ Agent's input acts at (`elementPoint`, `main/browser/pagePoint.ts`), for
   again; still none: the verb is refused, naming what is over it and the
   dialog that is in. So is an element that is not drawn, and one no scroll
   brings into view. A verb never answers that it pressed what it did not.
+- A checkbox or a radio button (`fill-form`, a script's `check()` and
+  `uncheck()`) is clicked only when it is not already as asked: the browser's
+  own by its state, one the page draws by its `aria-checked`. What is neither
+  is refused, and so is a click that left the box as it was.
 - The Agent's cursor glides there before the press (**Seeing the Agent**).
   The page may move the element meanwhile, so it is asked again once the
   pointer is there, and measured again when it has moved.
@@ -1384,7 +1400,9 @@ session, and `remote-debugging-port` would name every web contents in the
 process, DevHub's own pages included. So DevHub **synthesises** the browser
 target (`cdpEndpoint.ts`): it answers the browser-level methods itself,
 knowing only the Workspace's tabs, and sends every page-session command to
-that tab's debugger, child sessions (OOPIFs, workers) included. Two details
+that tab's debugger, child sessions (OOPIFs, workers) included: a child is a
+session of its own, told to every client that asks for them, and what is sent
+to it is held to the page's rules. Two details
 matter: a tab's target id is Chromium's own (Playwright keys the main frame
 by it), and a popup is announced with its `openerId`. What the Agent may not
 do is an error with why and the grant to ask for, on this road too, and so
@@ -1552,7 +1570,7 @@ the words to ask the person), and no Agent route names it.
 Data For Account`, the signed-in account's). A profile with either is
   offered.
 - **Which sites, and what of each.** One sheet lists the sites of both
-  stores — each registrable domain once (`model/cookieSites.ts`) — with
+  stores — each registrable domain once (`model/site.ts`) — with
   two columns, **Cookie** and **パスワード**: on each row a checkbox for
   the site's cookies and one for its saved passwords, each with how many
   it has (a kind the site has none of says なし and has no box). So the
@@ -1753,7 +1771,12 @@ CDP client that turns no emulation on of its own.
   told. **Typed text is logged by its length only**, and an answer never. A
   burst of reads is one line, and so is the same failure in a row, each with
   its count; what a CDP client asks the browser to find its
-  way is logged only when refused or failed. Kept 30 days. `browser log` prints the Agent's own. A line that
+  way is logged only when refused or failed. Kept 30 days, but for what was
+  done on a page nothing is kept of (a secret container's, a folder's local
+  file's), a tab being opened there and a script that used one included: those
+  lines are this run's only, never in the file. A secret or a login used there
+  is still a line of `credentials-audit.jsonl`: the person's record of what
+  theirs was used for. `browser log` prints the Agent's own. A line that
   cannot be written stops nothing: a notice says what is missing until it is
   ([state-files.md](state-files.md)).
 - **Visible driving**: the toolbar and the strip say an Agent operates a
@@ -1973,7 +1996,7 @@ under it, as under the notes): while picking, what to do; then each comment,
 numbered as its pin, with the element (`<button> Save`, its selector and
 page on hover) and a field for the words, which takes the keys at each pick;
 a ✕ removes one. Under them, how many go to which Agent, and **送信** (`Cmd+Return` in a field):
-the words as written go with it. A comment with no words is sent as context
+the words as written go with it, all of them however long. A comment with no words is sent as context
 ("this element"). What the last send came to is said there: sent, delivered,
 or not delivered.
 
@@ -1997,7 +2020,7 @@ it is back.
   reaches the page. Picking off is `Overlay.disable` as well: with the mode
   `none` alone the page heard no click any more (measured on this Electron).
 - An element is named, and found again, in an **isolated world of
-  DevHub's** (`DEVHUB_WORLD`, `Page.createIsolatedWorld`,
+  DevHub's** (`devhubWorlds.ts`, `Page.createIsolatedWorld`,
   `elementIdentity.ts`): it shares the page's DOM and nothing else, so the
   page sees no global, no node, no listener of DevHub's, and nothing the page
   redefines (`querySelectorAll`) reaches DevHub's code. The test measures it:

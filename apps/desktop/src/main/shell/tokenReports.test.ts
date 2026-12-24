@@ -86,7 +86,6 @@ function world(config: Config = defaultConfig()) {
 			limits,
 			spend: { current: () => ({ spendUsd: 3 }) },
 		} as unknown as TokenReportsPorts["usage"],
-		labels: () => new Map([[model.scratchWorkspaceId, "Scratch"]]),
 		sessionNow: async (id) => (id === OWN ? sessionId("live-1") : undefined),
 		recordOf: (_cli, session) =>
 			session === "closed-1"

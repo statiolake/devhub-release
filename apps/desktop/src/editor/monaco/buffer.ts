@@ -113,6 +113,14 @@ function plainRange(r: monaco.IRange): Range {
 /** A model's change as `ContentChange`, once per change (`onDidChangeContent`). */
 const told = new WeakMap<object, ContentChange>();
 
+let outside = 0;
+
+/** An id for a buffer that is not the session's (a page's view, a command line's): below the session's, which start at 1. */
+export function outsideBufferId(): BufferId {
+  outside -= 1;
+  return outside;
+}
+
 export class MonacoBuffer implements TextBuffer {
   constructor(
     readonly id: BufferId,

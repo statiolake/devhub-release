@@ -24,6 +24,7 @@ import { Calls } from "./calls";
 import { openEventStream } from "./eventStream";
 import { Link } from "./link";
 import { installLongPress } from "./longPress";
+import { PhoneModals } from "./phoneModals";
 import { PhoneUiStore } from "./phoneUi";
 import { documentModel } from "../shell/model/documentModel";
 import { followAddress } from "./here";
@@ -48,6 +49,7 @@ import "../shell/styles/shell.css";
 import "../shell/styles/macos.css";
 import "../shell/sidebar/sidebarPage.css";
 import "../shell/agents/agentsPage.css";
+import "../shell/picker/picker.css";
 import "./web.css";
 import { settingsPath } from "../model/menuPath";
 
@@ -139,6 +141,7 @@ async function start(): Promise<void> {
   if (!standing(await beginSignedIn(code))) return;
   const failures = new FailureStore();
   const phoneUi = new PhoneUiStore();
+  const modals = new PhoneModals();
   let ended = false;
   const signedOut = (message: string) => {
     if (ended) return;
@@ -163,13 +166,18 @@ async function start(): Promise<void> {
   link.on(STREAM_FAILED, (said) =>
     failures.raise((said as { readonly error: AppErrorWire }).error),
   );
-  const calls = new Calls({ link, onSignedOut: signedOut });
+  const calls = new Calls({
+    link,
+    onSignedOut: signedOut,
+    onAsked: modals.open,
+  });
   window.devhub = createWebBridge({
     transport: calls,
     stream: link,
     router,
     raiseFailure: failures.raise,
     ui: phoneUi,
+    modals,
   });
   followAddress(router, documentModel());
   // A phone unlocked or back on a network finds out at once whether what it

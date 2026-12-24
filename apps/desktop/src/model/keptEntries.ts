@@ -22,7 +22,7 @@
 
 import { align } from "./listAlignment.js";
 import { isTable, valuesEqual, type TomlValue } from "./tomlValue.js";
-import { samePath, startsWith, type TomlPath } from "./tomlPath.js";
+import { itemAt, samePath, startsWith, type TomlPath } from "./tomlPath.js";
 
 type Table = Record<string, TomlValue>;
 
@@ -160,17 +160,6 @@ export function keptEntries({
   };
 
   return { document: table(written, used, wanted, [], []), kept, replaced };
-}
-
-/** What is at `path` of `document`, undefined where there is nothing. */
-export function itemAt(document: unknown, path: TomlPath): unknown {
-  return path.reduce<unknown>(
-    (at, step) =>
-      typeof at === "object" && at !== null
-        ? (at as Record<string | number, unknown>)[step]
-        : undefined,
-    document,
-  );
 }
 
 /**

@@ -11,7 +11,6 @@ import {
 	type AgentId,
 } from "../../model/ids.js";
 import { isFollowedKind } from "../../model/agentProfile.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
 import { noTaskAgent } from "../orchestrator/taskPlan.js";
 import { noticeOf, type Notices } from "./notices.js";
 import type { LateServices } from "./lateServices.js";
@@ -20,7 +19,7 @@ import type { OrchestratorFeed } from "./orchestratorFeed.js";
 import { errorWireAt, NamedFailure, failureText } from "../../model/failure.js";
 import type { EndedConversationWire } from "../../ipc/orchestrator.js";
 import { Refusal } from "../../model/refusal.js";
-import type { TaskAgent } from "../../model/taskAgents.js";
+import { machineRanOn, type TaskAgent } from "../../model/taskAgents.js";
 import type { AgentProfiles } from "./agentProfiles.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
 import { resumeMark } from "../agent/conversation/journalMarks.js";
@@ -178,23 +177,13 @@ export class EndedTaskAgents {
 	 */
 	refresh(): void {
 		const { orchestrator, tasks } = this.#ports.services;
-		const records = new Map(
-			tasks
-				.tasks()
-				.flatMap((task) =>
-					task.agents.map((one) => [one.agentId, one] as const),
-				),
-		);
 		const found = new Map<AgentId, ResumeObstacle>();
-		for (const agent of orchestrator.board
-			.taskWires()
-			.flatMap((task) => task.agents)) {
-			if (agent.live || !(agent.resumable || agent.obstacle !== undefined))
-				continue;
-			const record = records.get(agent.agentId);
-			if (record === undefined) continue;
+		for (const { record, resumable, obstacle: known } of tasks
+			.tasks()
+			.flatMap((task) => orchestrator.members.agentsOf(task))) {
+			if (!resumable && known === undefined) continue;
 			const obstacle = this.#ports.folders.taskAgentObstacle(record);
-			if (obstacle !== undefined) found.set(agent.agentId, obstacle);
+			if (obstacle !== undefined) found.set(record.agentId, obstacle);
 		}
 		orchestrator.members.setResumeObstacles(found);
 	}
@@ -268,10 +257,7 @@ export class EndedTaskAgents {
 			throw new Refusal(
 				`${agent.name} にはセッションを読むためのプロファイルもフォルダも残っていません`,
 			);
-		const place = requestedOnMachine(
-			agent.machine ?? THIS_MACHINE,
-			agent.folder,
-		);
+		const place = requestedOnMachine(machineRanOn(agent), agent.folder);
 		const { runtime, profile } = await this.#ports.profiles.forSessions(
 			place,
 			agent.profileId,

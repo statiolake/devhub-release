@@ -37,6 +37,7 @@
  *   escalation, and that is notified instead (`escalationNotifications.ts`).
  */
 
+import { lineTo } from "../../model/cutText.js";
 import type { Clock } from "../../model/clock.js";
 import { orchestratorOwns } from "../../model/sidebarOrder.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -72,9 +73,7 @@ export interface NotifierHost {
 
 /** A short single-line excerpt, or nothing. */
 export function snippet(text: string | undefined, max = 100): string {
-	const line = (text ?? "").replace(/\s+/g, " ").trim();
-	if (line.length <= max) return line;
-	return `${line.slice(0, max - 1)}…`;
+	return lineTo(text ?? "", max);
 }
 
 /** What the notification says; `extra`: what the Agent did last, or what is left (`conversationActivity`). */

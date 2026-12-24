@@ -1,5 +1,6 @@
 /** What a command is about: the tasks, escalations and gates it names. */
 
+import { parseMarkedTaskId } from "../../../model/orchestrationIds.js";
 import type {
 	TaskId,
 	EscalationId,
@@ -41,9 +42,7 @@ export function commandSubjects(command: TellCommand): Subjects {
 		command.verb === "task-deps-set"
 			? [...new Set(command.sets.flatMap((one) => [one.id, ...one.after]))]
 			: command.verb === "agent-resume"
-				? [/^(?:task=|%)\d+$/u.exec(command.session)?.[0]].flatMap((id) =>
-						id === undefined ? [] : [typedTaskId(id)],
-					)
+				? [parseMarkedTaskId(command.session) ?? []].flat()
 				: named(typedTaskId);
 	return { tasks, escalations: named(typedEscalationId), gates: named(gateId) };
 }

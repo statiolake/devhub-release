@@ -5,6 +5,8 @@
 
 import { recordedTime } from "../../../../model/clockTime.js";
 import { storeSecret } from "../../../secrets/secretStore.js";
+import { SecretValue } from "../../../secrets/secretValue.js";
+import type { AuditEntry } from "../../../browser/audit.js";
 import { migrationWords } from "../../../secrets/migrate.js";
 import {
 	reservedRefProblem,
@@ -15,6 +17,7 @@ import {
 } from "../../../../model/secretRef.js";
 import {
 	addLogin,
+	editLogin,
 	matchLogins,
 	removeLogin,
 	type LoginRecord,
@@ -24,7 +27,7 @@ import { grantToggleName } from "../../../../model/commands.js";
 import { execAnswer, execWithSecrets } from "../../../secrets/exec.js";
 import type { TellCommand } from "../command.js";
 import type { TellCall, VerbTable } from "../call.js";
-import { noAgentName } from "../caller.js";
+import { NO_AGENT, noAgentName } from "../caller.js";
 import type { TellAnswer, TellPorts } from "../ports.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { THIS_MACHINE } from "../../../../model/machineId.js";
@@ -75,6 +78,13 @@ function stored(text: string): DevhubRef {
 	return ref;
 }
 
+/** What was piped in as a secret, a `SecretValue` from here on; none: nothing was. */
+function piped(value: string | undefined): SecretValue | undefined {
+	return value === undefined || value === ""
+		? undefined
+		: new SecretValue(value);
+}
+
 /*
  * The store: the person's, from a terminal. An Agent is refused before these
  * (`VerbCard.by`). No answer, message or datum carries a value.
@@ -86,8 +96,8 @@ async function set(
 	command: Extract<TellCommand, { verb: "secrets-set" }>,
 ): Promise<TellAnswer> {
 	const { store } = ports.secrets;
-	const value = command.value ?? "";
-	if (value === "")
+	const value = piped(command.value);
+	if (value === undefined)
 		throw new Refusal(
 			`何もパイプで渡されていません: devhub --tell secrets set ${command.ref} < file のように渡してください`,
 		);
@@ -169,11 +179,16 @@ async function migrate(ports: Ports): Promise<TellAnswer> {
 /** A login as it is listed: everything of it but its password. */
 function loginLine(record: LoginRecord): string {
 	return [
-		record.ref,
+		record.ref.uri,
 		record.user,
 		record.origins.join(", "),
 		...record.hints.map((hint) => `「${hint}」`),
 	].join("  ");
+}
+
+/** The same as data: its reference as it is written. */
+function loginData(record: LoginRecord) {
+	return { ...record, ref: record.ref.uri };
 }
 
 /** `secrets logins add`: the password piped in. */
@@ -183,8 +198,8 @@ async function loginsAdd(
 ): Promise<TellAnswer> {
 	const { store } = ports.secrets;
 	const { book } = ports.secrets.credentials;
-	const value = command.value ?? "";
-	if (value === "")
+	const value = piped(command.value);
+	if (value === undefined)
 		throw new Refusal(
 			`パスワードがパイプで渡されていません: devhub --tell secrets logins add ${command.ref} --origin <オリジン> --user <ID> < password.txt のように渡してください。何も登録していません。`,
 		);
@@ -210,7 +225,7 @@ async function loginsAdd(
 	ports.secrets.changed();
 	return {
 		message: `${loginLine(added)} を登録しました (パスワードは ${store.label} に)。${loginSourceWords(ports, command.ref)}`,
-		data: { login: added, store: store.label },
+		data: { login: loginData(added), store: store.label },
 	};
 }
 
@@ -230,24 +245,28 @@ async function loginsEdit(
 ): Promise<TellAnswer> {
 	const { store, credentials } = ports.secrets;
 	const { book } = credentials;
-	if (command.password && (command.value ?? "") === "")
+	const password = command.password ? piped(command.value) : undefined;
+	if (command.password && password === undefined)
 		throw new Refusal(
 			`新しいパスワードがパイプで渡されていません: devhub --tell secrets logins edit ${command.ref} --password < password.txt のように渡してください。何も変えていません。`,
 		);
-	const edited = book.edit(stored(command.ref).uri, {
-		...(command.origins === undefined ? {} : { origins: command.origins }),
-		...(command.user === undefined ? {} : { user: command.user }),
-		...(command.hints === undefined ? {} : { hints: command.hints }),
-	});
-	if (command.password) {
-		await store.set(stored(command.ref), command.value!);
-		ports.secrets.changed();
-	}
+	const edited = await editLogin(
+		book,
+		store,
+		stored(command.ref),
+		{
+			...(command.origins === undefined ? {} : { origins: command.origins }),
+			...(command.user === undefined ? {} : { user: command.user }),
+			...(command.hints === undefined ? {} : { hints: command.hints }),
+		},
+		password,
+	);
+	if (command.password) ports.secrets.changed();
 	// An approval remembered for what it was is not one for what it is.
 	credentials.forget();
 	return {
 		message: `${loginLine(edited)} に変えました${command.password ? ` (パスワードも)` : ""}。`,
-		data: { login: edited, password: command.password },
+		data: { login: loginData(edited), password: command.password },
 	};
 }
 
@@ -289,7 +308,7 @@ function loginsList(
 					? "DevHub に登録したログイン情報はありません。"
 					: `${command.origin} に合うログイン情報は DevHub にありません。`
 				: shown.map(loginLine).join("\n"),
-		data: { logins: shown },
+		data: { logins: shown.map(loginData) },
 	};
 }
 
@@ -322,6 +341,19 @@ function approve(
 	return { message, data: { request: command.request } };
 }
 
+/** Who a line of the log is of. */
+function callerWords(by: AuditEntry["by"]): string {
+	switch (by.kind) {
+		case "agent":
+		case "said":
+			return by.agentId;
+		case "terminal":
+			return `（${NO_AGENT}）`;
+		case "devhub":
+			return "（DevHub の SSH ワークスペース）";
+	}
+}
+
 /** `secrets log`: the fills and the runs with a secret, so far. */
 function log(ports: Ports): TellAnswer {
 	const { entries, unread } = ports.secrets.credentials.log();
@@ -332,7 +364,7 @@ function log(ports: Ports): TellAnswer {
 					.map((entry) =>
 						[
 							recordedTime(entry.at),
-							entry.agentId,
+							callerWords(entry.by),
 							entry.action,
 							entry.url,
 							entry.target,

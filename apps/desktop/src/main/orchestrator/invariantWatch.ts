@@ -14,24 +14,32 @@ export interface InvariantWatchPorts {
 	readonly since?: (state: StateEvent) => number | undefined;
 }
 
+/** Before the first reading. */
+const UNREAD: InvariantReading = {
+	needsAction: [],
+	agents: new Map(),
+	items: new Map(),
+	leader: new Map(),
+	observations: new Map(),
+	known: false,
+};
+
 /**
  * The invariant's last reading, for the board and `status`. What is said
  * of it, and when, is the ledger's (`LeaderLines.sayStates`).
  */
 export class InvariantWatch {
-	#reading: InvariantReading = {
-		needsAction: [],
-		agents: new Map(),
-		items: new Map(),
-		leader: new Map(),
-		observations: new Map(),
-		known: false,
-	};
+	#reading: InvariantReading = UNREAD;
 
 	constructor(private readonly ports: InvariantWatchPorts) {}
 
 	get reading(): InvariantReading {
 		return this.#reading;
+	}
+
+	/** Whether it has been read at all: before that nothing is known to need action, or not to. */
+	get read(): boolean {
+		return this.#reading !== UNREAD;
 	}
 
 	observe(reading: InvariantReading): void {

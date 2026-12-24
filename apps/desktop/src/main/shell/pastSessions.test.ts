@@ -75,7 +75,7 @@ function world() {
 				return { runtime: RUNTIME, profile: { kind: profileId } };
 			},
 		}),
-		names: { listingContext: async () => CONTEXT },
+		listing: async () => CONTEXT,
 	});
 	return { past, workspace, asked, model };
 }

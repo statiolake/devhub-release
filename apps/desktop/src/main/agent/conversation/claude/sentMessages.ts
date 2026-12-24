@@ -6,6 +6,7 @@
  * passed over or is late to take.
  */
 
+import { cutTo } from "../../../../model/cutText.js";
 import type { ClaudeLine, SentLine } from "./decode.js";
 import type { TranscriptWriter } from "../transcriptWriter.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
@@ -36,8 +37,7 @@ function listed(messages: readonly UnansweredMessage[]): string {
  * person or DevHub wrote.
  */
 function quoted(text: string): string {
-	const first = text.trim().split("\n")[0] ?? "";
-	return JSON.stringify(first.length > 60 ? `${first.slice(0, 60)}…` : first);
+	return JSON.stringify(cutTo(text.trim().split("\n")[0] ?? "", 60));
 }
 
 /**

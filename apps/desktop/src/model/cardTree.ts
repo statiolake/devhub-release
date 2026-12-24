@@ -40,6 +40,7 @@ import {
   type ItemState,
   type NamedItem,
 } from "./github.js";
+import type { Task } from "./tasks.js";
 
 /** A task's cards: its controlling Issue and its pull requests, by key. */
 export interface CardTree {
@@ -57,20 +58,32 @@ export interface CardTree {
   readonly roots: readonly string[];
 }
 
-/** The tree of a task's Issue (`Task.issue`) and pull requests (`Task.pulls`). */
-export function cardTreeOf(
-  issue: string | undefined,
-  pulls: readonly string[],
-): CardTree {
-  const key = issue === undefined ? undefined : gitHubUrlKey(issue);
-  if (key === undefined || isPullKey(key))
-    return { prs: [], cards: [], roots: [] };
-  const prs = [
+/**
+ * A task's pull requests, by key: the ones on its record (`Task.pulls`), in
+ * their order. The one answer to which are its own. A task with no Issue has
+ * none: its record takes none (`syncPulls`).
+ */
+export function pullKeysOf(task: Task): readonly string[] {
+  return [
     ...new Set(
-      pulls.flatMap((one) => gitHubUrlKey(one) ?? []).filter(isPullKey),
+      task.pulls.flatMap((one) => gitHubUrlKey(one) ?? []).filter(isPullKey),
     ),
   ];
+}
+
+/** The tree of a task's Issue (`Task.issue`) and pull requests (`pullKeysOf`). */
+export function cardTreeOf(task: Task): CardTree {
+  const key = task.issue === undefined ? undefined : gitHubUrlKey(task.issue);
+  if (key === undefined || isPullKey(key))
+    return { prs: [], cards: [], roots: [] };
+  const prs = pullKeysOf(task);
   return { issue: key, prs, cards: [key, ...prs], roots: [key] };
+}
+
+/** Whether `url` is one of what `task` is for: its Issue (set when it is made), or a pull request of it. */
+export function isCardOf(task: Task, url: string): boolean {
+  const key = gitHubUrlKey(url);
+  return key !== undefined && cardTreeOf(task).cards.includes(key);
 }
 
 export type CardClass = "closed" | "workable";

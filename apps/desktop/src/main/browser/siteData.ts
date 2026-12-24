@@ -61,7 +61,7 @@ export async function clearSite(
 			.filter(ofSite);
 	// What is stored is of an origin each: those Agents touched, those that
 	// are open, and the site's own.
-	const origins = new Set(touches.of(site)?.origins);
+	const origins = new Set(touches.of(site)?.origins.filter(ofSite));
 	for (const host of [site, ...(await cookies())])
 		for (const scheme of ["https", "http"]) origins.add(`${scheme}://${host}`);
 
@@ -76,6 +76,8 @@ export async function clearSite(
 					`${site} のページが開かれ続けるため、データを消し切れていません。エージェントが操作しているタブを閉じるか止めてから、もう一度消してください。`,
 				);
 			const holding = pages().filter((one) => one.origins().some(ofSite));
+			// It was there after the last clear, and may have written.
+			if (holding.length > 0) clean = 0;
 			for (const page of holding) {
 				page
 					.origins()

@@ -20,6 +20,7 @@
  * values: those are the command's or the setting's own check. Pure.
  */
 
+import { cutTo } from "./cutText.js";
 import { isRecord } from "./record.js";
 import { failureText } from "./failure.js";
 import { joined } from "./japaneseSpacing.js";
@@ -282,8 +283,7 @@ export function isOfKind(schema: Schema, value: unknown): boolean {
 /** A value as a message quotes it. */
 export function shown(value: unknown): string {
   if (value === undefined) return "（値なし）";
-  const text = JSON.stringify(value);
-  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+  return cutTo(JSON.stringify(value), 60);
 }
 
 /** How a value of a list or an object is written, as a refusal says it. */
@@ -327,7 +327,7 @@ export function coerceWord(schema: Schema, word: string): Checked {
 /** Text as a message says it: as typed, shortened, an empty one visible. */
 function typed(text: string): string {
   if (text === "") return '""';
-  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+  return cutTo(text, 60);
 }
 
 /** The JSON of a list or an object, read and checked. */

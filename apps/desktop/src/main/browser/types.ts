@@ -51,11 +51,10 @@ export interface BrowserTab {
 	 */
 	problem?: BrowserPageProblemWire;
 	/**
-	 * A tab kept from the last run, not loaded yet: its page's
+	 * A tab kept from the last run, or put to sleep (`tabSleep.ts`), not loaded yet: its page's
 	 * address, title and Back and Forward as they were kept, and nothing
 	 * loaded in its contents. It loads once it is shown (the tab on screen in a pane) or
-	 * an Agent reaches it (`WorkspaceBrowser.ready`), and is never
-	 * `unloaded` again. Until then a list says it as it was kept (`pageOf`).
+	 * an Agent reaches it (`WorkspaceBrowser.ready`). Until then a list says it as it was kept (`pageOf`).
 	 */
 	unloaded?: {
 		readonly url: string;
@@ -154,6 +153,8 @@ export interface WorkspaceBrowser {
 			readonly incognito?: boolean;
 			/** A container of the Agent's own by name, or `full`. */
 			readonly named?: string;
+			/** Told before anything can refuse it, when it is to open where nothing is kept. */
+			readonly unkept?: () => void;
 		},
 	): Promise<BrowserTab>;
 	activate(id: number): void;

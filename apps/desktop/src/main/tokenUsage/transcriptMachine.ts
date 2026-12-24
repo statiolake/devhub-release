@@ -7,16 +7,16 @@
  * DevHub already has, never a copy of a whole file:
  *
  * - **list**: every transcript under the CLI's folder written to in the
- *   retention (`find -mtime`), with its size and modification time — `stat`
- *   in GNU's spelling or BSD's;
+ *   retention (`find -mtime`), with its size and modification time;
  * - **read**: for each file asked for, its bytes from an offset, at most so
  *   many (`tail -c +N | head -c M`), each after a record separator (0x1E) and
  *   its path. JSON never has a raw 0x1E in it (a control character is
  *   escaped in a string), so the separator cannot be inside a file's lines.
  */
 
-import { machineScript, whyFailed } from "../runtime/machineScript.js";
+import { machineScript, statOf, whyFailed } from "../runtime/machineScript.js";
 import {
+	CLAUDE_SUBAGENT_METAS,
 	CLAUDE_TRANSCRIPTS,
 	claudeProjects,
 } from "../agent/conversation/claude/sessionFiles.js";
@@ -56,11 +56,15 @@ export interface TranscriptMachine {
 }
 
 /**
- * `$1` the folder to search, `$2` the name pattern, `$3` the days. A folder
- * that is not there is a CLI that never ran there: nothing.
+ * `$1` the folder to search, `$2` the days, then the names to take as `find`
+ * is told them. A folder that is not there is a CLI that never ran there:
+ * nothing.
  */
 const LIST_SCRIPT = `[ -d "$1" ] || exit 0
-find "$1" -type f \\( -name "$2" -o -name 'agent-*.meta.json' \\) -mtime "-$3" -exec /bin/sh -c 'stat -c "%s %Y %n" -- "$@" 2>/dev/null || stat -f "%z %m %N" -- "$@"' sh {} +
+folder=$1
+days=$2
+shift 2
+find "$folder" -type f \\( "$@" \\) -mtime "-$days" -exec /bin/sh -c '${statOf(["size", "mtime", "path"], '"$@"')}' sh {} +
 `;
 
 const READ_SCRIPT = `while [ "$#" -ge 3 ]; do
@@ -72,8 +76,17 @@ done
 
 const where = (root: TranscriptRoot) =>
 	root.cli === "claude"
-		? { folder: claudeProjects(root.root), pattern: CLAUDE_TRANSCRIPTS }
-		: { folder: codexThreads(root.root), pattern: CODEX_ROLLOUTS };
+		? {
+				folder: claudeProjects(root.root),
+				names: [
+					"-name",
+					CLAUDE_TRANSCRIPTS,
+					"-o",
+					"-name",
+					CLAUDE_SUBAGENT_METAS,
+				],
+			}
+		: { folder: codexThreads(root.root), names: ["-name", CODEX_ROLLOUTS] };
 
 /** `size mtime path` lines, as the list script prints them. */
 export function parseListing(output: string): ListedFile[] {
@@ -133,10 +146,10 @@ export function runtimeTranscriptMachine(runtime: Runtime): TranscriptMachine {
 	};
 	return {
 		async list(root, days) {
-			const { folder, pattern } = where(root);
+			const { folder, names } = where(root);
 			const output = await run(
 				LIST_SCRIPT,
-				[folder, pattern, String(days)],
+				[folder, String(days), ...names],
 				16 * 1024 * 1024,
 				// Cut short, it would name fewer files than there are.
 				{

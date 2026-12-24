@@ -334,11 +334,14 @@ function ModalLayer({ modals }: { readonly modals: readonly OpenModal[] }) {
 /** Every modal open, newest last, over every region (`--z-sheet`). */
 export function PickerApp({
   modals,
+  folderChooser = true,
 }: {
   readonly modals: readonly OpenModal[];
+  /** Whether the system's own dialog for a folder can be shown to who asks: not on a phone. */
+  readonly folderChooser?: boolean;
 }) {
   return (
-    <PickerProvider>
+    <PickerProvider folderChooser={folderChooser}>
       <ModalLayer modals={modals} />
     </PickerProvider>
   );

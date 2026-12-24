@@ -8,8 +8,12 @@
  */
 
 import { SESSIONS_READ } from "../../../../model/verbCards.js";
-import { machineScript, whyFailed } from "../../../runtime/machineScript.js";
-import { recordedWords } from "./spoken.js";
+import {
+	machineScript,
+	statOf,
+	whyFailed,
+} from "../../../runtime/machineScript.js";
+import { MAY_BE_SPOKEN_AWK, recordedWords } from "./spoken.js";
 import type { SessionId } from "../../../../model/ids.js";
 import {
 	CLAUDE_TRANSCRIPT_END,
@@ -69,8 +73,8 @@ export async function claudeConfigDirectory(
 	profile: SessionProfile,
 ): Promise<string> {
 	return claudeConfigDir(
-		profile.env.get("CLAUDE_CONFIG_DIR"),
-		(await runtime.environment())["CLAUDE_CONFIG_DIR"],
+		Object.fromEntries(profile.env),
+		await runtime.environment(),
 		await runtime.home(),
 	);
 }
@@ -111,12 +115,11 @@ const sharedAccounts = (runtime: Runtime, profile: SessionProfile) =>
  * (the name a person gave it with `/rename` or `--name`), its last `ai-title`
  * line, and how many candidate first messages follow (the
  * first few `user` lines, each whole). Which of those somebody said is
- * `recordedWords`'s to tell; awk only passes over the ones that plainly are not, so
- * that they do not use up the few. A directory that is not there is one Claude never ran in: no
+ * `recordedWords`'s to tell; awk only passes over the ones that plainly are not
+ * (`MAY_BE_SPOKEN_AWK`), so that they do not use up the few. A directory that is not there is one Claude never ran in: no
  * sessions.
  *
- * Newest by modification time, across directories: `stat` in GNU's spelling
- * or BSD's, through `find -exec +` so that no number of files is an argument
+ * Newest by modification time, across directories: `stat` through `find -exec +` so that no number of files is an argument
  * list too long. awk rather than reading every file here, because a session's
  * file can be tens of megabytes and only these few lines of it are wanted.
  */
@@ -125,7 +128,7 @@ cd -- "$1" || exit 71
 depth=$2
 shift 2
 taken() { [ "$#" -le 1 ] && return 0; d=$1; shift; for p in "$@"; do case "$d" in $p) return 0 ;; esac; done; return 1; }
-find . -mindepth "$depth" -maxdepth "$depth" -name '${CLAUDE_TRANSCRIPTS}' -type f -exec /bin/sh -c 'stat -c "%Y %n" -- "$@" 2>/dev/null || stat -f "%m %N" -- "$@"' sh {} + |
+find . -mindepth "$depth" -maxdepth "$depth" -name '${CLAUDE_TRANSCRIPTS}' -type f -exec /bin/sh -c '${statOf(["mtime", "path"], '"$@"')}' sh {} + |
 	sort -rn | {
 	n=0
 	while IFS= read -r l; do
@@ -139,7 +142,7 @@ find . -mindepth "$depth" -maxdepth "$depth" -name '${CLAUDE_TRANSCRIPTS}' -type
 		awk '
 /"type":"custom-title"/ && length($0) < 4096 { named = $0 }
 /"type":"ai-title"/ && length($0) < 4096 { title = $0 }
-c < 5 && /"type":"user"/ && !/"tool_use_id"/ && !/"isMeta":true/ && !/"isSidechain":true/ && !/"isCompactSummary":true/ && !/"content":("|[[][{]"type":"text","text":")<task-notification>/ && length($0) < 16384 { first[c++] = $0 }
+c < 5 && ${MAY_BE_SPOKEN_AWK} && length($0) < 16384 { first[c++] = $0 }
 match($0, /"timestamp":"[^"]*"/) { stamp = substr($0, RSTART + 13, RLENGTH - 14) }
 cwd == "" && match($0, /"cwd":"([^"\\\\]|\\\\.)*"/) { cwd = substr($0, RSTART, RLENGTH) }
 match($0, /"gitBranch":"([^"\\\\]|\\\\.)*"/) { branch = substr($0, RSTART, RLENGTH) }

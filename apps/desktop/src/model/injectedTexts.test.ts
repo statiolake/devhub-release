@@ -5,7 +5,9 @@ import {
   injectedTextProblem,
   injectedTextsDoc,
   applyInjectedTexts,
+  type InjectedTextName,
 } from "./injectedTexts.js";
+import { DEVHUB_SKILLS } from "../main/agent/devhubSkill.js";
 import { configSkillText } from "../main/agent/configSkill.js";
 
 afterEach(() => applyInjectedTexts({}));
@@ -22,6 +24,50 @@ describe("DevHub's injected texts", () => {
     );
     applyInjectedTexts({ leader_prefix: "リーダー: " });
     expect(injected("leader_prefix")).toBe("リーダー: ");
+  });
+
+  it("gives the person's prefix and notice form to every text that goes inside one", () => {
+    applyInjectedTexts({
+      system_prefix: "DevHub: ",
+      leader_notice: "<{KIND}> {WHAT}",
+      member_cut: "%{TASK}: 途中で切れた",
+    });
+    for (const [name, one] of Object.entries(INJECTED_TEXTS)) {
+      if (!("inside" in one)) continue;
+      expect(injected(name as InjectedTextName)).toMatch(
+        one.inside.name === "system_prefix"
+          ? /^DevHub: [^]/u
+          : new RegExp(`^<${one.inside.kind}> [^]`, "u"),
+      );
+    }
+    expect(injected("member_cut", { TASK: "3" })).toBe(
+      "<member_cut> %3: 途中で切れた",
+    );
+    // The skill teaches the words a member will read.
+    applyInjectedTexts({ system_prefix: "DevHub: ", leader_prefix: "長: " });
+    const skill = DEVHUB_SKILLS["devhub-member"]!.text("devhub");
+    expect(skill).toContain("`DevHub: `");
+    expect(skill).toContain("`長: `");
+    expect(skill).not.toMatch(/システム: |リーダーより: /u);
+  });
+
+  it("types none of the prefixes, nor the notice form, inside another text", () => {
+    // `trouble_screening` names its line by the event line's own form, no event of a task.
+    const own = ["leader_notice", "trouble_screening"];
+    const prefixes = [
+      "system_prefix",
+      "master_prefix",
+      "leader_prefix",
+    ] as const;
+    for (const [name, one] of Object.entries(INJECTED_TEXTS)) {
+      for (const prefix of prefixes)
+        if (name !== prefix)
+          expect({
+            name,
+            typed: one.text.includes(INJECTED_TEXTS[prefix].text),
+          }).toEqual({ name, typed: false });
+      if (!own.includes(name)) expect(one.text).not.toMatch(/^\[/u);
+    }
   });
 
   it("says a held card by its state's rules, never of a gate", () => {

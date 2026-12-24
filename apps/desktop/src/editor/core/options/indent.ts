@@ -7,7 +7,7 @@
 
 import type { CommandContext } from "../context";
 import { defineOption } from "../registry";
-import { vcolOf } from "../text";
+import { cellsAt, vcolOf } from "../text";
 
 export const tabstop = defineOption<number>({
   setting: "editor.tab_width",
@@ -32,5 +32,7 @@ export function tabAt(
 ): string {
   if (!ctx.option(expandtab)) return "\t";
   const width = ctx.option(shiftwidth);
-  return " ".repeat(width - (vcolOf(line, at, ctx.option(tabstop)) % width));
+  return " ".repeat(
+    cellsAt("\t", vcolOf(line, at, ctx.option(tabstop)), width),
+  );
 }

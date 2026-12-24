@@ -2,14 +2,32 @@ import { describe, expect, it } from "vitest";
 import { ConfigError } from "./configError.js";
 import { configDocument, interpretConfig } from "./config.js";
 import {
-  parseProjectWorkflows,
   primaryEntryPoint,
   readWorkflow,
   workflowBreach,
   workflowEntries,
-  workflowSteps,
 } from "./projectWorkflow.js";
+import {
+  workflowSteps,
+  type ProjectWorkflows,
+  WORKFLOWS,
+} from "./configTables/workflows.js";
+import { readValue } from "./configTables/fileValues.js";
 import { spelled } from "./tomlPath.js";
+
+/** The workflows as the settings read them; the refusal's place and words. */
+function parse(value: unknown): ProjectWorkflows {
+  try {
+    return readValue(WORKFLOWS, value, []) as ProjectWorkflows;
+  } catch (error: unknown) {
+    if (!(error instanceof ConfigError)) throw error;
+    const { path = [], hint } = error.diagnostic;
+    throw new Error(
+      hint === undefined ? spelled(path) : `${spelled(path)}: ${hint}`,
+      { cause: error },
+    );
+  }
+}
 
 const definition = {
   "acme/7": [
@@ -42,9 +60,7 @@ const definition = {
     },
   ],
 };
-const workflows = parseProjectWorkflows(definition, (path) => {
-  throw new Error(spelled(path));
-});
+const workflows = parse(definition);
 const states = workflows["acme/7"]!;
 
 describe("Project workflow snapshots", () => {
@@ -121,10 +137,6 @@ describe("Project workflow snapshots", () => {
 });
 
 describe("an Issue's assignment, as a workflow's conditions say it", () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path) => {
-      throw new Error(spelled(path));
-    });
   const open = { fact: "issue.state", equals: "open" };
   const theirs = {
     name: "担当が他の人",
@@ -260,12 +272,6 @@ describe("an Issue's assignment, as a workflow's conditions say it", () => {
 });
 
 describe("a state's mute: the observed events not said while the task is in it", () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(
-        `${spelled(path)}${hint === undefined ? "" : `: ${hint}`}`,
-      );
-    });
   const theirs = (mute: unknown) => ({
     "acme/7": [
       {
@@ -331,10 +337,6 @@ describe("a state's mute: the observed events not said while the task is in it",
 });
 
 describe("the primary entry point", () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path) => {
-      throw new Error(spelled(path));
-    });
   const [closed, author, reader] = definition["acme/7"];
   const { primary_entry_point: _primary, ...plainReader } = reader!;
 
@@ -409,12 +411,6 @@ describe("the primary entry point", () => {
 });
 
 describe('approval = "<step>" on a state', () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(
-        hint === undefined ? spelled(path) : `${spelled(path)}: ${hint}`,
-      );
-    });
   const [closed, author, reader] = definition["acme/7"];
   const merge = {
     name: "merge",
@@ -553,12 +549,6 @@ describe('approval = "<step>" on a state', () => {
 });
 
 describe('the fact approved: { fact = "approved", contains = "<step>" }', () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(
-        hint === undefined ? spelled(path) : `${spelled(path)}: ${hint}`,
-      );
-    });
   const [closed, , reader] = definition["acme/7"];
   // Two states in one lane: the team's lanes cannot be changed.
   const confirm = {
@@ -782,32 +772,27 @@ describe('done on a state: "confirm", "self" or "auto"', () => {
 });
 
 describe("the fact cards.all_closed", () => {
-  const states = parseProjectWorkflows(
-    {
-      "acme/7": [
-        {
-          name: "over",
-          done: "auto",
-          when: [
-            { fact: "issue.state", equals: "closed" },
-            { fact: "cards.all_closed", equals: true },
-          ],
-        },
-        {
-          name: "closed, pull request open",
-          work: "paused",
-          when: [
-            { fact: "issue.state", equals: "closed" },
-            { fact: "cards.all_closed", equals: false },
-          ],
-        },
-        definition["acme/7"][2],
-      ],
-    },
-    (path) => {
-      throw new Error(spelled(path));
-    },
-  )["acme/7"]!;
+  const states = parse({
+    "acme/7": [
+      {
+        name: "over",
+        done: "auto",
+        when: [
+          { fact: "issue.state", equals: "closed" },
+          { fact: "cards.all_closed", equals: true },
+        ],
+      },
+      {
+        name: "closed, pull request open",
+        work: "paused",
+        when: [
+          { fact: "issue.state", equals: "closed" },
+          { fact: "cards.all_closed", equals: false },
+        ],
+      },
+      definition["acme/7"][2],
+    ],
+  })["acme/7"]!;
 
   it("is a boolean fact: true matches the closing state, false the other, unread leaves the reading unread", () => {
     const closed = { "issue.state": "closed" } as const;
@@ -825,21 +810,16 @@ describe("the fact cards.all_closed", () => {
 
   it("takes only a boolean", () => {
     expect(() =>
-      parseProjectWorkflows(
-        {
-          "acme/7": [
-            {
-              name: "over",
-              done: "auto",
-              when: [{ fact: "cards.all_closed", equals: "yes" }],
-            },
-            definition["acme/7"][2],
-          ],
-        },
-        (path) => {
-          throw new Error(spelled(path));
-        },
-      ),
+      parse({
+        "acme/7": [
+          {
+            name: "over",
+            done: "auto",
+            when: [{ fact: "cards.all_closed", equals: "yes" }],
+          },
+          definition["acme/7"][2],
+        ],
+      }),
     ).toThrow('"acme/7"[0].when[0]');
   });
 });
@@ -877,10 +857,6 @@ describe("default_workflow: the workflow of a task on no Project with one", () =
 });
 
 describe("a state marked drop", () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path) => {
-      throw new Error(spelled(path));
-    });
   const [closed, author, reader] = definition["acme/7"];
   const dropping = {
     name: "着手前・担当外",
@@ -939,12 +915,6 @@ describe("a state marked drop", () => {
 });
 
 describe("guarded moves: workflowBreach", () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path, hint) => {
-      throw new Error(
-        hint === undefined ? spelled(path) : `${spelled(path)}: ${hint}`,
-      );
-    });
   const [closed, , reader] = definition["acme/7"];
   const lane = (name: string) => [
     { fact: "issue.state", equals: "open" },

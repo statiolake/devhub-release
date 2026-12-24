@@ -23,6 +23,11 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 const W = "11111111-1111-4111-8111-111111111111";
+const CONTAINER_TERMINAL = {
+	docker: "docker",
+	containerId: "c1",
+	mark: "m1",
+};
 const SHELL = { command: [], keep: false };
 
 function setup(
@@ -87,7 +92,8 @@ function setup(
 							"sh",
 						],
 						env: {},
-						title: "container c1",
+						name: "container c1",
+						terminal: CONTAINER_TERMINAL,
 					}),
 			}),
 			...more,
@@ -347,7 +353,7 @@ describe("a Workspace's terminal laid out by DevHub", () => {
 			},
 			// The PTY's own folder is the machine's: the Workspace's.
 			root: "/work/alpha",
-			context: "container",
+			context: CONTAINER_TERMINAL,
 			title: "container c1",
 		});
 		// Its context is the container: "the same" and a split from it go there.
@@ -956,7 +962,7 @@ describe("terminals whose programs were not seen to end", () => {
 		});
 		expect(spec(moved).command).toBeUndefined();
 		expect(spec(inside)).toMatchObject({
-			context: "container",
+			context: CONTAINER_TERMINAL,
 			command: { file: "docker" },
 		});
 		expect(after.told).toEqual([expect.stringContaining("新しいシェル")]);

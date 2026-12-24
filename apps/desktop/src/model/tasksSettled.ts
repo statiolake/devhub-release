@@ -4,7 +4,7 @@
  * thing standing on a task.
  */
 
-import { type TaskId } from "./orchestrationIds.js";
+import type { TaskId } from "./orchestrationIds.js";
 import { escalationRef } from "./raised.js";
 import { parseSubject } from "./subject.js";
 import {
@@ -27,6 +27,7 @@ import {
   troubleOpen,
   troubleTaskTitle,
   type Trouble,
+  troubleTask,
 } from "./troubles.js";
 
 /**
@@ -103,14 +104,14 @@ export function separated(
     { title: troubleTaskTitle(one), tracking: true },
     now,
   );
-  const about = one.about ?? (one.taskId === 0 ? undefined : one.taskId);
+  const about = troubleTask(one);
   return {
     file: made.file,
     trouble: {
       ...one,
       blocking: false,
       taskId: made.id,
-      ...(about === undefined ? {} : { about }),
+      ...(about === 0 ? {} : { about }),
     },
   };
 }
@@ -127,7 +128,7 @@ export function separated(
 function withTroubleLeft(
   file: TasksFile,
   one: Trouble,
-  ids: ReadonlySet<number>,
+  ids: ReadonlySet<TaskId>,
   now: number,
 ): TasksFile {
   const over = { ...one, handled: { at: now, how: "over" as const } };
@@ -145,7 +146,7 @@ function withTroubleLeft(
       ? file
       : withTrouble(file, onTasks(one, left, resting) ?? over);
   }
-  if (!ids.has(one.taskId)) return file;
+  if (one.taskId === 0 || !ids.has(one.taskId)) return file;
   if (one.origin === "devhub") return withTrouble(file, over);
   const apart = separated(file, one, now);
   return withTrouble(apart.file, {

@@ -3,6 +3,8 @@ import { TEXT_RULE } from "../../../model/tellArguments.js";
 import {
 	DEFAULT_AGENT_WAIT_SECONDS,
 	VERB_CARDS,
+	helpEntriesOf,
+	type CardedVerb,
 } from "../../../model/verbCards.js";
 import {
 	TELL_USAGE,
@@ -465,9 +467,9 @@ describe("devhub --tell's arguments", () => {
 					.exec(named!)?.[1]
 					?.split(/、| か /u),
 			}).toEqual({ noun, named: [...new Set(following)] });
-			for (const { help } of under)
-				if (!("in" in help))
-					for (const { synopsis } of help)
+			for (const verb of Object.keys(VERB_CARDS) as CardedVerb[])
+				if (VERB_CARDS[verb].spelled.startsWith(`${noun} `))
+					for (const { synopsis } of helpEntriesOf(verb))
 						expect(forms).toContain(`  ${synopsis.split("\n")[0]!}`);
 		}
 	});

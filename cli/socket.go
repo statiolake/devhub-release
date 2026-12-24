@@ -37,7 +37,6 @@ type Request struct {
 	Cwd            string    `json:"cwd,omitempty"`
 	Home           string    `json:"home,omitempty"`
 	Origin         string    `json:"origin,omitempty"`
-	Context        string    `json:"context,omitempty"`
 	Tty            string    `json:"tty,omitempty"` // tell, open, activate: the controlling terminal (Caller.Tty)
 	Position       *Position `json:"position,omitempty"`
 	WaitMarkerPath string    `json:"waitMarkerPath,omitempty"`

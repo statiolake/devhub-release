@@ -8,16 +8,19 @@ import type { TellMemory } from "./memory.js";
 
 type Ports = Pick<TellPorts, "workspaces" | "drawn">;
 
-/** Every Agent DevHub has, by id, as it is now. */
-export function liveAgents(
+/** Every Agent DevHub has open. */
+export function openAgents(
 	ports: Pick<TellPorts, "workspaces">,
-): Map<string, Agent> {
-	return new Map(
-		ports
-			.workspaces()
-			.flatMap((workspace) => workspace.agents)
-			.map((agent) => [agent.id, agent]),
-	);
+): readonly Agent[] {
+	return ports.workspaces().flatMap((workspace) => workspace.agents);
+}
+
+/** The one of them with this id. */
+export function openAgent(
+	ports: Pick<TellPorts, "workspaces">,
+	id: string | undefined,
+): Agent | undefined {
+	return openAgents(ports).find((agent) => agent.id === id);
 }
 
 export function observe(
@@ -26,7 +29,7 @@ export function observe(
 	memory: TellMemory,
 ): void {
 	memory.observe(
-		[...liveAgents(ports).values()].map((agent) => ({
+		openAgents(ports).map((agent) => ({
 			id: agent.id,
 			status: ports.drawn(agent).status,
 			activity: agent.reading.activity,

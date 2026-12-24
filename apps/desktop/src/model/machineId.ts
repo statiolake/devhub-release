@@ -41,7 +41,11 @@ export function machineIdOf(place: OnMachine): MachineId {
   return place.kind === "local" ? THIS_MACHINE : machineOfHost(place.host);
 }
 
-/** Whether `raw`, from outside, names a machine. */
+/**
+ * Whether `raw`, from outside, names a machine: the spelling of an id, no more.
+ * What `ssh` may be given is checked where a place is made of it (`sshHost`),
+ * so an id kept by a file of before that check is read, and refused there.
+ */
 export function isMachineId(raw: unknown): raw is MachineId {
   return (
     raw === THIS_MACHINE || (typeof raw === "string" && /^ssh:\S+$/u.test(raw))

@@ -6,8 +6,7 @@
  */
 
 import type { CodeColor } from "../palette.js";
-import { editorRoles } from "./editorRoles.js";
-import { tokenColorFor } from "./monacoTheme.js";
+import { editorRoles, scopeColour } from "./editorRoles.js";
 import type { Theme } from "./theme.js";
 
 /** The TextMate scope each syntax colour is the colour of. */
@@ -27,12 +26,12 @@ const SCOPES = {
 } as const;
 
 export function codeColors(theme: Theme): Record<CodeColor, string> {
-  const { colors, tokenColors } = editorRoles(theme);
+  const roles = editorRoles(theme);
+  const { colors } = roles;
   const syntax = Object.fromEntries(
     Object.entries(SCOPES).map(([name, scope]) => [
       name,
-      tokenColorFor(tokenColors, scope)?.foreground ??
-        colors["editor.foreground"],
+      scopeColour(roles, scope),
     ]),
   ) as Record<keyof typeof SCOPES, string>;
   return {

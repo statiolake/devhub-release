@@ -1,3 +1,9 @@
+import { ANSI_COLOURS } from "../themes/color.js";
+import {
+  formatThemeSelection,
+  parseThemeSelection,
+} from "../themes/selection.js";
+import { firstTwice } from "../twice.js";
 import { isHexColor } from "../themes/color.js";
 import { completeTheme, type Theme } from "../themes/theme.js";
 import {
@@ -16,11 +22,9 @@ const COLOR = {
   rule: (value: string) => (isHexColor(value.trim()) ? undefined : NOT_TAKEN),
 } as const;
 
-const PALETTE_SIZE = 16;
-
 /** Why `palette`, a list, is not sixteen colours: which of them is not one. */
 function paletteRefusal(palette: readonly unknown[]): ValueRefusal | undefined {
-  if (palette.length !== PALETTE_SIZE) return NOT_TAKEN;
+  if (palette.length !== ANSI_COLOURS) return NOT_TAKEN;
   const at = palette.findIndex(
     (one) => typeof one !== "string" || !isHexColor(one.trim()),
   );
@@ -38,11 +42,12 @@ export const THEMES = {
   docs: "docs/themes.md",
   // A name `appearance.theme` could not spell.
   named: (name: string) =>
-    name.trim() === "" ||
-    name.includes(",") ||
-    /^\s*(light|dark)\s*:/iu.test(name)
-      ? NOT_TAKEN
-      : undefined,
+    [name, formatThemeSelection({ light: name, dark: "x" })].every((text) => {
+      const read = parseThemeSelection(text);
+      return "light" in read && read.light === name;
+    })
+      ? undefined
+      : NOT_TAKEN,
   each: {
     keys: {
       background: setting(
@@ -105,7 +110,7 @@ export const THEMES = {
             },
           rule: paletteRefusal,
           kept: (palette) => palette.map((color) => color.trim()),
-          typeNote: `（"#rrggbb" を ${String(PALETTE_SIZE)} 個）`,
+          typeNote: `（"#rrggbb" を ${String(ANSI_COLOURS)} 個）`,
           means: "ANSI の 0-15 番の色。",
           // prettier-ignore
           example: ["#45475a","#f38ba8","#a6e3a1","#f9e2af","#89b4fa","#f5c2e7","#94e2d5","#bac2de","#585b70","#f38ba8","#a6e3a1","#f9e2af","#89b4fa","#f5c2e7","#94e2d5","#a6adc8"],
@@ -146,9 +151,8 @@ export function themeTables(
 export function themeTwice(
   themes: readonly CustomThemeConfig[],
 ): string | undefined {
-  return themes.find(
-    ({ name }, index) => themes.findIndex((one) => one.name === name) !== index,
-  )?.name;
+  const twice = firstTwice(themes, ({ name }) => name);
+  return twice === undefined ? undefined : themes[twice.at]!.name;
 }
 
 /** The file's own themes, with what each leaves out filled in. */

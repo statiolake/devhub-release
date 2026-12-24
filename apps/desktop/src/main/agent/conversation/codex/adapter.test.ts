@@ -20,6 +20,7 @@ import {
 	played,
 	ready,
 } from "./adapter.testKit.js";
+import type { WorkspaceWrite } from "./modes.js";
 import { BARE_INSTRUCTIONS } from "../bare.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import { applyEvent } from "../../../../model/transcriptFold.js";
@@ -188,14 +189,6 @@ describe("the handshake", () => {
 		expect(
 			harness.written.map((line) => JSON.parse(line).method),
 		).not.toContain("thread/start");
-		expect(() =>
-			harness.command({
-				kind: "send",
-				text: "hi",
-				images: [],
-				origin: "person",
-			}),
-		).toThrow(/broken/);
 	});
 
 	it("goes on to the thread when the account cannot be read, and says so", () => {
@@ -684,6 +677,69 @@ describe("a turn", () => {
 				approvalsReviewer: "auto_review",
 				sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
 			},
+		});
+	});
+
+	it("keeps what the person's configuration gives a workspace-write sandbox when Auto is selected", () => {
+		const auto = (sandbox: object, workspace?: WorkspaceWrite) => {
+			const harness = new Harness({ ...OPTIONS, workspace: () => workspace });
+			harness.start();
+			for (const line of fixture("handshake.handwritten.ndjson")) {
+				const said = JSON.parse(line) as { id?: number; result?: object };
+				harness.receive(
+					said.id === 2
+						? { ...said, result: { ...said.result, sandbox } }
+						: said,
+				);
+			}
+			harness.configure("mode", "read-only");
+			harness.configure("mode", "auto");
+			const { choices } = harness.transcript.session.mode;
+			harness.command({
+				kind: "send",
+				text: "go",
+				images: [],
+				origin: "person",
+			});
+			const { params } = harness.lastWrite() as {
+				params: { sandboxPolicy: unknown };
+			};
+			return {
+				policy: params.sandboxPolicy,
+				said: choices.flatMap(({ id, detail }) =>
+					detail === undefined ? [] : [`${id}: ${detail}`],
+				),
+			};
+		};
+		const own = {
+			type: "workspaceWrite",
+			writableRoots: ["/srv/shared"],
+			networkAccess: true,
+			excludeTmpdirEnvVar: false,
+			excludeSlashTmp: true,
+		};
+		// The thread opened on it says it; one opened on another does not, and
+		// has what was read as Codex was started.
+		expect(auto(own)).toEqual({ policy: own, said: [] });
+		const readOnly = { type: "readOnly", networkAccess: false };
+		expect(
+			auto(readOnly, {
+				roots: ["/srv/shared"],
+				network: true,
+				withoutTmpdir: false,
+				withoutSlashTmp: true,
+			}),
+		).toEqual({ policy: own, said: [] });
+		// Neither: the turn runs without, and the choice says so.
+		expect(auto(readOnly)).toEqual({
+			policy: {
+				type: "workspaceWrite",
+				writableRoots: [],
+				networkAccess: false,
+				excludeTmpdirEnvVar: false,
+				excludeSlashTmp: false,
+			},
+			said: [expect.stringMatching(/^auto: .*使われません/u)],
 		});
 	});
 
@@ -1327,6 +1383,36 @@ describe("a turn the plan's usage limit stopped", () => {
 			outcome: "failed",
 			stopped: { kind: "limit", resetsAt: undefined },
 		});
+	});
+
+	it("is no limit of the plan's on an API key, of which Codex says the same when it is out of quota", () => {
+		const ends = (account: object) => {
+			const harness = new Harness();
+			harness.start();
+			const [initialized, , ...thread] = fixture(
+				"handshake.handwritten.ndjson",
+			);
+			harness.receive(initialized!);
+			harness.receive({
+				id: 1,
+				result: { account, requiresOpenaiAuth: true },
+			});
+			for (const line of thread) harness.receive(line);
+			harness.command({
+				kind: "send",
+				text: "go",
+				images: [],
+				origin: "person",
+			});
+			for (const line of fixture("turn.handwritten.ndjson").slice(0, 4))
+				harness.receive(line);
+			harness.receive(failed("usageLimitExceeded"));
+			return lastEnd(harness);
+		};
+		expect(ends({ type: "apiKey" })).toMatchObject({ stopped: undefined });
+		expect(
+			ends({ type: "chatgpt", email: null, planType: "plus" }),
+		).toMatchObject({ stopped: { kind: "limit" } });
 	});
 
 	it("is not a turn that failed for another reason", () => {

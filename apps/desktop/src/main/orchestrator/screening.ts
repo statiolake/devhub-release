@@ -4,13 +4,18 @@
  * the person.
  */
 
+import { pullKeysOf } from "../../model/cardTree.js";
 import { raiserOf } from "../../model/screening.js";
 import { readRaised, escalationRef } from "../../model/raised.js";
-import type { TaskId, EscalationId } from "../../model/orchestrationIds.js";
-import { gitHubUrlKey } from "../../model/github.js";
+import {
+	taskMark,
+	type TaskId,
+	type EscalationId,
+} from "../../model/orchestrationIds.js";
 import { returnedWords } from "./memberMessages.js";
 import { reasonOf } from "../../model/failure.js";
-import { pendingSteps, workflowSteps } from "../../model/projectWorkflow.js";
+import { pendingSteps } from "../../model/projectWorkflow.js";
+import { workflowSteps } from "../../model/configTables/workflows.js";
 import { escalationState, type Escalation } from "../../model/escalations.js";
 import type { Task } from "../../model/tasks.js";
 import {
@@ -126,7 +131,7 @@ export class ScreeningRounds {
 		});
 		if (!sent) return;
 		this.ports.host.log(
-			`[screen] ${escalationRef(one.id)} (%${String(task.id)}) given to the leader's screening turn`,
+			`[screen] ${escalationRef(one.id)} (${taskMark(task.id)}) given to the leader's screening turn`,
 		);
 	}
 
@@ -141,25 +146,13 @@ export class ScreeningRounds {
 	 */
 	#concerns(one: Escalation): readonly string[] {
 		const task = this.ports.store.task(one.taskId);
-		const pulls =
-			task === undefined
-				? []
-				: [
-						...this.ports.cards.cardsOf(task).tree.prs,
-						...task.pulls.flatMap((link) => gitHubUrlKey(link) ?? []),
-					];
-		const ownPulls = [
-			...new Set(
-				pulls.flatMap((key) => /\/pull\/(\d+)$/u.exec(key)?.[1] ?? []),
-			),
-		];
 		return [
 			...(one.checks ?? []),
 			...screeningConcerns({
 				title: one.title,
 				body: one.question.markdown,
 				links: one.links,
-				ownPulls,
+				ownPulls: task === undefined ? [] : pullKeysOf(task),
 			}),
 		];
 	}
@@ -178,11 +171,7 @@ export class ScreeningRounds {
 				: [
 						cardFactsLine(taskId, {
 							issue: controllingIssue(task),
-							pulls: [
-								...new Set(
-									task.pulls.flatMap((link) => gitHubUrlKey(link) ?? []),
-								),
-							],
+							pulls: pullKeysOf(task),
 						}),
 					]),
 		];
@@ -246,7 +235,7 @@ export class ScreeningRounds {
 				this.#concerns(one),
 			);
 			this.ports.host.log(
-				`[screener] ${escalationRef(one.id)} (%${String(one.taskId)}) given to the screener`,
+				`[screener] ${escalationRef(one.id)} (${taskMark(one.taskId)}) given to the screener`,
 			);
 			void this.ports.host
 				.screener(prompt)
@@ -329,7 +318,7 @@ export class ScreeningRounds {
 			store.setScreener(id, { at, verdict: "failed", reason: reply.reason });
 			if (leaders) store.release(id, SCREENER_BY, SCREENER_FAILED_NOTE, at);
 			this.ports.host.log(
-				`[screener] ${escalationRef(id)} (%${String(one.taskId)}): failed, ${leaders ? "the leader's own, to the board" : "to the leader's screening"}: ${reply.reason.message}`,
+				`[screener] ${escalationRef(id)} (${taskMark(one.taskId)}): failed, ${leaders ? "the leader's own, to the board" : "to the leader's screening"}: ${reply.reason.message}`,
 			);
 			return;
 		}
@@ -367,7 +356,7 @@ export class ScreeningRounds {
 				break;
 		}
 		this.ports.host.log(
-			`[screener] ${escalationRef(id)} (%${String(one.taskId)}): ${verdict}: ${reason}`,
+			`[screener] ${escalationRef(id)} (${taskMark(one.taskId)}): ${verdict}: ${reason}`,
 		);
 	}
 

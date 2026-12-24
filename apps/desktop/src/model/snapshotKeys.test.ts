@@ -21,6 +21,7 @@ import {
   movedKeysNotice,
   droppedHeldAgents,
   droppedHeldNotice,
+  snapshotKeysOf,
   snapshotSecretsToSweep,
   unreadKeyNotice,
   snapshotSecretName,
@@ -440,7 +441,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
       `devhub://local/agent-${gone}.anthropic_api_key`,
     ];
     expect(
-      snapshotSecretsToSweep(names, state, [
+      snapshotSecretsToSweep(names, snapshotKeysOf(state), [
         `devhub://local/agent-${gone}.anthropic_api_key`,
       ]),
     ).toEqual({

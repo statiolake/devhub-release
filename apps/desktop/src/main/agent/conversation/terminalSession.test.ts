@@ -17,11 +17,8 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-	terminalSession,
-	parsePaneRecords,
-	codexPaneThread,
-} from "./terminalSession.js";
+import { terminalSession, parsePaneRecords } from "./terminalSession.js";
+import { codexPaneThread } from "./codex/rollout.js";
 import { fakeRuntime, CLAUDE, drawnAs, CODEX } from "./sessions.testKit.js";
 import { SessionNotResumable } from "./failures.js";
 import { Refusal } from "../../../model/refusal.js";
@@ -251,7 +248,7 @@ ${options.zombie === true ? `exec perl -e 'fork or exit 0; sleep 30'` : "exec sl
 			await drawnAs(terminalSession(fakeRuntime(dir), CLAUDE, running)),
 		).toMatchObject({
 			code: "sessions_unreadable",
-			detail: expect.stringMatching(/に sessionId がありません$/) as string,
+			detail: expect.stringMatching(/sessionId がありません$/) as string,
 		});
 	});
 

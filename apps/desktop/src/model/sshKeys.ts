@@ -33,7 +33,12 @@ const named = (key: keyof SshKeyEntry) => `\`${key}\``;
 /** What an entry takes, as its refusal says it. */
 export const SSH_KEYS_RULE = `\`[[ssh.keys]]\` の各項目は ${named("key")}（秘密鍵の参照）か ${named("file")}（鍵のファイルの絶対パスか ~/ のパス）のどちらか一方と、要るなら ${named("passphrase")}（パスフレーズの参照）を書きます。${named("hosts")} は ${named("key")} の鍵だけに書け、ホスト名（build.example.com）を 1 つ以上並べます。`;
 
-/** A host name as `hosts` takes one: no spaces, no pattern, no user or port. */
+/**
+ * A host name as `hosts` takes one: no spaces, no pattern, no user or port.
+ * It is the name ssh keeps the host's key under, which is not what `ssh` is
+ * given to reach it (`sshHost`: an alias, a user, a port), nor what its
+ * password prompt says (`sshLogin.ts`): three names, each with its own shape.
+ */
 const HOST = /^[A-Za-z0-9._:\-[\]]+$/u;
 
 /**

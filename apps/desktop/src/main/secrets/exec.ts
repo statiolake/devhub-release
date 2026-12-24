@@ -140,7 +140,10 @@ export async function execWithSecrets(
 	const { command, directory, given } = programWords(ask, ports.runtime.names);
 	const log = (outcome: Outcome, detail: string) => {
 		credentials.record({
-			agentId: ask.agentId ?? "（エージェントでないターミナル）",
+			by:
+				ask.agentId === undefined
+					? { kind: "terminal" }
+					: { kind: "agent", agentId: ask.agentId },
 			road: "cli",
 			action: "secrets-exec",
 			url: directory,

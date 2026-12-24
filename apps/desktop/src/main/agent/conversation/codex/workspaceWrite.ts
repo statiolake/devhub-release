@@ -6,107 +6,91 @@
  * line's), and only Codex says what they come to.
  */
 
-import { programWhy } from "../../../../model/programSaid.js";
 import { Refusal } from "../../../../model/refusal.js";
 import type { Runtime } from "../../../runtime/runtime.js";
 import type { SessionProfile } from "../sessionReading.js";
-import { askAppServer } from "./askAppServer.js";
-import { decodeLine } from "./decode.js";
-import { codexInitialize } from "./initialize.js";
+import { askAppServer, granted } from "./askAppServer.js";
 import {
+	NOTHING_MORE,
 	WORKSPACE_PROFILE,
 	workspaceProfile,
 	type WorkspaceWrite,
 } from "./modes.js";
 import { Reader } from "./reader.js";
 
-const NOTHING_MORE: WorkspaceWrite = {
-	roots: [],
-	network: false,
-	withoutSlashTmp: false,
-	withoutTmpdir: false,
-};
-
-const WHAT = "Codex のサンドボックスの設定を読めませんでした";
-
 /**
- * It, in `folder`; undefined: this Codex has no permission profiles a turn
- * can name (before 0.134). `trusted`: the project the start tells Codex is
- * trusted, whose configuration counts then; before the person's answer, none.
+ * It, in `folder`. `trusted`: the project the start tells Codex is trusted,
+ * whose configuration counts then; before the person's answer, none. Asked
+ * of a Codex of its own, whose answer is kept nowhere: it holds the whole
+ * configuration, an MCP server's keys too, and what the Agent's own Codex
+ * says is in its journal.
  */
 export async function codexWorkspaceWrite(
 	runtime: Runtime,
 	profile: SessionProfile,
 	folder: string,
 	trusted?: string,
-): Promise<WorkspaceWrite | undefined> {
-	const answer = await askAppServer(runtime, profile, {
-		requests: [
-			{ id: 1, method: "initialize", params: codexInitialize("0", true) },
-			{ method: "initialized" },
-			{
-				id: 2,
-				method: "config/read",
-				params: { cwd: folder, includeLayers: false },
-			},
-			{ id: 3, method: "permissionProfile/list", params: { cwd: folder } },
-		],
-		answers: [2, 3],
-		args: [
-			...workspaceProfile([], NOTHING_MORE),
-			...(trusted === undefined
-				? []
-				: [
-						"-c",
-						`projects={${JSON.stringify(trusted)}={trust_level="trusted"}}`,
-					]),
-		],
-		what: WHAT,
-		tooLong: "codex's configuration was longer than expected",
+): Promise<WorkspaceWrite> {
+	const [config] = await askAppServer(runtime, profile, {
+		...ASKED,
+		questions: [configRead(folder)],
+		args: trusting(trusted),
 	});
-	return workspaceWriteOf(
-		answer.stdout.toString("utf8"),
-		answer.stderr.toString("utf8"),
-	);
+	return configured(granted(config!));
 }
 
-/** app-server's lines, as that. Exported for its tests. */
-export function workspaceWriteOf(
-	stdout: string,
-	stderr: string,
-): WorkspaceWrite | undefined {
+/** The same, of a Codex to be started on `WORKSPACE_PROFILE`; undefined: it has no permission profiles a turn can name (before 0.134). */
+export async function codexProfileWorkspace(
+	runtime: Runtime,
+	profile: SessionProfile,
+	folder: string,
+	trusted?: string,
+): Promise<WorkspaceWrite | undefined> {
+	const [config, listed] = await askAppServer(runtime, profile, {
+		...ASKED,
+		profiles: true,
+		questions: [
+			configRead(folder),
+			{ method: "permissionProfile/list", params: { cwd: folder } },
+		],
+		args: [...workspaceProfile([], NOTHING_MORE), ...trusting(trusted)],
+	});
+	// It does not know the request.
+	if ("refusal" in listed!) return undefined;
 	const reader = new Reader(undefined);
-	const answers = new Map<unknown, unknown>();
-	for (const line of stdout.split("\n")) {
-		if (line.trim() === "") continue;
-		const message = decodeLine(reader, line);
-		if (message.kind === "response") answers.set(message.id, message.result);
-		if (message.kind !== "error") continue;
-		// An app-server without the method.
-		if (message.id === 3) return undefined;
-		throw new Refusal(`${WHAT}: ${message.message} (${String(message.code)})`);
-	}
-	if (!answers.has(2) || !answers.has(3)) {
-		const said = programWhy(stderr);
-		throw new Refusal(
-			`${WHAT}: codex app-server が答えずに終了しました${said ? `: ${said}` : "。"}`,
-		);
-	}
-	const listed = reader.fields(answers.get(3), "permissionProfile/list");
 	const profiles = reader.array(
-		listed,
+		reader.fields(listed!.result, "permissionProfile/list"),
 		"data",
 		"permissionProfile/list",
 		(one) => reader.fields(one, "permissionProfile/list.data"),
 	);
-	if (
-		!profiles.some(
-			(one) => one["id"] === WORKSPACE_PROFILE && one["allowed"] !== false,
-		)
+	return profiles.some(
+		(one) => one["id"] === WORKSPACE_PROFILE && one["allowed"] !== false,
 	)
-		return undefined;
+		? configured(granted(config!))
+		: undefined;
+}
+
+const ASKED = {
+	what: "Codex のサンドボックスの設定を読めませんでした",
+	failure: Refusal,
+	tooLong: "codex's configuration was longer than expected",
+};
+
+const configRead = (folder: string) => ({
+	method: "config/read",
+	params: { cwd: folder, includeLayers: false },
+});
+
+const trusting = (project: string | undefined): readonly string[] =>
+	project === undefined
+		? []
+		: ["-c", `projects={${JSON.stringify(project)}={trust_level="trusted"}}`];
+
+function configured(result: unknown): WorkspaceWrite {
+	const reader = new Reader(undefined);
 	const config = reader.fields(
-		reader.fields(answers.get(2), "config/read")["config"],
+		reader.fields(result, "config/read")["config"],
 		"config/read.config",
 	);
 	const own = config["sandbox_workspace_write"];

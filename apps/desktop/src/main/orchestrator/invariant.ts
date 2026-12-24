@@ -23,13 +23,14 @@
  * brought to the leader (`LeaderLines.noticeUntrackedIssues`).
  */
 
+import { shortId } from "../../model/idNames.js";
+import type { AgentId, WorkspaceId } from "../../model/ids.js";
 import { type CardsReading } from "./taskCards.js";
 import { type Task } from "../../model/tasks.js";
 import { placementWords } from "../../model/projectWorkflow.js";
 import { type Plan, taskRef } from "../../model/plan.js";
-import type { RowKind } from "../../model/condition.js";
+import { cardMarks, marksOfCard, type RowKind } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
-import type { WorkspaceId } from "../../model/ids.js";
 import type { TaskId } from "../../model/orchestrationIds.js";
 import {
 	linkNamesItem,
@@ -48,7 +49,6 @@ import {
 import { injected } from "../../model/injectedTexts.js";
 import type { Finding, NotRead } from "../../model/row.js";
 import { subjectKey, taskSubject } from "../../model/subject.js";
-import { shortId } from "./eventWords.js";
 import type { StateEvent } from "./events.js";
 
 /**
@@ -115,7 +115,7 @@ export interface InvariantInput {
 	/** The plan's subjects (`PlanReview.readPlan`). */
 	readonly planNeeds: readonly StateEvent[];
 	/** The agents a start in flight holds, each with its task (`Members.startingAgents`): its task's already. */
-	readonly starting: ReadonlyMap<string, number | undefined>;
+	readonly starting: ReadonlyMap<AgentId, TaskId | undefined>;
 	/** Whether an agent of task `id` is at work, or a member's run on it. */
 	readonly working: (id: TaskId) => boolean;
 	/** Whether task `id` is being put into a workflow state now (`WorkflowMoves.entering`). */
@@ -196,8 +196,7 @@ export interface TaskObservations {
 
 /**
  * What of a task's member rows could not be read: those of `kind` (any,
- * absent) about `card` (any, absent) — a row's marks name its card first
- * (`key`, `key@…`, `key …`).
+ * absent) about `card` (any, absent; `marksOfCard`).
  */
 interface ReadGap {
 	readonly kind?: RowKind;
@@ -210,16 +209,13 @@ function gapsNotRead(gaps: readonly ReadGap[]): NotRead {
 		gaps.some(
 			(gap) =>
 				(gap.kind === undefined || gap.kind === row.kind) &&
-				(gap.card === undefined ||
-					row.marks === gap.card ||
-					row.marks.startsWith(`${gap.card}@`) ||
-					row.marks.startsWith(`${gap.card} `)),
+				(gap.card === undefined || marksOfCard(row.marks, gap.card)),
 		);
 }
 
 export interface InvariantReading {
 	readonly needsAction: readonly StateEvent[];
-	readonly agents: ReadonlyMap<string, AgentInTasks>;
+	readonly agents: ReadonlyMap<AgentId, AgentInTasks>;
 	/** Every item read, by its URL key. */
 	readonly items: ReadonlyMap<string, ItemInTasks>;
 	/** Each open task's rule-kind conditions, when it needs the leader. */
@@ -287,12 +283,12 @@ export function factsRead(
 export function readInvariant(input: InvariantInput): InvariantReading {
 	const { items, agents, tasks, pullOf } = input;
 	const needsAction: StateEvent[] = [];
-	const agentsInTasks = new Map<string, AgentInTasks>();
+	const agentsInTasks = new Map<AgentId, AgentInTasks>();
 	const itemsInTasks = new Map<string, ItemInTasks>();
 	const leader = new Map<TaskId, LeaderCondition>();
 	const observations = new Map<TaskId, TaskObservations>();
 	const byKey = itemsByKey(items);
-	const agentById = new Map<string, Agent>(agents.map((one) => [one.id, one]));
+	const agentById = new Map<AgentId, Agent>(agents.map((one) => [one.id, one]));
 	/** Its agents, by id, open or not: those its records name, and those a start of it holds. */
 	const agentsOf = (task: Task) => [
 		...task.agents.map((one) => one.agentId),
@@ -383,7 +379,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "ci_failing",
-				marks: `${one.key}@${head ?? "?"}`,
+				marks: cardMarks(one.key, { at: head ?? "?" }),
 				text: injected("event_ci_failing", {
 					PR: head === undefined ? ref : `${ref} (head ${head.slice(0, 7)})`,
 					URL: ref,
@@ -398,7 +394,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "review_comments",
-				marks: one.key,
+				marks: cardMarks(one.key),
 				count: awaiting,
 				text: injected("event_review_comments", {
 					PR: one.url,
@@ -411,7 +407,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "pr_under_closed_issue",
-				marks: `${one.pr} ${one.issue}`,
+				marks: cardMarks(orphan.pr, { with: orphan.issue }),
 				text: injected("pr_under_closed_issue", {
 					ID: id,
 					PAIRS: `PR ${one.pr} (Issue ${one.issue})`,
@@ -430,7 +426,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "comment",
-				marks: gitHubItemKey(item),
+				marks: cardMarks(gitHubItemKey(item)),
 				count: comments.count,
 				text: injected("event_comment", {
 					WHERE: last?.url ?? gitHubItemUrl(item),
@@ -448,7 +444,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				seen.push({
 					subject,
 					kind: "conflict",
-					marks: one.key,
+					marks: cardMarks(one.key),
 					text: injected("event_conflict", { PR: one.url }),
 				});
 		// The viewer mentioned, or asked for a review, on a card: once per
@@ -458,7 +454,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "mention",
-				marks: `${gitHubItemKey(item)}@${item.asked.at}`,
+				marks: cardMarks(gitHubItemKey(item), { at: item.asked.at }),
 				text: injected("event_mention", {
 					WHERE: gitHubItemUrl(item),
 					WHAT:
@@ -476,7 +472,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: review === "approved" ? "review_approved" : "changes_requested",
-				marks: one.key,
+				marks: cardMarks(one.key),
 				text: injected(
 					review === "approved"
 						? "event_review_approved"
@@ -493,7 +489,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "pr_closed",
-				marks: `${key} ${state}`,
+				marks: cardMarks(key, { with: state }),
 				text: injected(
 					state === "merged" ? "event_pr_merged" : "event_pr_closed",
 					{ PR: gitHubItemUrl(item) },
@@ -509,7 +505,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			seen.push({
 				subject,
 				kind: "issue_closed",
-				marks: gitHubItemKey(item),
+				marks: cardMarks(gitHubItemKey(item)),
 				text: injected(
 					dropped ? "event_issue_dropped" : "event_issue_closed",
 					dropped
@@ -536,7 +532,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				subject,
 				kind: "cards_closed",
 				marks: linkedItems(task)
-					.map((item) => `${gitHubItemKey(item)} ${item.state}`)
+					.map((item) => cardMarks(gitHubItemKey(item), { with: item.state }))
 					.sort()
 					.join(","),
 				text: injected("event_cards_closed", {

@@ -355,7 +355,7 @@ describe("a folder being listed", () => {
     });
     const row = screen.getByRole("treeitem", { name: /src/u });
     expect(row).toHaveAttribute("aria-expanded", "true");
-    expect(row).toHaveTextContent("中身を読み込み中…");
+    expect(row).toHaveTextContent("中を読み込み中…");
   });
 
   it("says there that it could not be, and lists it again from there", async () => {
@@ -386,7 +386,7 @@ describe("a folder being listed", () => {
       await settled();
     });
     const row = () => screen.getByRole("treeitem", { name: /src/u });
-    expect(row()).toHaveTextContent("読み取り不可");
+    expect(row()).toHaveTextContent("中を読み込めません");
     asked.length = 0;
     answer = { kind: "entries", entries: [{ name: "a.ts", directory: false }] };
     await act(async () => {

@@ -2,18 +2,20 @@
  * The sheet at the Orchestrator board's top in which the person writes to
  * it: a request (`OrchestratorRequest.tsx`) and the leader's memory
  * (`OrchestratorMemoryEditor.tsx`). One hint, the conversation composer's
- * box, what failed, the keys and the two answers. `field:submit` (or its
+ * box and keys, what failed, and the two answers: a form of some lines with
+ * its answers by name, so not the composer itself (`MessageBox`), whose Send is
+ * in the box. `field:submit` (or its
  * button) answers, Esc closes. What is written, sent and said is the
  * caller's; the sheet draws it and hears the keys.
  */
 
 import { displayKeys } from "../../model/keyNotation";
-import { isImeComposing } from "../../model/ime";
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { submitsField, submitKeys } from "../../editor/page/personKeymap";
+import { useEffect, useRef, type ReactNode } from "react";
+import { submitKeys } from "../../editor/page/personKeymap";
 import { BusyGlyph } from "../components/BusyGlyph";
 import { Answers } from "../components/shell/Answers";
 import { leavesBy } from "../components/shell/leavesBy";
+import { useMessageKeys } from "../conversation/messageKeys";
 
 export function OrchestratorSheet({
   id,
@@ -58,14 +60,9 @@ export function OrchestratorSheet({
   useEffect(() => {
     input.current?.focus();
   }, [opened]);
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
+  const keys = useMessageKeys(answer.run, (event) => {
     if (leavesBy(event)) onClose();
-    else if (submitsField(event.nativeEvent)) {
-      event.preventDefault();
-      answer.run();
-    }
-  };
+  });
   return (
     <div
       id={id}
@@ -88,7 +85,7 @@ export function OrchestratorSheet({
           onChange={(event) => {
             onText(event.target.value);
           }}
-          onKeyDown={onKeyDown}
+          {...keys}
         />
       </div>
       {failure === undefined ? null : (

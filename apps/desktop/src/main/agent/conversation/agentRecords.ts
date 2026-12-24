@@ -40,6 +40,11 @@ export interface AgentRecordsKind<T> {
 	readonly lost: string;
 	/** One record as the file has it; throws `RecordRefused` for one that is not. */
 	readonly decode: (value: unknown, agentId: string) => T;
+	/** A record of the file in the form it had once, as the records it is now; absent: it had no other. */
+	readonly before?: (
+		agentId: string,
+		value: unknown,
+	) => readonly (readonly [agentId: string, value: unknown])[];
 	/** The record as the file is to have it; absent: as it is. */
 	readonly encode?: (record: T) => unknown;
 }
@@ -180,7 +185,8 @@ function decode<T>(value: unknown, kind: AgentRecordsKind<T>): Map<string, T> {
 	if (Array.isArray(records))
 		throw new RecordRefused(`its ${kind.key} are not an object`);
 	const decoded = new Map<string, T>();
-	for (const [agentId, record] of Object.entries(records))
-		decoded.set(agentId, kind.decode(record, agentId));
+	for (const [id, value] of Object.entries(records))
+		for (const [agentId, record] of kind.before?.(id, value) ?? [[id, value]])
+			decoded.set(agentId, kind.decode(record, agentId));
 	return decoded;
 }

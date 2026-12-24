@@ -13,15 +13,17 @@ import {
 import { ProtocolMismatch } from "../protocolAdapter.js";
 import { isJsonObject } from "../../../../model/jsonValue.js";
 import { field, stringField } from "./wire.js";
-import { permissionSubject } from "./toolCalls.js";
+import { permissionSubject, callEntry } from "./toolCalls.js";
 import type { RequestReply } from "../openRequests.js";
 import { givenTo } from "../../../../model/questionAnswer.js";
-import {
-	entryId,
-	type EntryId,
-	type RequestChoice,
-	type RequestSubject,
+import type {
+	EntryId,
+	RequestChoice,
+	RequestSubject,
 } from "../../../../model/conversation.js";
+
+/** The request that asks leave for a call. */
+export const ASK_PERMISSION = "session/request_permission";
 
 /** What a permission or a plan is answered with when it is neither agreed to nor refused. */
 export const CANCELLED = { outcome: "cancelled" } as const;
@@ -51,7 +53,7 @@ function choiceTone(kind: string): RequestChoice["tone"] {
 	return "neutral";
 }
 
-/** `session/request_permission`: a call the agent may not make on its own. */
+/** `ASK_PERMISSION`: a call the agent may not make on its own. */
 export function permissionCard(
 	params: JsonObject,
 	cwd: string,
@@ -60,12 +62,12 @@ export function permissionCard(
 	const options = field(params, "options");
 	if (!isJsonObject(call) || !Array.isArray(options))
 		throw new ProtocolMismatch(
-			"session/request_permission.params",
+			`${ASK_PERMISSION}.params`,
 			"a toolCall and a list of options",
 			undefined,
 		);
 	const callId = stringField(call, "toolCallId");
-	const entry = callId === undefined ? undefined : entryId(`tool/${callId}`);
+	const entry = callId === undefined ? undefined : callEntry(callId);
 	const choices = options.flatMap((option): RequestChoice[] => {
 		if (!isJsonObject(option)) return [];
 		const optionId = stringField(option, "optionId");

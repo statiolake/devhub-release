@@ -30,7 +30,7 @@ import {
   type PickerItem,
 } from "../components/shell/Picker";
 import { usePicker } from "./PickerContext";
-import { tabName } from "../../model/tabNames";
+import { tabTitle } from "../../model/tabNames";
 import {
   listedAgents,
   sidebarOrder,
@@ -132,7 +132,7 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
       headings.set(workspace.id, within);
       const agents = listedAgents(workspace.agents);
       const tabs = (tree?.tabs ?? []).map((tab, index) => ({
-        name: tabName(tab, labels) || `タブ ${String(index + 1)}`,
+        name: tabTitle(tab, labels, index),
         current: index === tree?.active,
         pages: allPanes({ tabs: [tab], active: 0 }).map((pane) => ({
           glyph: <PageKindGlyph of={looks[pane.id] ?? pane.of} />,

@@ -11,6 +11,7 @@
  * under way.
  */
 
+import { ordinaryWorkspace } from "../../model/rowOffers.js";
 import { commandTitle } from "../../model/commands.js";
 import { machineIdOf } from "../../model/machineId.js";
 import {
@@ -51,6 +52,7 @@ import { PortFailure, portFailure } from "../terminal/ports.js";
 import type { ChordEffects } from "./keyboard.js";
 import {
 	choiceDetail,
+	type ContainerTerminalWindow,
 	containerTerminalWindow,
 	listAttachable,
 	refFor,
@@ -461,11 +463,7 @@ export class Containers {
 	async containerShell(
 		workspaceId: string,
 		folder: string | undefined,
-	): Promise<{
-		readonly argv: readonly string[];
-		readonly env: Readonly<Record<string, string>>;
-		readonly title: string;
-	}> {
+	): Promise<ContainerTerminalWindow> {
 		const workspace = this.#containerWorkspace(workspaceId);
 		if (workspace?.container === undefined) {
 			throw new Refusal(
@@ -474,7 +472,7 @@ export class Containers {
 		}
 		const { location } = workspace;
 		const docker = await dockerFor(location);
-		const window = containerTerminalWindow({
+		return containerTerminalWindow({
 			docker,
 			environment: await docker.machine.environment(),
 			toolchain: await toolchainFor(workspace),
@@ -482,7 +480,6 @@ export class Containers {
 			...(folder === undefined ? {} : { inContainer: folder }),
 			home: await runtimeFor(location).home(),
 		});
-		return { argv: window.argv, env: window.env, title: window.name };
 	}
 
 	/**
@@ -558,8 +555,7 @@ export class Containers {
 	#containerWorkspace(workspaceId: string): Workspace | undefined {
 		const id = parseWorkspaceId(workspaceId);
 		const model = this.#ports.model();
-		if (id === model.scratchWorkspaceId || id === model.orchestratorWorkspaceId)
-			return undefined;
+		if (!ordinaryWorkspace(id, model)) return undefined;
 		return model.workspace(id);
 	}
 

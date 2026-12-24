@@ -71,7 +71,7 @@ describe("session list and agent resume", () => {
 		expect(ports.calls).toEqual(["sessions w1 claude"]);
 		await expect(
 			viaSocket(service, ["session", "list", "--profile", "nope"], self),
-		).rejects.toThrow(/プロファイル 'nope' はありません/);
+		).rejects.toThrow(/「nope」というエージェントプロファイルはありません/);
 		await expect(
 			viaSocket(service, ["session", "list"], undefined),
 		).rejects.toThrow(
@@ -128,7 +128,11 @@ describe("session list and agent resume", () => {
 		made.ports.past.set("claude", [
 			{ ...login!, meta: { parent: "orch-1", issue: "12" } },
 			{ ...api!, meta: { parent: "orch-1" } },
-			{ ...elsewhere!, meta: { parent: "orch-2" }, liveAgentId: "aaaa1111" },
+			{
+				...elsewhere!,
+				meta: { parent: "orch-2" },
+				liveAgentId: anAgentId("aaaa1111"),
+			},
 		]);
 		return made;
 	}

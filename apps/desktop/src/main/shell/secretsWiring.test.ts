@@ -9,7 +9,6 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../../model/config.js";
-import { freshState } from "../../model/stateRecord.js";
 import { secretRef, type DevhubRef } from "../../model/secretRef.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { questionsFor } from "../questions/questions.testKit.js";
@@ -65,7 +64,7 @@ function world(
 		userDataPath,
 		config: defaultConfig,
 		settings: settings as RunningSettings,
-		state: freshState,
+		snapshotKeys: () => ({ named: [], held: [] }),
 		stateWhole,
 		launchEnvironment: () => ({}),
 		model: () => model,

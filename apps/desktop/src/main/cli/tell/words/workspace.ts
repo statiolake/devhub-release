@@ -8,6 +8,7 @@ import {
 	worktreeOf,
 } from "../../../../model/worktrees.js";
 import type { CheckoutAnswer } from "../../../shell/gitReadings.js";
+import { SCRATCH_NAME } from "../../../../model/windowTitles.js";
 import type { TellWorkspace } from "../ports.js";
 import {
 	gitHubItemUrl,
@@ -188,7 +189,7 @@ export const NOT_MAIN_CHECKOUT: Readonly<Record<NotMain, string>> = {
 	subfolder: "チェックアウトの最上位ではなく、中のフォルダです",
 	bare: "bare リポジトリです",
 	"no-origin": "リポジトリに origin のリモートがありません",
-	scratch: "Scratch です",
+	scratch: `${SCRATCH_NAME} です`,
 	orchestrator: "リーダーのワークスペースです",
 };
 
@@ -235,9 +236,7 @@ export function reviewFacts(
 			: review.pendingIssue !== null
 				? `Issue #${String(review.pendingIssue)} (GitHub に問い合わせ中)`
 				: branchIssue(workspace.repository),
-		pr === null
-			? undefined
-			: `PR #${String(pr.number)} ${pr.draft ? "draft" : pr.state}`,
+		pr === null ? undefined : `PR #${String(pr.number)} ${pullState(pr)}`,
 		review.conversations === null || review.conversations.unresolved === 0
 			? undefined
 			: conversationsText(review.conversations),
@@ -247,4 +246,11 @@ export function reviewFacts(
 				? "CI passing"
 				: `CI ${review.checks.state} (${String(review.checks.state === "failing" ? review.checks.failing : review.checks.pending)} of ${String(review.checks.total)})`,
 	];
+}
+
+/** A pull request's state in a word: a draft is said for one, which `--json` says beside an open state. */
+export function pullState(
+	pull: Pick<NonNullable<TellReview["pullRequest"]>, "state" | "draft">,
+): string {
+	return pull.draft ? "draft" : pull.state;
 }

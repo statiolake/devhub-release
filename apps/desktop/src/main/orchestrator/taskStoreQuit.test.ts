@@ -40,6 +40,7 @@ function store(disk: { full: boolean } = { full: false }) {
 	const later: (() => void)[] = [];
 	const io: TaskStoreIo = {
 		exists: existsSync,
+		names: () => [],
 		read: (path) => readFileSync(path, "utf8"),
 		write: (path, text) => {
 			if (disk.full) throw new Error("ENOSPC: no space left on device");

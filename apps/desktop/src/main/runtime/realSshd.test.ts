@@ -384,10 +384,13 @@ describe("DevHub's own ssh, against a real sshd", () => {
 			historyLines: () => 2000,
 			named: () => ({ workspaces: new Set(), agents: new Set() }),
 			context: { home: await host.home(), environment },
-			tmux: { kind: "resolved", value: { path: tmux, basename: "tmux" } },
-			// This run's socket directory, on the host as here
-			// (`test/tmuxSockets.ts`): the server's socket goes with the run.
-			tmuxEnvironment: { TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? "" },
+			tmux: {
+				kind: "resolved",
+				path: tmux,
+				// This run's socket directory, on the host as here
+				// (`test/tmuxSockets.ts`): the server's socket goes with the run.
+				environment: { TMUX_TMPDIR: process.env.TMUX_TMPDIR ?? "" },
+			},
 			shell: () => "",
 			tmuxArgs: [],
 			effectiveSocketName: socketName(socket),

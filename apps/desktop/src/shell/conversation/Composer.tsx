@@ -47,8 +47,7 @@
  * It is reported a moment after typing pauses, at once when the composer
  * loses the keyboard, a send empties it, the pane goes away or the page is
  * unloaded, and it comes back here, ahead of anything already typed, when the
- * pane attaches. Only words: attached images are not kept, so they do not
- * come back.
+ * pane attaches, with the images attached (`draftPictures.ts`).
  *
  * Images are attached by pasting them or dropping them on the box: each is a
  * thumbnail over the field with its own Remove, and goes with the next
@@ -404,14 +403,8 @@ export const Composer = memo(function Composer({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // A command DevHub answers itself, typed out whole, is that command
-  // chosen, not words for the Agent (`/resume`, `/model`).
-  const answered = session.commands.find(
-    (command) =>
-      // A side question is nothing without its words.
-      (!routeTakesWords(command.route) || command.route === "aside") &&
-      text.trim() === `${command.trigger}${command.name}`,
-  );
+  /** What the line asks of DevHub; undefined: words for the Agent. */
+  const own = composerLineOf(text, session, attachments.length > 0);
   /**
    * Send what is composed, as Send does: undefined when there is nothing to
    * send (empty, a command typed out whole, or input refused). The field is
@@ -422,13 +415,12 @@ export const Composer = memo(function Composer({
     const pictures = attached.pictures;
     const images = attachments;
     if (
-      answered !== undefined ||
+      own?.kind === "command" ||
       (line.trim() === "" && images.length === 0) ||
       refusal !== undefined
     )
       return undefined;
     let asked: Promise<void>;
-    const own = composerLineOf(line, session, images.length > 0);
     // Not asked for: the line stays, to be put right.
     if (own?.kind === "refused") return Promise.reject(new Refusal(own.reason));
     if (own !== undefined) {
@@ -483,8 +475,8 @@ export const Composer = memo(function Composer({
     };
   });
   const submit = () => {
-    if (answered !== undefined) {
-      choose(answered);
+    if (own?.kind === "command") {
+      choose(own.command);
       return;
     }
     const sent = sendComposed();

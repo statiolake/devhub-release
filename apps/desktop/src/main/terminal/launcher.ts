@@ -5,6 +5,7 @@
  */
 
 import { LIVE_DIRECTORY } from "../runtime/machineHome.js";
+import { skillFileIn } from "../../model/skillFile.js";
 import type { MachineId } from "../../model/machineId.js";
 import { devhubLine } from "../cli/devhubLine.js";
 import { createHash } from "node:crypto";
@@ -108,8 +109,9 @@ export function remoteTerminalPaths(request: {
 	readonly controlSocketPath: string;
 }): RemoteTerminalPaths {
 	const directory = posix.join(request.home, LIVE_DIRECTORY.terminal);
-	const tag = remoteProfileTag(request.controlSocketPath);
-	const skillRoot = posix.join(directory, `skill-${tag}`);
+	const own = (name: string) =>
+		remoteOwnPath(request.home, name, request.controlSocketPath);
+	const skillRoot = own("skill");
 	const cliBinDirectory = remoteCliBinDirectory(
 		request.home,
 		request.controlSocketPath,
@@ -117,8 +119,8 @@ export function remoteTerminalPaths(request: {
 	return {
 		directory,
 		skillRoot,
-		skillFile: posix.join(skillRoot, ".claude", "skills", "devhub", "SKILL.md"),
-		socket: posix.join(directory, `control-${tag}.sock`),
+		skillFile: skillFileIn(skillRoot, "devhub"),
+		socket: `${own("control")}.sock`,
 		cliBinDirectory,
 		cli: posix.join(cliBinDirectory, REMOTE_CLI_NAME),
 	};
@@ -141,9 +143,26 @@ export function remoteCliBinDirectory(
 	home: string,
 	controlSocketPath: string,
 ): string {
+	return remoteOwnPath(home, REMOTE_CLI_DIRECTORY_PREFIX, controlSocketPath);
+}
+
+/** The pane tools' directory on such a machine (`terminal/paneTools.ts`). */
+export function remotePaneToolsDirectory(
+	home: string,
+	controlSocketPath: string,
+): string {
+	return remoteOwnPath(home, "nvim", controlSocketPath);
+}
+
+/** This DevHub's own `<name>-<tag>` there: every DevHub's that reaches it are side by side. */
+function remoteOwnPath(
+	home: string,
+	name: string,
+	controlSocketPath: string,
+): string {
 	return posix.join(
 		home,
 		LIVE_DIRECTORY.terminal,
-		`${REMOTE_CLI_DIRECTORY_PREFIX}-${remoteProfileTag(controlSocketPath)}`,
+		`${name}-${remoteProfileTag(controlSocketPath)}`,
 	);
 }

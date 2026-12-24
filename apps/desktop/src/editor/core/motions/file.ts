@@ -9,23 +9,11 @@
  */
 
 import type { MotionContext, MotionResult } from "../context";
-import { positionAtWantX } from "../change";
 import { defineMotion } from "../registry";
 import type { Cursor, Pos } from "../types";
-import { startofline } from "../options/startofline";
+import { toLine } from "../options/startofline";
 import { firstNonBlankOf } from "../targets";
 import { lineStep } from "./char";
-
-/** `G` and `gg`: the line, then the first non-blank or the cursor's curswant. */
-function toLine(
-  ctx: MotionContext,
-  cursor: Cursor,
-  lineNumber: number,
-): Pos | MotionResult {
-  if (ctx.option(startofline)) return firstNonBlankOf(ctx.buffer, lineNumber);
-  const { wantX } = cursor;
-  return { pos: positionAtWantX(ctx.view, lineNumber, wantX), wantX };
-}
 
 export const fileEnd = defineMotion({
   id: "fileEnd",
@@ -33,7 +21,7 @@ export const fileEnd = defineMotion({
   type: "linewise",
   jump: true,
   absolute: true,
-  run(ctx, cursor, count): Pos | MotionResult {
+  run(ctx, cursor, count): MotionResult {
     const last = ctx.buffer.getLineCount();
     const line = ctx.count === undefined ? last : Math.min(count, last);
     return toLine(ctx, cursor, line);
@@ -46,7 +34,7 @@ export const fileStart = defineMotion({
   type: "linewise",
   jump: true,
   absolute: true,
-  run(ctx, cursor, count): Pos | MotionResult {
+  run(ctx, cursor, count): MotionResult {
     const last = ctx.buffer.getLineCount();
     const line = ctx.count === undefined ? 1 : Math.min(count, last);
     return toLine(ctx, cursor, line);

@@ -30,7 +30,7 @@ export function apiBillingNotice(
         summary:
           "Claude のサブスクリプションがリセットされるまで API キーで実行中",
         detail:
-          "Claude のサブスクリプションの枠が埋まっています: リセットされるまで、このエージェントは同じセッションのまま API キーを使う Agent SDK バックエンドで動きます。",
+          "Claude のサブスクリプションの枠が埋まっています: リセットされるまで、このエージェントは同じセッションのまま API キーで動きます。",
       }
     : {
         key: "api-billing",
@@ -73,7 +73,7 @@ export function apiAskNotice(
     level: "info",
     summary: `Claude の 5 時間枠を使い切りました: ${until}まで止まっています。`,
     detail: [
-      noKey ?? "API キー（Agent SDK）に切り替えて続けるか、リセットを待つ。",
+      noKey ?? "API キーに切り替えて続けるか、リセットを待つ。",
       others > 0
         ? `この回答はほかのエージェント ${String(others)} 件にも適用されます。`
         : undefined,
@@ -109,7 +109,7 @@ export function limitResumeLine(
       ];
     case "told":
       return [
-        "使用上限に到達 — リセット後、タスクの担当としてオーケストレーターが再開",
+        "使用上限に到達 — リセット後、タスクの担当として Orchestrator が再開",
         "info",
         "閉じる",
       ];

@@ -51,6 +51,7 @@ import type { PageId } from "./pageId.js";
 import {
   axisOf,
   cellAlong,
+  DIRECTION_WORDS,
   layOut,
   type LayoutArea,
   type LayoutDirection,
@@ -71,7 +72,10 @@ import {
   paneIdsOf,
   type PaneNode,
   panesShowing,
+  type SplitAxis,
+  type SwitchWord,
   tabIndexOf,
+  type TabStep,
   type WorkspaceLayout,
 } from "./layoutShape.js";
 import {
@@ -88,19 +92,12 @@ import {
 import {
   OWNED,
   pageKindWords,
+  holdsPage,
   pageHeld,
   type PageRef,
   VIEWS,
 } from "./pageKinds.js";
 import { Refusal } from "./refusal.js";
-
-/** A direction, in words. */
-export const DIRECTION_WORDS: Readonly<Record<LayoutDirection, string>> = {
-  left: "左",
-  right: "右",
-  up: "上",
-  down: "下",
-};
 
 /** An operation that cannot be done, in words for the person (`Refusal`). */
 export class LayoutRefusal extends Refusal {}
@@ -428,9 +425,7 @@ function newLeaf(layout: WorkspaceLayout, page: PageRef): PaneNode {
   const beneath = covered(layout).find(
     (one) =>
       one.ref.id === page.id ||
-      (OWNED[page.of] &&
-        one.ref.of === page.of &&
-        pageHeld(one.ref) === pageHeld(page)),
+      (OWNED[page.of] && holdsPage(one.ref, page.of, pageHeld(page))),
   );
   if (beneath !== undefined)
     refuse(
@@ -875,7 +870,7 @@ export function remove(
 /** Show a tab: by index, or the next or previous one (round). */
 export function selectTab(
   layout: WorkspaceLayout,
-  tab: number | "next" | "prev",
+  tab: number | TabStep,
 ): WorkspaceLayout {
   const count = layout.tabs.length;
   const active =
@@ -1305,7 +1300,7 @@ export function resize(
 function sizeIn(
   node: LayoutNode,
   id: PageId,
-  axis: "row" | "column",
+  axis: SplitAxis,
   cells: number,
   extent: number,
   area: LayoutArea,
@@ -1367,9 +1362,6 @@ function sizeIn(
   };
 }
 
-/** `pane fix`'s word: fix, free, or the other of what it is. */
-export type FixWord = "on" | "off" | "toggle";
-
 /**
  * Fix pane `id`'s size, or free it (`PaneFixed`), and nothing moves:
  * fixed, it keeps its width and height as they are now (`area`'s cells in
@@ -1379,7 +1371,7 @@ export type FixWord = "on" | "off" | "toggle";
 export function fixSize(
   layout: WorkspaceLayout,
   id: PageId,
-  to: FixWord,
+  to: SwitchWord,
   area: LayoutArea,
 ): WorkspaceLayout {
   const index = mustTab(layout, id);
@@ -1450,7 +1442,7 @@ export function renameTab(
 export function setBroadcast(
   layout: WorkspaceLayout,
   index: number,
-  to: "on" | "off" | "toggle",
+  to: SwitchWord,
 ): WorkspaceLayout {
   const tab = layout.tabs[index];
   if (tab === undefined) noTab(index + 1);

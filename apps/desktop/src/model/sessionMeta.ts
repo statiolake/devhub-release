@@ -1,39 +1,46 @@
 /**
- * The metadata (`model/agentMeta.ts`) of the Agents that ran each CLI session,
- * kept after the Agent is stopped or closed.
+ * What DevHub keeps of each CLI session once the Agent that ran it is stopped
+ * or closed: the name a person gave the Agent, its metadata
+ * (`model/agentMeta.ts`), and the model it ran on.
  *
+ * A person names an Agent to tell it from the rest, and the conversation it
+ * held outlives it: the session is still in the CLI's own store, and the
+ * resume lists lead with the name instead of the CLI's title or first prompt.
  * An orchestrating agent tags the agents it starts (`parent=<id>`,
- * `issue=123`) and later wants the work back: the Agent was stopped or
- * closed, its conversation is still in the CLI's own store, and
- * `devhub --tell session list --meta parent=<id>` finds it there. So DevHub
- * writes down, per session, the pairs and the name the Agent last had, and a
- * new Agent that goes on with the session (`agent resume`, New Agent's
- * earlier sessions, Reopen Closed, `/resume`) is given them back.
+ * `issue=123`) and finds the work again by the pairs (`devhub --tell session
+ * list --meta parent=<id>`). A new Agent that goes on with the session
+ * (`agent resume`, New Agent's earlier sessions, Reopen Closed, `/resume`) is
+ * given both back (`givenBack`).
  *
  * Kept in a file of its own beside `state.json` (`session-meta.json`,
  * `main/agent/conversation/sessionMetaFile.ts`): versioned, replaced whole
  * by a rename, and an entry that does not read is left out, and said, rather
- * than refusing the file (`stateReading.ts`). A session is named by its CLI's kind and its id
- * together, as `sessionNames.ts` names one.
+ * than refusing the file (`stateReading.ts`). A session is named by its CLI's
+ * kind and its id together: the stores are separate, and nothing stops two
+ * ids being spelled the same.
  *
- * Bounded: at most `SESSION_META_LIMIT` sessions, the most recently written
- * kept; and a session nothing has written for `SESSION_META_MAX_AGE_MS` is
- * forgotten. A session with no pairs left has no entry.
+ * A name a person gave stays: it goes only for another a person gives, or as
+ * the oldest of more than `SESSION_NAMES_LIMIT`. The rest is bounded: at most
+ * `SESSION_META_LIMIT` sessions, the most recently written kept, and none that
+ * nothing has written for `SESSION_META_MAX_AGE_MS`. A session of which there
+ * is neither has no entry.
  */
 
 import { isRecord } from "./record.js";
-import type { SessionId } from "./ids.js";
-import type { SessionNameKind } from "./agentProfile.js";
+import { isSessionId, type SessionId } from "./ids.js";
+import { FOLLOWED, type SessionNameKind } from "./agentProfile.js";
 import { NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
 import { isModelName } from "./agentModel.js";
 import { failureText } from "./failure.js";
-import { cliSession, sessionNameKind } from "./sessionNames.js";
+import { isOwnSession, resumedMeta } from "./ownSessions.js";
 import {
   storedAgentName,
   checked,
   defaulted,
   entriesOf,
+  memberOf,
   mending,
+  notesOf,
   number,
   object,
   optional,
@@ -43,22 +50,34 @@ import {
   yesOrNo,
   type Mend,
   type Read,
+  type ReadBy,
 } from "./stateReading.js";
 
+/** A session's id, checked as the one a CLI is started on is. */
+export const cliSession = checked(text, isSessionId, "a session's id");
+
+/** Which CLI a session is of. */
+const sessionNameKind = memberOf(FOLLOWED);
+
+/** How many sessions a person named are remembered. The oldest goes first. */
+export const SESSION_NAMES_LIMIT = 1000;
 /** How many sessions' metadata is remembered. The least recently written goes first. */
 export const SESSION_META_LIMIT = 500;
 /** A session's entry nothing has written for this long is forgotten. */
 export const SESSION_META_MAX_AGE_DAYS = 180;
 export const SESSION_META_MAX_AGE_MS =
   SESSION_META_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
-/** The file's version. */
-export const SESSION_META_VERSION = 1;
+/**
+ * The file's version. 2: a session may have a name alone, which a DevHub of
+ * version 1 would leave out at its next write. Version 1 reads as it is.
+ */
+export const SESSION_META_VERSION = 2;
 
 export interface SessionMetaRecord {
   readonly kind: SessionNameKind;
   /** Claude's session id, Codex's thread id. */
   readonly session: SessionId;
-  /** The pairs the Agent had; empty only when it was `managed` or chose a `model`. */
+  /** The pairs the Agent had. */
   readonly meta: AgentMeta;
   /** The Agent was under the orchestrator's management (`Agent.managed`). */
   readonly managed?: true;
@@ -67,54 +86,130 @@ export interface SessionMetaRecord {
    * what a resume of the session is started on again.
    */
   readonly model?: string;
-  /** The name the Agent had when this was written. */
+  /** The last name a person gave an Agent on it (`named`), else the label its Agent had. */
   readonly name?: string;
-  /** That name was given by a person (`Agent.named`), not DevHub's label. */
-  readonly named?: boolean;
+  readonly named?: true;
   /** When it was written, in ms since the epoch. */
   readonly at: number;
 }
 
-/** The records kept: none older than the age limit, at most the limit, newest first. */
+/** Whether two are of one session: ids are unique in their CLI alone. */
+const sameSession = (
+  a: Pick<SessionMetaRecord, "kind" | "session">,
+  b: Pick<SessionMetaRecord, "kind" | "session">,
+): boolean => a.kind === b.kind && a.session === b.session;
+
+/** Whether anything but a name is said of the session. */
+const saysMore = (record: SessionMetaRecord): boolean =>
+  Object.keys(record.meta).length > 0 ||
+  record.managed === true ||
+  record.model !== undefined;
+
+/** Whether a person named the session. The step DevHub calls one of its own sessions by is no name of theirs. */
+const isNamed = (record: SessionMetaRecord): boolean =>
+  record.named === true && !isOwnSession(record.meta);
+
+/**
+ * The records kept, newest first: whole, while within the bounds of what is
+ * said of a session; past them its name alone, where a person gave it one,
+ * within the bound of the names.
+ */
 export function boundedSessionMeta(
   records: readonly SessionMetaRecord[],
   now: number,
 ): SessionMetaRecord[] {
-  return records
-    .filter((record) => now - record.at <= SESSION_META_MAX_AGE_MS)
+  let whole = 0;
+  let names = 0;
+  return [...records]
     .sort((a, b) => b.at - a.at)
-    .slice(0, SESSION_META_LIMIT);
+    .flatMap((record): SessionMetaRecord[] => {
+      const named = isNamed(record) && names < SESSION_NAMES_LIMIT;
+      if (named) names += 1;
+      if (
+        saysMore(record) &&
+        whole < SESSION_META_LIMIT &&
+        now - record.at <= SESSION_META_MAX_AGE_MS
+      ) {
+        whole += 1;
+        return [record];
+      }
+      if (!named) return [];
+      const { kind, session, name, at } = record;
+      return [
+        {
+          kind,
+          session,
+          meta: NO_META,
+          ...(name === undefined ? {} : { name }),
+          named: true,
+          at,
+        },
+      ];
+    });
 }
 
 /**
  * `records` with `record` in place of the session's earlier entry (or with
- * none, when its meta is empty), bounded. The same list back when nothing
- * would change but the time, so a caller can tell whether to save.
+ * none, when nothing is said of it), bounded. A name a person gave stands
+ * where `record` has only a label. The same list back when nothing would
+ * change but the time, so a caller can tell whether to save.
  */
 export function rememberSessionMeta(
   records: readonly SessionMetaRecord[],
   record: SessionMetaRecord,
 ): readonly SessionMetaRecord[] {
   const earlier = sessionMetaOf(records, record.kind, record.session);
-  const empty =
-    Object.keys(record.meta).length === 0 &&
-    record.managed !== true &&
-    record.model === undefined;
+  const next: SessionMetaRecord =
+    record.named !== true && earlier?.name !== undefined && isNamed(earlier)
+      ? { ...record, name: earlier.name, named: true }
+      : record;
+  const empty = !saysMore(next) && !isNamed(next);
   if (earlier === undefined && empty) return records;
   if (
     earlier !== undefined &&
     !empty &&
-    sameMeta(earlier.meta, record.meta) &&
-    (earlier.managed ?? false) === (record.managed ?? false) &&
-    earlier.model === record.model &&
-    earlier.name === record.name &&
-    (earlier.named ?? false) === (record.named ?? false)
+    sameMeta(earlier.meta, next.meta) &&
+    earlier.managed === next.managed &&
+    earlier.model === next.model &&
+    earlier.name === next.name &&
+    earlier.named === next.named
   )
     return records;
-  const rest = records.filter(
-    (each) => !(each.kind === record.kind && each.session === record.session),
-  );
-  return boundedSessionMeta(empty ? rest : [record, ...rest], record.at);
+  const rest = records.filter((each) => !sameSession(each, next));
+  return boundedSessionMeta(empty ? rest : [next, ...rest], next.at);
+}
+
+/** What an Agent that goes on with a session is given back of it. */
+export interface GivenBack {
+  /** The name a person gave the Agent before it; absent: this one keeps what it is called. */
+  readonly name?: string;
+  readonly meta: AgentMeta;
+  readonly managed: boolean;
+}
+
+/**
+ * What `agent`, gone on with the session `record` is of, is given back: the
+ * name when nobody named it itself, the pairs and the managed flag when it has
+ * neither (but not the mark of a session DevHub ran for itself, `resumedMeta`).
+ * Undefined: nothing.
+ */
+export function givenBack(
+  record: SessionMetaRecord | undefined,
+  agent: {
+    readonly named: boolean;
+    readonly meta: AgentMeta;
+    readonly managed: boolean;
+  },
+): GivenBack | undefined {
+  if (record === undefined) return undefined;
+  const name = record.named === true && !agent.named ? record.name : undefined;
+  const bare = Object.keys(agent.meta).length === 0 && !agent.managed;
+  if (name === undefined && !bare) return undefined;
+  return {
+    ...(name === undefined ? {} : { name }),
+    meta: bare ? resumedMeta(record.meta) : NO_META,
+    managed: bare && record.managed === true,
+  };
 }
 
 /** The entry of `session`, if it has one. */
@@ -123,7 +218,7 @@ export function sessionMetaOf(
   kind: SessionNameKind,
   session: SessionId,
 ): SessionMetaRecord | undefined {
-  return records.find((each) => each.kind === kind && each.session === session);
+  return records.find((each) => sameSession(each, { kind, session }));
 }
 
 /** Whether two sets of pairs are the same pairs. */
@@ -195,6 +290,55 @@ export const readMeta: Read<Record<string, string> | undefined> = (
     () => undefined,
   );
 
+/** A session's name as `state.json` had it (`session_names`). */
+const namedSession = record({
+  kind: sessionNameKind,
+  session: cliSession,
+  name: storedAgentName,
+  at: number,
+});
+export type NamedSession = ReadBy<typeof namedSession>;
+
+/** The `session_names` of a `state.json` of before the names were kept here. */
+export const namedSessions = notesOf(
+  namedSession,
+  SESSION_NAMES_LIMIT,
+  "会話に付けた名前",
+);
+
+/**
+ * `records` with the names an older `state.json` has: each is its session's,
+ * unless a person named the session here since. The same list back when they
+ * are all here already.
+ */
+export function withNamedSessions(
+  records: readonly SessionMetaRecord[],
+  names: readonly NamedSession[],
+  now: number,
+): readonly SessionMetaRecord[] {
+  // Oldest first: of two of one session, the newer is said last.
+  const next = [...names]
+    .sort((a, b) => a.at - b.at)
+    .reduce<readonly SessionMetaRecord[]>(
+      (kept, { kind, session, name, at }) => {
+        const here = sessionMetaOf(kept, kind, session);
+        if (here?.named === true && (here.name === name || here.at >= at))
+          return kept;
+        return [
+          {
+            ...(here ?? { kind, session, meta: NO_META }),
+            name,
+            named: true as const,
+            at: Math.max(at, here?.at ?? at),
+          },
+          ...kept.filter((one) => one !== here),
+        ];
+      },
+      records,
+    );
+  return next === records ? records : boundedSessionMeta(next, now);
+}
+
 const ENTRY = "止めたセッションの記録の 1 件";
 
 const sessionEntry = record({
@@ -230,15 +374,13 @@ export function decodeSessionMeta(
 ): SessionMetaRecord[] {
   if (!isRecord(value)) throw new SessionMetaRefused("it is not an object");
   const { version, sessions } = value as Record<string, unknown>;
-  if (version !== SESSION_META_VERSION)
+  if (version !== 1 && version !== SESSION_META_VERSION)
     throw new SessionMetaRefused(`its version is ${JSON.stringify(version)}`);
   if (!Array.isArray(sessions))
     throw new SessionMetaRefused("its sessions are not a list");
   const records = new Map<string, SessionMetaRecord>();
   for (const entry of sessionEntries("sessions", sessions, mends)) {
     const { kind, session, meta, managed, model, name, named, at } = entry;
-    // Nothing is kept of a session of which nothing is said.
-    if (meta === undefined && managed !== true && model === undefined) continue;
     const key = `${kind}\u0000${session}`;
     if (records.has(key)) {
       mends.push({
@@ -248,6 +390,7 @@ export function decodeSessionMeta(
       });
       continue;
     }
+    // One of which nothing is said is not kept (`boundedSessionMeta`).
     records.set(key, {
       kind,
       session,

@@ -19,6 +19,7 @@
  */
 
 import { Refusal } from "./refusal.js";
+import { REFERENCE_START, schemeStart } from "./secretScheme.js";
 import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
 
 /** The longest name in DevHub's store, and namespace. */
@@ -28,6 +29,9 @@ export const SECRET_NAME = new RegExp(
   `^[a-z0-9][a-z0-9._-]{0,${String(SECRET_NAME_MAX - 1)}}$`,
   "u",
 );
+
+/** What `SECRET_NAME` takes, in words: `…で、…まで`. */
+export const SECRET_NAME_WORDS = `英小文字・数字・. _ - で、先頭は英小文字か数字、${String(SECRET_NAME_MAX)} 文字まで`;
 
 export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name);
@@ -97,11 +101,14 @@ export const PASSPHRASE_NAMESPACE = "ssh-passphrases";
  */
 export const MIGRATE_SECRETS = "シークレットを参照に移す";
 
-const DEVHUB = "devhub://";
-const OP = "op://";
+const DEVHUB = schemeStart("devhub");
+const OP = schemeStart("op");
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/u;
 
 /** What every refusal of a reference ends with: the two forms, by example. */
-const FORMS = `参照は devhub://<名前空間>/<名前> (DevHub の保存先。名前空間と名前はどちらも英小文字・数字・. _ - で ${String(SECRET_NAME_MAX)} 文字まで) か、op://<保管庫>/<項目>/<フィールド> (1Password) のどちらかで書きます。`;
+const FORMS = `参照は devhub://<名前空間>/<名前> (DevHub の保存先。名前空間と名前はどちらも${SECRET_NAME_WORDS}) か、op://<保管庫>/<項目>/<フィールド> (1Password) のどちらかで書きます。`;
 
 /**
  * `text` as a reference, or why it is not one, in a sentence that says what
@@ -120,13 +127,12 @@ export function parseSecretRef(
     const [namespace, name] = parts as [string, string];
     if (!isSecretName(namespace) || !isSecretName(name))
       return {
-        problem: `${said} は DevHub の参照ではありません: 名前空間と名前は英小文字・数字・. _ - で、先頭は英小文字か数字、${String(SECRET_NAME_MAX)} 文字までです。${FORMS}`,
+        problem: `${said} は DevHub の参照ではありません: 名前空間と名前は${SECRET_NAME_WORDS}です。${FORMS}`,
       };
     return { scheme: "devhub", namespace, name, uri: text };
   }
   if (text.startsWith(OP)) {
-    // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u001f\u007f]/u.test(text))
+    if (CONTROL.test(text))
       return {
         problem: `${said} は 1Password の参照ではありません: 制御文字は書けません。${FORMS}`,
       };
@@ -152,7 +158,7 @@ export function parseSecretRef(
  * `openai-api-key`; of 1Password's, the item and what is in it.
  */
 export function secretRefName(uri: string): string {
-  return uri.replace(/^(?:devhub|op):\/\/[^/]+\//u, "");
+  return uri.replace(new RegExp(`^${REFERENCE_START}[^/]+/`, "u"), "");
 }
 
 /** Why `text` is not a reference; none: it is one. */
@@ -224,7 +230,7 @@ export function namespaceOf(source: string): string | undefined {
 
 /** Whether a reference stands anywhere in `text`, a longer word's end no scheme's. */
 export function holdsReference(text: string): boolean {
-  return /(?:^|[^A-Za-z0-9+.-])(?:devhub|op):\/\//u.test(text);
+  return new RegExp(`(?:^|[^A-Za-z0-9+.-])${REFERENCE_START}`, "u").test(text);
 }
 
 /** Why `text` is not a source (`devhub://<namespace>` or `op://<vault>`); none: it is one. */
@@ -238,16 +244,14 @@ export function secretSourceProblem(text: string): string | undefined {
       return `${said} は、DevHub が覚えた SSH の鍵のパスフレーズの名前空間なので、ここには書けません。別の名前空間を書いてください。`;
     return isSecretName(namespace)
       ? undefined
-      : `${said} はソースではありません: devhub:// のあとは名前空間 1 つ (英小文字・数字・. _ - で ${String(SECRET_NAME_MAX)} 文字まで) だけです。${forms}`;
+      : `${said} はソースではありません: devhub:// のあとは名前空間 1 つ (${SECRET_NAME_WORDS}) だけです。${forms}`;
   }
   if (text.startsWith(OP)) {
     const vault = text.slice(OP.length);
-    return vault.trim() !== "" &&
-      !vault.includes("/") &&
-      // eslint-disable-next-line no-control-regex
-      !/[\u0000-\u001f\u007f]/u.test(vault)
+    return vault.trim() !== "" && !vault.includes("/") && !CONTROL.test(vault)
       ? undefined
       : `${said} はソースではありません: op:// のあとは保管庫の名前 1 つだけです。${forms}`;
   }
-  return `${said} はソースではありません。${forms}`;
+  // As of a reference: it may be the key itself.
+  return `ソースではありません（書かれているものは、キーそのものかもしれないのでここに出しません）。${forms}`;
 }

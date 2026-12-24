@@ -23,6 +23,7 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
 import { machineScript, whyFailed } from "./machineScript.js";
 import type { ExecLimits, Runtime } from "./runtime.js";
+import { withFolder } from "./worktreeMount.js";
 
 export interface DrawnIn {
 	/** The definition's text; `undefined` when it cannot be read. */
@@ -80,9 +81,6 @@ const READ_SCRIPT = [
 /** The parts of a line a path may be: between blanks, quotes and what shells, JSON and YAML put around a word. */
 const WORD = /[^\s"'`;&|()<>{}[\],=:]+/gu;
 
-/** The Workspace's folder, as a definition writes it. */
-const WORKSPACE_FOLDER = /\$\{(?:localWorkspaceFolder|workspaceFolder)\}/gu;
-
 /** The paths `text`, the file at `path`, may name. */
 function* named(
 	text: string,
@@ -94,7 +92,10 @@ function* named(
 		posix.dirname(configFile),
 		folder,
 	]);
-	const here = text.replace(WORKSPACE_FOLDER, () => folder);
+	const here = withFolder(text, folder).replaceAll(
+		"${workspaceFolder}",
+		() => folder,
+	);
 	// A whole string too: a path may have a blank in it.
 	const quoted = Array.from(
 		here.matchAll(/"((?:[^"\\\n]|\\.)*)"/gu),

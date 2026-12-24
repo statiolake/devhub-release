@@ -84,8 +84,6 @@ export interface ConversationHandle {
 	sendPendingNow(id: PendingId): Promise<void>;
 	showSignIn(signIn: McpSignIn | undefined): Promise<void>;
 	cancelLimitResume(): Promise<void>;
-	/** A task's member goes on after its usage limit when the Orchestrator has a place for it. */
-	limitResumeWhenTold(): Promise<void>;
 	/** Set, pause, resume, move or stop the Agent's loop (`AgentConversation.loop`). */
 	loop(request: LoopRequest, by: LoopSetter): Promise<void>;
 	reconsiderSleep(): void;

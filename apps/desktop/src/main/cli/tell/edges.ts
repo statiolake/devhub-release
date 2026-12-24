@@ -6,7 +6,7 @@
 
 import {
 	isTaskRef,
-	parseNodeRef,
+	type NodeRef,
 	type PlanEdge,
 	taskRef,
 } from "../../../model/plan.js";
@@ -26,7 +26,7 @@ export interface EdgesChange {
 /** `after`: what stands right before a task now. */
 export function edgesChange(
 	command: EdgesCommand,
-	after: (id: TaskId) => readonly { readonly ref: string }[],
+	after: (id: TaskId) => readonly NodeRef[],
 ): EdgesChange {
 	if (command.verb !== "task-deps-set") {
 		const self = taskRef(command.id);
@@ -44,12 +44,7 @@ export function edgesChange(
 	for (const one of command.sets) {
 		const to = taskRef(one.id);
 		// Its gates stay as they are.
-		const now = new Set(
-			after(one.id).flatMap(({ ref: text }) => {
-				const ref = parseNodeRef(text);
-				return ref !== undefined && isTaskRef(ref) ? [ref] : [];
-			}),
-		);
+		const now = new Set(after(one.id).filter(isTaskRef));
 		const wanted = new Set(one.after.map((id) => taskRef(id)));
 		for (const from of now) if (!wanted.has(from)) remove.push({ from, to });
 		for (const from of wanted) if (!now.has(from)) add.push({ from, to });

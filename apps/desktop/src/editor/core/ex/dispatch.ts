@@ -31,14 +31,14 @@ import { fromEnds, type LineSpan, mergeSharing } from "../lineSpans";
 import { vimError } from "../../../model/vimErrors";
 import { lastVisual } from "../actions/visual";
 import { markAt, markName } from "../actions/marks";
-import type { CommandContext, ExCommand } from "../context";
-import { ignorecase, smartcase, wrapscan } from "../options/search";
+import type { CommandContext, ExCommand, ExContext } from "../context";
+import { wrapscan } from "../options/search";
 import {
   checkedPattern,
   findMatch,
   missedText,
   patternOf,
-  searchMatchCase,
+  matchCaseFor,
   takePattern,
 } from "../search";
 import { lastSubstitute } from "./lastSubstitute";
@@ -83,7 +83,7 @@ function patternLine(
   const found = findMatch(
     ctx.buffer,
     pattern,
-    searchMatchCase(wanted, ctx.option(ignorecase), ctx.option(smartcase)),
+    matchCaseFor(ctx, wanted),
     from,
     backwards,
     ctx.option(wrapscan),
@@ -280,6 +280,18 @@ export function resolveCommand(
     ...(parsed.register !== undefined ? { register: parsed.register } : {}),
     ...(parsed.count !== undefined ? { count: parsed.count } : {}),
   };
+}
+
+/** A command's argument that is a count (`:bn [N]`, `:tabn [N]`): `undefined` when there is none, `"refused"` (said) for anything but digits. */
+export function countArgument(
+  ctx: ExContext,
+  arg: string,
+): number | undefined | "refused" {
+  const typed = arg.trim();
+  if (typed === "") return undefined;
+  if (/^\d+$/u.test(typed)) return Number(typed);
+  ctx.error(vimError.trailing(typed));
+  return "refused";
 }
 
 /**

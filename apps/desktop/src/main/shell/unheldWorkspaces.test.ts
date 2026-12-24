@@ -49,7 +49,6 @@ const unheldIds = (model: ReturnType<typeof scratchModel>) =>
 describe("what holds a Workspace open", () => {
 	const ws = (overrides: Partial<HeldWorkspace>): HeldWorkspace => ({
 		id: aWorkspaceId("w"),
-		label: "w",
 		agents: [],
 		...overrides,
 	});

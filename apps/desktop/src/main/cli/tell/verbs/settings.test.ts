@@ -74,6 +74,26 @@ describe("settings check", () => {
 		expect(parseTellArguments(["settings", "lint"]).kind).toBe("invalid");
 	});
 
+	it("reads no file on DevHub's machine for who asks: the text is what they sent", async () => {
+		const { service } = setup();
+		const dir = mkdtempSync(join(tmpdir(), "dh-settings-check-"));
+		try {
+			const file = join(dir, "settings.toml");
+			writeFileSync(file, "version = 4\nonly_here = 1\n");
+			const check = { verb: "settings-check", file } as const;
+			await expect(service.run(check, outside)).rejects.toThrow(
+				/中身が届いていない/u,
+			);
+			const sent = await service.run(
+				{ ...check, source: "version = 4\n" },
+				outside,
+			);
+			expect(sent.message).toBe(`${file}: OK。DevHub はこのまま読み込めます。`);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("checks the settings tree's files as their readers take them: editor-settings.toml beside, a Workspace's own, one file by its name", async () => {
 		const { ports, service } = setup();
 		const dir = mkdtempSync(join(tmpdir(), "dh-settings-tree-"));

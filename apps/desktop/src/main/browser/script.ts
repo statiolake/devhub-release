@@ -52,12 +52,20 @@ import {
 import { MODIFIER_BITS } from "./keys.js";
 import { fillLogin } from "./loginFill.js";
 import { capture, evaluate, goTo, reload } from "./pageActs.js";
-import { fillElement } from "./pageFill.js";
+import {
+	CHECKED,
+	chooseOptions,
+	fillElement,
+	setChecked,
+	type WantedOption,
+} from "./pageFill.js";
 import {
 	clickElement,
 	hoverElement,
 	pageSnapshot,
 	pressKey,
+	thrownWords,
+	typeKeys,
 	type EvaluateResult,
 } from "./pageHands.js";
 import { openScriptPage, type ScriptPage } from "./scriptPage.js";
@@ -326,6 +334,7 @@ const RESOLVE = String.raw`function (steps) {
     if (tag === "section" && (el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby"))) return "region";
     return "";
   };
+  const checkedOf = ${CHECKED};
   const textOf = (el) => el.innerText !== undefined ? el.innerText : el.textContent;
   const labelsOf = (el) => {
     const out = [];
@@ -374,7 +383,7 @@ const RESOLVE = String.raw`function (steps) {
         if (step.kind === "role") {
           ok = roleOf(el) === step.role && (step.includeHidden === true || !hidden(el));
           if (ok && step.name !== undefined) ok = test(nameOf(el), step.name, step);
-          if (ok && step.checked !== undefined) ok = (el.checked === true || el.getAttribute("aria-checked") === "true") === step.checked;
+          if (ok && step.checked !== undefined) ok = (checkedOf(el) === true) === step.checked;
           if (ok && step.disabled !== undefined) ok = (el.disabled === true || el.getAttribute("aria-disabled") === "true") === step.disabled;
           if (ok && step.level !== undefined) ok = Number((el.localName.match(/^h([1-6])$/) || [])[1] || el.getAttribute("aria-level")) === step.level;
         } else if (step.kind === "text") {
@@ -402,6 +411,9 @@ interface Resolved {
 
 const GROUP = "devhub-script";
 
+/** How long a call waits when the script names no `timeout`: Playwright's own. */
+const WAIT_MS = 30_000;
+
 /**
  * One run's DevHub side: the calls a script makes, each on the tab it
  * names, through a debugger client of the run's own.
@@ -416,6 +428,8 @@ class ScriptHost implements ScriptPort {
 		private readonly browser: WorkspaceBrowser,
 		private readonly caller: DriverCaller,
 		private readonly gate: () => string | undefined,
+		/** The run itself is on a page nothing is kept of (`Doing.unkept`). */
+		private readonly unkept: () => void,
 	) {
 		const tabs = browser.tabs();
 		let current: BrowserTab | undefined;
@@ -570,6 +584,10 @@ class ScriptHost implements ScriptPort {
 						...(typeof args["container"] === "string"
 							? { named: args["container"] }
 							: {}),
+						unkept: () => {
+							doing.unkept();
+							this.unkept();
+						},
 					});
 					doing.on(tab);
 					if (!keeps(tab.container))
@@ -582,6 +600,7 @@ class ScriptHost implements ScriptPort {
 				}
 				if (op === "cookies") return this.cookies(args);
 				const tab = this.tab(args["page"]);
+				if (!keeps(tab.container)) this.unkept();
 				if (asked.quiet === true) doing.about(tab);
 				else doing.on(tab);
 				return this.pageCall(op, args, tab, await this.client(tab));
@@ -646,7 +665,7 @@ class ScriptHost implements ScriptPort {
 		tab: BrowserTab,
 		client: MuxClient,
 	): Promise<unknown> {
-		const timeout = Math.max(0, Number(args["timeout"] ?? 30_000));
+		const timeout = Math.max(0, Number(args["timeout"] ?? WAIT_MS));
 		switch (op) {
 			case "url":
 				return tab.contents.getURL();
@@ -826,7 +845,7 @@ class ScriptHost implements ScriptPort {
 			result.result.objectId === undefined
 		)
 			throw new Refusal(
-				`locator を解決できなかった: ${programSaid(result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text ?? "答えなし")}`,
+				`locator を解決できなかった: ${programSaid(thrownWords(result.exceptionDetails, "答えなし"))}`,
 			);
 		const arrayId = result.result.objectId;
 		const count = await this.on(
@@ -851,13 +870,7 @@ class ScriptHost implements ScriptPort {
 			awaitPromise: true,
 		})) as EvaluateResult;
 		if (result.exceptionDetails !== undefined)
-			throw new Refusal(
-				programSaid(
-					result.exceptionDetails.exception?.description ??
-						result.exceptionDetails.text ??
-						"例外",
-				),
-			);
+			throw new Refusal(programSaid(thrownWords(result.exceptionDetails)));
 		return result.result.value;
 	}
 
@@ -941,7 +954,7 @@ class ScriptHost implements ScriptPort {
 								? "if (!('value' in el)) throw new Error('<input>・<textarea>・<select> 要素ではない'); return el.value;"
 								: action === "getAttribute"
 									? "return el.getAttribute(a[0]);"
-									: "if (el.type === 'checkbox' || el.type === 'radio') return el.checked; const v = el.getAttribute('aria-checked'); if (v === null) throw new Error('チェックボックスでもラジオボタンでもない'); return v === 'true';";
+									: `const checked = (${CHECKED})(el); if (checked === null) throw new Error('チェックボックスでもラジオボタンでもない'); return checked;`;
 				return first(
 					arrayId,
 					body,
@@ -954,7 +967,7 @@ class ScriptHost implements ScriptPort {
 					throw new Refusal(
 						`locator.waitFor: state ${JSON.stringify(state)} は visible・hidden・attached・detached のどれでもない。`,
 					);
-				const timeout = Math.max(0, Number(args["timeout"] ?? 30_000));
+				const timeout = Math.max(0, Number(args["timeout"] ?? WAIT_MS));
 				const deadline = Date.now() + timeout;
 				for (;;) {
 					// Nothing is asked of a page a secret was filled into: it is
@@ -1052,59 +1065,44 @@ class ScriptHost implements ScriptPort {
 						);
 						return null;
 					}
-					await client.send("DOM.focus", { backendNodeId: node });
-					if (action === "type") {
-						for (const char of text)
-							await pressKey(client, char === "\n" ? "Enter" : char);
-					} else await pressKey(client, text);
+					if (action === "type") await typeKeys(client, node, text);
+					else {
+						await client.send("DOM.focus", { backendNodeId: node });
+						await pressKey(client, text);
+					}
 					return null;
 				}
 			}
 			case "check": {
-				const want = args["checked"] !== false;
-				const { arrayId, node } = await this.only(
+				const { node } = await this.only(
 					tab,
 					client,
 					steps,
 					description,
 					"check",
 				);
-				const state = () =>
-					first(
-						arrayId,
-						"if (el.type === 'checkbox' || el.type === 'radio') return el.checked; const v = el.getAttribute('aria-checked'); return v === null ? null : v === 'true';",
-					);
-				const before = await state();
-				if (before === null)
-					throw new Refusal(
-						`locator.check: ${description} はチェックボックスでもラジオボタンでもない。`,
-					);
-				if (before === want) return null;
-				await clickElement(client, node, description);
-				if ((await state()) !== want)
-					throw new Refusal(
-						`locator.check: ${description} をクリックしても状態が変わらなかった。`,
-					);
+				await setChecked(
+					client,
+					node,
+					`locator.check: ${description}`,
+					args["checked"] !== false,
+				);
 				return null;
 			}
 			case "selectOption": {
-				const { arrayId } = await this.only(
+				const { node } = await this.only(
 					tab,
 					client,
 					steps,
 					description,
 					"selectOption",
 				);
-				const result = (await first(
-					arrayId,
-					"const wanted = a[0]; if (!(el instanceof HTMLSelectElement)) return { error: '<select> 要素ではない' }; const options = [...el.options]; const found = wanted.map((w) => options.find((o) => (w.value !== undefined && o.value === w.value) || (w.label !== undefined && o.label === w.label) || (w.index !== undefined && o.index === w.index) || (w.value !== undefined && w.label === undefined && o.label === w.value))); const lost = wanted.filter((w, i) => !found[i]); if (lost.length) return { error: 'it has no option ' + lost.map((w) => JSON.stringify(w)).join(', ') }; for (const o of options) o.selected = found.includes(o); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return { values: found.map((o) => o.value) };",
-					[args["values"]],
-				)) as { error?: string; values?: string[] };
-				if (result.error !== undefined)
-					throw new Refusal(
-						`locator.selectOption: ${description}: ${result.error}`,
-					);
-				return result.values ?? [];
+				return chooseOptions(
+					client,
+					node,
+					`locator.selectOption: ${description}`,
+					args["values"] as readonly WantedOption[],
+				);
 			}
 			default:
 				throw new Refusal(
@@ -1193,13 +1191,14 @@ export async function runBrowserScript(
 		readonly timeoutMs: number;
 	},
 	caller: DriverCaller,
+	unkept: () => void,
 ): Promise<DriverAnswer> {
 	if (command.source === undefined)
 		throw new Refusal(
 			`${command.filename} を読めなかったため、動かすスクリプトがない。`,
 		);
 	const gate = () => browser.control.offReason();
-	const host = new ScriptHost(driver, browser, caller, gate);
+	const host = new ScriptHost(driver, browser, caller, gate, unkept);
 	const run = startScript(
 		command.source,
 		command.filename,

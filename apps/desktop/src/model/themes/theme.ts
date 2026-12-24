@@ -28,6 +28,7 @@ import {
   oklchOf,
   shiftLightness,
   withContrast,
+  TEXT_CONTRAST,
 } from "./color.js";
 import { DEVHUB_THEMES } from "./devhubThemes.js";
 import { codeColors } from "./codeRoles.js";
@@ -206,7 +207,7 @@ export function shellPaletteOfTheme(theme: Theme): ShellPalette {
   const brightBlue = theme.palette[12] ?? blue;
   const picked =
     contrast(blue, ground) >= contrast(brightBlue, ground) ? blue : brightBlue;
-  const accent = withContrast(picked, ground, 4.5);
+  const accent = withContrast(picked, ground, TEXT_CONTRAST);
   const accentInk =
     contrast(ground, accent) >= contrast(theme.foreground, accent)
       ? ground

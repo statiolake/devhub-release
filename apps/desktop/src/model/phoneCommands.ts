@@ -5,8 +5,8 @@
  * these (`main/web/phoneParts.ts` refuses every other line before anything
  * runs). Each does the act of a call already on the phone's list, so
  * running a command gives the phone nothing it did not have
- * (`webServer.test.ts` names that call for each), and says whether what it
- * does is drawn on the desktop, which the phone says.
+ * (`webServer.test.ts` names that call for each). One that `opens` a sheet is
+ * the page's own to run: it draws the sheet itself (`web/phoneModals.ts`).
  *
  * Only commands of no subject: a command acts on the desktop's selection,
  * which the phone's page need not show.
@@ -15,15 +15,15 @@
 import type { CommandId } from "./commands.js";
 
 export interface PhoneCommand {
-  /** What it does is drawn on the desktop (a sheet): the phone says so. */
-  readonly onDesktop?: true;
+  /** The sheet it is, which the page draws: DevHub is not asked. */
+  readonly opens?: "workspace-picker" | "issue-assignment";
 }
 
 export const PHONE_COMMANDS: Readonly<
   Partial<Record<CommandId, PhoneCommand>>
 > = {
-  add_workspace: { onDesktop: true },
-  open_issue_picker: { onDesktop: true },
+  add_workspace: { opens: "workspace-picker" },
+  open_issue_picker: { opens: "issue-assignment" },
   orchestrator_start: {},
   orchestrator_recheck: {},
   orchestrator_full: {},

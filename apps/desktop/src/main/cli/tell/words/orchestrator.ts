@@ -3,6 +3,10 @@
  * subject of it with what it needs (`status`, `board`).
  */
 
+import {
+	SAVING_FORK_CAP,
+	SAVING_MAX_RUNNING,
+} from "../../../../model/orchestratorModes.js";
 import { timeLength } from "../../../../model/amounts.js";
 import { escalationRef } from "../../../../model/raised.js";
 import {
@@ -35,9 +39,12 @@ import { statusTold } from "../../../../model/memberState.js";
 import { notGivenWords, pollTimes } from "../../../../model/githubHealth.js";
 import { planWindowWords } from "../../../../model/usageClis.js";
 import type { ModeSwitch } from "../../../orchestrator/modeSwitch.js";
-import { type TellReview } from "./workspace.js";
+import { pullState, type TellReview } from "./workspace.js";
 import { raisedLines, taskDetailLines, taskLine } from "./task.js";
 import { iso } from "./time.js";
+
+/** What saving is. */
+const LOWERED = `並列を抑えた full (リーダーの番は最大 ${String(SAVING_FORK_CAP)}、実行中のタスクは最大 ${String(SAVING_MAX_RUNNING)})`;
 
 /** The mode in words: what it does, and why when saving was automatic. */
 export function modeLine({
@@ -51,8 +58,8 @@ export function modeLine({
 			return "mode: off (届くのはマスターの言葉とピン留めしたタスクだけ。いま成り立っていることは再開時に一度伝える。GitHub は読み続ける。起動時はいつも off)";
 		case "saving":
 			return auto === undefined
-				? "mode: saving (選択): 並列を抑えた full (リーダーの番は最大 2、実行中のタスクは最大 2)"
-				: `mode: saving (自動: ${planWindowWords(auto)}が ${String(Math.round(auto.usedPercent))}%、節約のしきい値 ${String(auto.threshold)}%): 並列を抑えた full (リーダーの番は最大 2、実行中のタスクは最大 2)。リセットされると full に戻る`;
+				? `mode: saving (選択): ${LOWERED}`
+				: `mode: saving (自動: ${planWindowWords(auto)}が ${String(Math.round(auto.usedPercent))}%、節約のしきい値 ${String(auto.threshold)}%): ${LOWERED}。リセットされると full に戻る`;
 	}
 }
 
@@ -281,7 +288,7 @@ export function subjectText(
 				...(review === undefined
 					? []
 					: [
-							`workspace  issue ${review.issue === null ? "none" : `#${String(review.issue.number)} ${review.issue.state}`}, pull request ${review.pullRequest === null ? "none" : `#${String(review.pullRequest.number)} ${review.pullRequest.draft ? "draft" : review.pullRequest.state}, review ${review.pullRequest.review}`}, unresolved ${review.conversations === null ? "-" : String(review.conversations.unresolved)}, checks ${review.checks === null ? "none" : review.checks.state}`,
+							`workspace  issue ${review.issue === null ? "none" : `#${String(review.issue.number)} ${review.issue.state}`}, pull request ${review.pullRequest === null ? "none" : `#${String(review.pullRequest.number)} ${pullState(review.pullRequest)}, review ${review.pullRequest.review}`}, unresolved ${review.conversations === null ? "-" : String(review.conversations.unresolved)}, checks ${review.checks === null ? "none" : review.checks.state}`,
 						]),
 				found.needsAction === undefined
 					? "needs action: no"

@@ -6,7 +6,12 @@
  * Pure: on the tasks file, handed `now`.
  */
 
-import { gateId, type TaskId, type GateId } from "./orchestrationIds.js";
+import {
+  gateMark,
+  gateId,
+  type TaskId,
+  type GateId,
+} from "./orchestrationIds.js";
 import type { TasksFile } from "./tasksFile.js";
 import { planOf, withEdges } from "./tasksPlan.js";
 import {
@@ -16,6 +21,7 @@ import {
   type Satisfier,
   checkedGate,
   type ItemChange,
+  GATE_KINDS,
 } from "./gateTerms.js";
 import {
   CardStateRefusal,
@@ -29,6 +35,14 @@ import {
 } from "./plan.js";
 import type { Task } from "./tasks.js";
 
+/** The most of a note that is kept on a gate: what it waits for, or what was checked. */
+export const GATE_NOTE_LIMIT = 500;
+
+/** `note` as a gate keeps it. */
+export function gateNote(note: string): string {
+  return note.trim().slice(0, GATE_NOTE_LIMIT);
+}
+
 /** A gate as `task gate new` asks for one. */
 export interface NewGate {
   readonly conditions: readonly GateTerm[];
@@ -41,6 +55,29 @@ export interface NewGate {
   readonly expectAt?: number;
 }
 
+/** Refused: a gate that waits for nothing, or for more than it may; `verb`: what asks for it. */
+export function conditionsChecked(
+  until: readonly GateTerm[],
+  verb: "task gate new" | "task gate edit",
+): void {
+  if (until.length === 0)
+    throw new GateTermError(
+      `${verb} には --until <condition> (${GATE_KINDS.map((one) => `${one}:`).join("、")}) を付けてください。`,
+    );
+  if (until.length > GATE_CONDITIONS_MAX)
+    throw new GateTermError(
+      `ゲートの --until は ${String(GATE_CONDITIONS_MAX)} 個まで (どれか 1 つで満たす) です。`,
+    );
+}
+
+/** Refused: a gate that nothing waits for. */
+export function beforeChecked(before: readonly NodeRef[]): void {
+  if (before.length === 0)
+    throw new GateTermError(
+      "task gate new には --before <task> を付けてください: ゲートを待つ作業です。",
+    );
+}
+
 /**
  * A gate's conditions as `task gate edit --until` gives them, whole: checked
  * as a new gate's are (one to `GATE_CONDITIONS_MAX`), each `changed:` item
@@ -50,14 +87,7 @@ function conditionsEdited(
   was: readonly GateTerm[],
   until: readonly GateTerm[],
 ): readonly GateTerm[] {
-  if (until.length === 0)
-    throw new GateTermError(
-      "ゲートには待つものを付けてください: --until <条件> (cmd:、time:、external:、changed:)。",
-    );
-  if (until.length > GATE_CONDITIONS_MAX)
-    throw new GateTermError(
-      `ゲートの --until は ${String(GATE_CONDITIONS_MAX)} 個まで (どれか 1 つで満たす) です。`,
-    );
+  conditionsChecked(until, "task gate edit");
   return until.map((one) => {
     if (one.kind !== "changed") return one;
     const kept = was.find(
@@ -83,7 +113,7 @@ export function refuseSelfHeld(
     const why = plan.selfHeld(id);
     if (why !== undefined)
       throw new PlanError(
-        `gate=${String(id)} は行き詰まります: ${why}。ほかに満たす者を --by で指定してください。何も変えていません。`,
+        `${gateMark(id)} は行き詰まります: ${why}。ほかに満たす者を --by で指定してください。何も変えていません。`,
       );
   }
 }
@@ -108,7 +138,7 @@ export function refuseGates(
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 function gateRuleWords(id: GateId, why: string): string {
-  return `gate=${String(id)} は付けられません: ${why}。ゲートを付けられるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクだけです。条件は cmd:、external:、time:、changed: と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (マスターのものはスクリーナーを通ってマスターに出ます)。何も変えていません。`;
+  return `${gateMark(id)} は付けられません: ${why}。ゲートを付けられるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクだけです。条件は cmd:、external:、time:、changed: と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (マスターのものはスクリーナーを通ってマスターに出ます)。何も変えていません。`;
 }
 
 /** What `task gate edit` changes of a gate; what is absent stays. */
@@ -134,14 +164,8 @@ export function gateMade(
   requireTask: (id: TaskId) => Task,
 ): { readonly file: TasksFile; readonly gate: Gate } {
   const conditions = request.conditions;
-  if (conditions.length === 0)
-    throw new GateTermError(
-      "ゲートには待つものを付けてください: --until <条件> (cmd:、time:、external:、changed:)。",
-    );
-  if (conditions.length > GATE_CONDITIONS_MAX)
-    throw new GateTermError(
-      `ゲートの --until は ${String(GATE_CONDITIONS_MAX)} 個まで (どれか 1 つで満たす) です。`,
-    );
+  conditionsChecked(conditions, "task gate new");
+  beforeChecked(request.before);
   const timesOnly = conditions.every((one) => one.kind === "time");
   const by: Satisfier | undefined =
     request.by ?? (timesOnly ? { kind: "clock" } : undefined);
@@ -154,10 +178,6 @@ export function gateMade(
       "--by clock は時刻だけのゲート用です。ほかの条件を満たす者を指定してください。",
     );
   if (by.kind === "task") requireTask(by.task);
-  if (request.before.length === 0)
-    throw new GateTermError(
-      "ゲートには止めるものを付けてください: --before <task> (それを待つ作業)。",
-    );
   const id = gateId(file.nextGate);
   const gate: Gate = {
     id,
@@ -165,7 +185,7 @@ export function gateMade(
     by,
     ...(request.note === undefined || request.note.trim() === ""
       ? {}
-      : { note: request.note.trim().slice(0, 500) }),
+      : { note: gateNote(request.note) }),
     ...(request.expectMs === undefined ? {} : { expectMs: request.expectMs }),
     ...(request.expectAt === undefined ? {} : { expectAt: request.expectAt }),
     createdAt: now,
@@ -238,7 +258,7 @@ export function gateEdited(
     const timesOnly = conditions.every((one) => one.kind === "time");
     if (by.kind === "clock" && !timesOnly)
       throw new GateTermError(
-        `--by clock は時刻だけのゲート用です。gate=${String(id)} は時計のゲート (時刻だけ) なので、ほかの条件にするなら満たす者を同じ task gate edit の --by で指定してください (agent=<id>、%<t>、DevHub の外の誰か)。何も変えていません。`,
+        `--by clock は時刻だけのゲート用です。${gateMark(id)} は時計のゲート (時刻だけ) なので、ほかの条件にするなら満たす者を同じ task gate edit の --by で指定してください (agent=<id>、%<t>、DevHub の外の誰か)。何も変えていません。`,
       );
   }
   const { expectMs: _ms, expectAt: _at, checked: _checked, ...rest } = gate;
@@ -259,7 +279,7 @@ export function gateEdited(
           ...(edit.expectMs === undefined ? {} : { expectMs: edit.expectMs }),
           ...(edit.expectAt === undefined ? {} : { expectAt: edit.expectAt }),
         }),
-    ...(edit.note === undefined ? {} : { note: edit.note }),
+    ...(edit.note === undefined ? {} : { note: gateNote(edit.note) }),
   };
   const edited = {
     ...file,
@@ -289,15 +309,15 @@ export function gateFoundUnmet(
   const id = gate.id;
   if (gate.satisfied !== undefined)
     throw new GateTermError(
-      `gate=${String(id)} is met already (${gate.satisfied.how}).`,
+      `${gateMark(id)} is met already (${gate.satisfied.how}).`,
     );
   if (!checkedGate(gate.conditions))
     throw new GateTermError(
-      `gate=${String(id)} は DevHub が自分で読みます (${gate.conditions.map((one) => one.kind).join(", ")})。答えることはありません。`,
+      `${gateMark(id)} は DevHub が自分で読みます (${gate.conditions.map((one) => one.kind).join(", ")})。答えることはありません。`,
     );
   if (planOf(file).gateState(id) !== "open")
     throw new GateTermError(
-      `gate=${String(id)} はまだ有効ではありません。その前のものが満たされていないので、聞かれません。`,
+      `${gateMark(id)} はまだ有効ではありません。その前のものが満たされていないので、聞かれません。`,
     );
   const text = note.trim();
   if (text === "")
@@ -306,7 +326,7 @@ export function gateFoundUnmet(
     );
   const next: Gate = {
     ...gate,
-    checked: { at: now, note: text.slice(0, 300) },
+    checked: { at: now, note: gateNote(text) },
   };
   return {
     file: {

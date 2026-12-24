@@ -21,6 +21,7 @@ import {
 	type ContainerAttachment,
 } from "../../model/container.js";
 import { abbreviateHome } from "../../model/location.js";
+import type { Reason } from "../../model/refusal.js";
 import type { ContainerRef } from "../../../../../packages/extension-api/devhub.js";
 import {
 	canonicalMounts,
@@ -40,7 +41,10 @@ import {
 } from "../runtime/dockerJson.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import { containerTerminalArgv } from "../terminal/containerTerminal.js";
+import {
+	type ContainerTerminal,
+	containerTerminalArgv,
+} from "../terminal/containerTerminal.js";
 import { portFailure } from "../terminal/ports.js";
 
 /** One running container, as the quick pick offers it. */
@@ -170,11 +174,11 @@ export async function verifiedAttachment(
 	const container = await locateContainer(docker, input.ref, input.folder);
 	const mounts = await canonicalMounts(docker.machine, container.mounts);
 	if (pathMapFromMounts(mounts).toToolchain(input.folder) === undefined) {
-		throw portFailure("unavailable", {
-			reason: {
-				message: `The container ${container.name} on ${docker.machineLabel} mounts nothing of ${abbreviateHome(input.folder, input.home)}, so its toolchain would see other files. Choose a container that mounts the folder.`,
-				shown: `${docker.machineShown("の")}コンテナ ${container.name} には ${abbreviateHome(input.folder, input.home)} がマウントされていないため、同じファイルを使えません。このフォルダをマウントしているコンテナを選んでください。`,
-			},
+		throw notMounted(docker, container.name, input, {
+			message:
+				"its toolchain would see other files. Choose a container that mounts the folder.",
+			shown:
+				"同じファイルを使えません。このフォルダをマウントしているコンテナを選んでください。",
 		});
 	}
 	return {
@@ -189,6 +193,33 @@ export async function verifiedAttachment(
 	};
 }
 
+/** The container a Workspace's toolchain is; a caller asks of one that is no container only by mistake. */
+function containerOf(toolchain: ToolchainRuntime): ContainerToolchain {
+	if (toolchain instanceof ContainerToolchain) return toolchain;
+	throw portFailure("unavailable", {
+		reason: {
+			message: "The Workspace's toolchain is not a container.",
+			shown: "このワークスペースはコンテナを使っていません。",
+		},
+	});
+}
+
+/** The container called `name` mounts nothing of the folder, `so` what cannot be done. */
+function notMounted(
+	docker: DockerOnMachine,
+	name: string,
+	at: { readonly folder: string; readonly home?: string | undefined },
+	so: Reason,
+): Error {
+	const folder = abbreviateHome(at.folder, at.home);
+	return portFailure("unavailable", {
+		reason: {
+			message: `The container ${name} on ${docker.machineLabel} mounts nothing of ${folder}, so ${so.message}`,
+			shown: `${docker.machineShown("の")}コンテナ ${name} には ${folder} がマウントされていないため、${so.shown}`,
+		},
+	});
+}
+
 /**
  * The window `terminal.run` opens in a Workspace's container: `argv`
  * itself, as the container's user in the Workspace's folder, never through
@@ -201,23 +232,13 @@ export function containerRunWindow(input: {
 	readonly folder: string;
 	readonly argv: readonly string[];
 	readonly name: string;
-}): ContainerTerminalWindow {
-	const { toolchain } = input;
-	if (!(toolchain instanceof ContainerToolchain)) {
-		throw portFailure("unavailable", {
-			reason: {
-				message: "The Workspace's toolchain is not a container.",
-				shown: "このワークスペースはコンテナを使っていません。",
-			},
-		});
-	}
+}): ContainerWindow {
+	const toolchain = containerOf(input.toolchain);
 	const folder = toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
-		throw portFailure("unavailable", {
-			reason: {
-				message: `The container ${toolchain.containerName} mounts nothing of ${input.folder}.`,
-				shown: `コンテナ ${toolchain.containerName} には ${input.folder} がマウントされていません。`,
-			},
+		throw notMounted(input.docker, toolchain.containerName, input, {
+			message: "there is no folder to open its terminal in.",
+			shown: "ターミナルを開くフォルダがありません。",
 		});
 	}
 	return {
@@ -237,11 +258,16 @@ export function containerRunWindow(input: {
 }
 
 /** A window to open in a Workspace's terminal: its name and what it runs. */
-export interface ContainerTerminalWindow {
+export interface ContainerWindow {
 	readonly name: string;
 	readonly argv: readonly string[];
 	/** What `docker` reads of the person's environment, for the window (`dockerEnvironment`). */
 	readonly env: Readonly<Record<string, string>>;
+}
+
+/** The window of a container terminal, and what the terminal is. */
+export interface ContainerTerminalWindow extends ContainerWindow {
+	readonly terminal: ContainerTerminal;
 }
 
 /**
@@ -280,34 +306,25 @@ export function containerTerminalWindow(input: {
 	readonly inContainer?: string;
 	readonly home: string | undefined;
 }): ContainerTerminalWindow {
-	const { toolchain } = input;
-	if (!(toolchain instanceof ContainerToolchain)) {
-		throw portFailure("unavailable", {
-			reason: {
-				message: "The Workspace's toolchain is not a container.",
-				shown: "このワークスペースはコンテナを使っていません。",
-			},
-		});
-	}
+	const toolchain = containerOf(input.toolchain);
 	const folder = input.inContainer ?? toolchain.paths.toToolchain(input.folder);
 	if (folder === undefined) {
-		throw portFailure("unavailable", {
-			reason: {
-				message: `The container ${toolchain.containerName} on ${input.docker.machineLabel} mounts nothing of ${abbreviateHome(input.folder, input.home)}, so there is no folder to open its terminal in.`,
-				shown: `${input.docker.machineShown("の")}コンテナ ${toolchain.containerName} には ${abbreviateHome(input.folder, input.home)} がマウントされていないため、ターミナルを開くフォルダがありません。`,
-			},
+		throw notMounted(input.docker, toolchain.containerName, input, {
+			message: "there is no folder to open its terminal in.",
+			shown: "ターミナルを開くフォルダがありません。",
 		});
 	}
+	const terminal: ContainerTerminal = {
+		docker: input.docker.program,
+		containerId: toolchain.containerId,
+		...(toolchain.user === undefined ? {} : { user: toolchain.user }),
+		mark: randomUUID(),
+	};
 	return {
 		env: dockerEnvironment(input.environment),
 		name: `container ${toolchain.containerName}`,
-		argv: containerTerminalArgv({
-			docker: input.docker.program,
-			containerId: toolchain.containerId,
-			user: toolchain.user,
-			folder,
-			mark: randomUUID(),
-		}),
+		terminal,
+		argv: containerTerminalArgv(terminal, folder),
 	};
 }
 

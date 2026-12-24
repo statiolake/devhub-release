@@ -5,13 +5,26 @@
 
 import type { PageId } from "./pageId.js";
 import type { LayoutRect } from "./geometry.js";
-import type { LayoutNode, LayoutTab, WorkspaceLayout } from "./layoutShape.js";
+import type {
+  LayoutNode,
+  LayoutTab,
+  SplitAxis,
+  WorkspaceLayout,
+} from "./layoutShape.js";
 import { sized, splitShares } from "./layoutShares.js";
 
 /** Which way a pane is from another, or which edge a pane goes to. */
 export type LayoutDirection = (typeof DIRECTIONS)[number];
 
 export const DIRECTIONS = ["left", "right", "up", "down"] as const;
+
+/** A direction, in words. */
+export const DIRECTION_WORDS: Readonly<Record<LayoutDirection, string>> = {
+  left: "左",
+  right: "右",
+  up: "上",
+  down: "下",
+};
 
 /** The terminal area of a Workspace, in cells, as its page last measured it. */
 export interface LayoutArea {
@@ -51,13 +64,13 @@ export const DEFAULT_AREA: LayoutArea = { cols: 160, rows: 48 };
 export const DEFAULT_CELL = { width: 8, height: 16 } as const;
 
 /** A cell's pixels along a split of `axis`. */
-export function cellAlong(area: LayoutArea, axis: "row" | "column"): number {
+export function cellAlong(area: LayoutArea, axis: SplitAxis): number {
   const cell = area.cell ?? DEFAULT_CELL;
   return axis === "row" ? cell.width : cell.height;
 }
 
 /** The least a pane not fixed keeps along a split of `axis`, in cells (`splitShares`). */
-function leastAlong(area: LayoutArea, axis: "row" | "column"): number {
+function leastAlong(area: LayoutArea, axis: SplitAxis): number {
   return axis === "row" ? (area.least?.cols ?? 1) : 1;
 }
 
@@ -79,7 +92,7 @@ export interface PaneCells extends CellRect {
   readonly tab: number;
 }
 
-export function axisOf(direction: LayoutDirection): "row" | "column" {
+export function axisOf(direction: LayoutDirection): SplitAxis {
   return direction === "left" || direction === "right" ? "row" : "column";
 }
 
@@ -93,9 +106,13 @@ export function layOut(
   );
 }
 
-/** Integer extents for weights over `total` cells, each at least one. */
-export function extents(weights: readonly number[], total: number): number[] {
-  const whole = weights.reduce((a, b) => a + b, 0);
+/** Whole extents for weights over `total` (cells, pixels), tiling it exactly, each at least `least`. */
+function extents(
+  weights: readonly number[],
+  total: number,
+  least: number,
+): number[] {
+  const whole = weights.reduce((a, b) => a + b, 0) || 1;
   const out: number[] = [];
   let used = 0;
   let acc = 0;
@@ -103,7 +120,7 @@ export function extents(weights: readonly number[], total: number): number[] {
     acc += weight;
     const end =
       i === weights.length - 1 ? total : Math.round((acc / whole) * total);
-    const size = Math.max(1, end - used);
+    const size = Math.max(least, end - used);
     out.push(size);
     used += size;
   }
@@ -124,6 +141,7 @@ export function splitCells(
       leastAlong(area, node.axis),
     ),
     length,
+    1,
   );
 }
 
@@ -192,7 +210,7 @@ export interface PixelSeam {
   /** The split, by its children's indices from the tab's root. */
   readonly path: readonly number[];
   readonly index: number;
-  readonly axis: "row" | "column";
+  readonly axis: SplitAxis;
   /** The seam's own line: `seam` pixels across, the split's length long. */
   readonly line: LayoutRect;
   /** The split's children's sizes along it, in whole pixels, as drawn. */
@@ -201,8 +219,14 @@ export interface PixelSeam {
   readonly bound?: true;
 }
 
+/** A split's path (`PixelSeam.path`) as one word: what a drag names it by. */
+export function pathKey(path: readonly number[]): string {
+  return path.join(".");
+}
+
 /** A drag's sizes for one split of a tab, in pixels, laid as it leaves them. */
 export interface DividedSplit {
+  /** The split (`pathKey`). */
   readonly path: string;
   readonly sizes: readonly number[];
 }
@@ -233,14 +257,15 @@ export function layOutPixels(
     }
     const row = node.axis === "row";
     const dragged =
-      dividing?.path === path.join(".")
+      dividing?.path === pathKey(path)
         ? sized(node, dividing.sizes)
         : undefined;
     const length = row ? box.width : box.height;
     const room = Math.max(0, length - seam * (node.children.length - 1));
-    const sizes = pixelExtents(
+    const sizes = extents(
       splitShares(dragged ?? node, room, 1, row ? PANE_LEAST_WIDTH : 0),
       room,
+      0,
     );
     let offset = 0;
     node.children.forEach((child, index) => {
@@ -268,21 +293,4 @@ export function layOutPixels(
   };
   walk(tab.root, rect, []);
   return { panes, seams };
-}
-
-/** Whole-pixel sizes for shares of `total`, tiling it exactly. */
-function pixelExtents(shares: readonly number[], total: number): number[] {
-  const whole = shares.reduce((a, b) => a + b, 0) || 1;
-  const out: number[] = [];
-  let used = 0;
-  let acc = 0;
-  for (const [i, share] of shares.entries()) {
-    acc += share;
-    const end =
-      i === shares.length - 1 ? total : Math.round((acc / whole) * total);
-    const size = Math.max(0, end - used);
-    out.push(size);
-    used += size;
-  }
-  return out;
 }

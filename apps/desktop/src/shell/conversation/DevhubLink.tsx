@@ -22,6 +22,8 @@
  * quiet Not found.
  */
 
+import { taskMark } from "../../model/orchestrationIds";
+import { shortId } from "../../model/idNames.js";
 import { closedRef } from "../../model/archive";
 import { recordedTime } from "../../model/clockTime";
 import { useEffect, useState, type ReactNode } from "react";
@@ -144,9 +146,7 @@ function Chip({
         return <span className="mac-place-chip-name">Orchestrator</span>;
       case "session":
         return (
-          <span className="mac-place-chip-name">
-            {target.session.slice(0, 8)}
-          </span>
+          <span className="mac-place-chip-name">{shortId(target.session)}</span>
         );
     }
   })();
@@ -280,7 +280,7 @@ function ClosedChip({
       kind={kind}
       closed
       href={href}
-      title={`${ref} は閉じています（${closed.how}, ${recordedTime(closed.at)}）${closed.taskId === undefined ? "" : `: %${String(closed.taskId)} のもの`}`}
+      title={`${ref} は閉じています（${closed.how}, ${recordedTime(closed.at)}）${closed.taskId === undefined ? "" : `: ${taskMark(closed.taskId)} のもの`}`}
     >
       <span className="mac-place-chip-sub">{ref}</span>
       <span className="mac-place-chip-name">{closed.title}</span>

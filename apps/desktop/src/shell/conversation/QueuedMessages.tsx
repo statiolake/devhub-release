@@ -59,7 +59,9 @@ import { SkillText } from "./skillTokens";
  * wait for no reason seen: one behind a message that was not sent, for the
  * person to decide about that one, since the order they were sent in is kept;
  * one of DevHub's under review, for its wording to be agreed to; one of
- * DevHub's after a turn that failed, for a turn that ends well. The longer
+ * DevHub's after a turn that failed, for a turn that ends well; any while what
+ * the Agent runs on may not be asked for more, for that, with what the person
+ * can do (`Transcript.withheld`). The longer
  * account of what "queued" means is the line's tooltip (`PENDING_TOOLTIP`),
  * not a second line under every message.
  */
@@ -71,6 +73,7 @@ export function pendingStatus(
   behindUnsent: boolean,
   unasked: boolean,
   afterFailure: boolean,
+  withheld: string | undefined,
 ): string {
   const waitsOn = waitsFor(message);
   if (waitsOn.kind === "stands") return `未送信: ${waitsOn.failure}`;
@@ -85,6 +88,7 @@ export function pendingStatus(
   if (unasked) return `${waits} · 次のメッセージと一緒に送信`;
   if (message.devhub !== undefined && afterFailure)
     return `${waits} · ターンが失敗しているため、次のターンが正常に終わると送信`;
+  if (withheld !== undefined) return `${waits} · ${withheld}`;
   return waits;
 }
 
@@ -132,6 +136,7 @@ export const QueuedMessages = memo(function QueuedMessages({
   state,
   unasked,
   afterFailure,
+  withheld,
   reportEdit,
   flushDraft,
 }: {
@@ -141,6 +146,7 @@ export const QueuedMessages = memo(function QueuedMessages({
   readonly unasked: boolean;
   /** The last turn failed (`lastEnd`): DevHub's own wait until one has ended well. */
   readonly afterFailure: boolean;
+  readonly withheld: string | undefined;
   /** Its changed words while one is open to be changed, else `undefined`: part of the draft. */
   readonly reportEdit: ReportEdit;
   /** Tell main the draft now: the keyboard left a message being changed. */
@@ -161,6 +167,7 @@ export const QueuedMessages = memo(function QueuedMessages({
           total={pending.length}
           behindUnsent={pending.slice(0, index).some(standsHeld)}
           afterFailure={afterFailure}
+          withheld={withheld}
           unasked={unasked}
           canSendNow={goesNow(message, state)}
           reportEdit={reportEdit}
@@ -181,6 +188,7 @@ function PendingItem({
   behindUnsent,
   unasked,
   afterFailure,
+  withheld,
   canSendNow,
   reportEdit,
 }: {
@@ -192,6 +200,7 @@ function PendingItem({
   readonly behindUnsent: boolean;
   readonly unasked: boolean;
   readonly afterFailure: boolean;
+  readonly withheld: string | undefined;
   readonly canSendNow: boolean;
   readonly reportEdit: ReportEdit;
 }) {
@@ -287,6 +296,7 @@ function PendingItem({
             behindUnsent,
             unasked,
             afterFailure,
+            withheld,
           )}
         </span>
         {draft === undefined ? (

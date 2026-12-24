@@ -1,5 +1,6 @@
 /** `injections.json` of a DevHub before the one list, taken into it once (`queuedInjections.ts`). */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -90,7 +91,7 @@ function start(
 	);
 	for (const [agent, all] of Object.entries(before))
 		held.set(
-			agent,
+			anAgentId(agent),
 			all.map((each) => ({
 				id: pendingId(each.id),
 				text: each.text,

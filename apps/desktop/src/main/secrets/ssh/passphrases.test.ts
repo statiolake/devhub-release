@@ -3,6 +3,7 @@
  * identity, the file it opens beside it, and neither without the other.
  */
 
+import { SecretValue } from "../secretValue.js";
 import { generateKeyPairSync } from "node:crypto";
 import {
 	mkdtempSync,
@@ -20,7 +21,8 @@ import { openKeyFile, PassphraseBook, passphraseRef } from "./passphrases.js";
 import { opensshKeyText, SshKeyRefused } from "./sshKeys.js";
 
 /** A test value: no secret. */
-const PASSPHRASE = "passphrase-for-tests-only";
+const TEXT = "passphrase-for-tests-only";
+const PASSPHRASE = new SecretValue(TEXT);
 
 let state = "";
 beforeEach(() => {
@@ -46,7 +48,7 @@ function setup() {
 function keyFile(name: string): string {
 	const path = join(state, name);
 	const { privateKey } = generateKeyPairSync("ed25519");
-	writeFileSync(path, opensshKeyText(privateKey, name, PASSPHRASE), {
+	writeFileSync(path, opensshKeyText(privateKey, name, TEXT), {
 		mode: 0o600,
 	});
 	return path;
@@ -58,11 +60,11 @@ describe("the remembered passphrases", () => {
 		const file = keyFile("id_a");
 		const key = openKeyFile(file, PASSPHRASE);
 		const kept = await book.keep(file, key, PASSPHRASE);
-		expect(kept.ref).toBe(passphraseRef(key.blob).uri);
-		expect(values.get(kept.ref)).toBe(PASSPHRASE);
+		expect(kept.ref).toEqual(passphraseRef(key.blob));
+		expect(values.get(kept.ref.uri)).toBe(TEXT);
 		const path = join(state, "ssh-passphrases.json");
 		expect(statSync(path).mode & 0o777).toBe(0o600);
-		expect(readFileSync(path, "utf8")).not.toContain(PASSPHRASE);
+		expect(readFileSync(path, "utf8")).not.toContain(TEXT);
 		expect(book.list()).toEqual([kept]);
 	});
 
@@ -99,10 +101,10 @@ describe("the remembered passphrases", () => {
 		const key = openKeyFile(other, PASSPHRASE);
 		await expect(book.keep(other, key, PASSPHRASE)).rejects.toThrow(Refusal);
 		await expect(book.remove(passphraseRef(key.blob))).rejects.toThrow(Refusal);
-		expect([...values]).toEqual([[kept.ref, PASSPHRASE]]);
+		expect([...values]).toEqual([[kept.ref.uri, TEXT]]);
 		expect(readFileSync(path, "utf8")).toBe("{ half");
 		expect(book.look().unread).toContain(path);
-		expect(book.look().unread).not.toContain(PASSPHRASE);
+		expect(book.look().unread).not.toContain(TEXT);
 	});
 
 	it("keep which key one is for while the store does not take its value away", async () => {
@@ -122,7 +124,7 @@ describe("the remembered passphrases", () => {
 
 	it("tell a key that has none from one whose passphrase is wrong", () => {
 		const file = keyFile("id_a");
-		for (const passphrase of [undefined, "wrong"])
+		for (const passphrase of [undefined, new SecretValue("wrong")])
 			expect(() => openKeyFile(file, passphrase)).toThrow(SshKeyRefused);
 	});
 });

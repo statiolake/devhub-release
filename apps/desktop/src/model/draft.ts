@@ -2,13 +2,16 @@
  * Words the person typed and has not sent: a draft (`docs/drafts.md`).
  */
 
+import { everyOf } from "./everyOf.js";
+import { randomHex } from "./randomHex.js";
 import type { SessionId } from "./ids.js";
 import type { TaskId, EscalationId } from "./orchestrationIds.js";
 import type { SentImage } from "./conversation.js";
 
 /**
  * What a draft's words are for. Each is one draft: the words of its one
- * field, or of the fields that go together as one answer. It ends when it is
+ * field, never a form's put together, so that two pieces of one are always
+ * joined as text (`draftOf`). It ends when it is
  * sent, when the person empties it, and when what it is for is gone.
  */
 export type DraftFor =
@@ -22,15 +25,18 @@ export type DraftFor =
       readonly agentId: string;
       readonly call: string;
     }
-  /**
-   * What the person answers a request of the Agent's with: the words of its
-   * questions together (`answers`), or those that go with a choice (`choice`).
-   */
+  /** The person's own words for a question of the Agent's request (`Question.id`). */
   | {
-      readonly kind: "request";
+      readonly kind: "answer";
       readonly agentId: string;
       readonly request: string;
-      readonly part: "answers" | "choice";
+      readonly question: string;
+    }
+  /** The words that go with the choice of a request that takes some (`RequestChoice.takesText`). */
+  | {
+      readonly kind: "reason";
+      readonly agentId: string;
+      readonly request: string;
     }
   /**
    * What was written in a conversation whose Agent was closed: the CLI's
@@ -82,9 +88,7 @@ export interface DraftLeft {
 
 /** A name for a picture: main knows by it which one is meant, however often it is told. */
 export function newDraftPictureId(): string {
-  // Not `randomUUID`: the phone's page may be no secure context.
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return randomHex();
 }
 
 /** A draft as a field is given it. */
@@ -133,7 +137,8 @@ const NAMED_BY: {
   agent: { agentId: "string" },
   aside: { agentId: "string" },
   subagent: { agentId: "string", call: "string" },
-  request: { agentId: "string", request: "string", part: "string" },
+  answer: { agentId: "string", request: "string", question: "string" },
+  reason: { agentId: "string", request: "string" },
   closed: { cli: "string", session: "string", part: "string" },
   closedGroup: { place: "string" },
   group: { workspaceId: "string" },
@@ -175,16 +180,15 @@ export function keyedDraft(key: string): DraftFor | undefined {
 }
 
 export function isBoardDraft(of: DraftFor): of is BoardDraftFor {
-  switch (of.kind) {
-    case "escalation":
-    case "instruction":
-    case "newRequest":
-    case "leaderMemory":
-      return true;
-    default:
-      return false;
-  }
+  return BOARD_DRAFTS.some((kind) => kind === of.kind);
 }
+
+const BOARD_DRAFTS = everyOf<BoardDraftFor["kind"]>()([
+  "escalation",
+  "instruction",
+  "newRequest",
+  "leaderMemory",
+]);
 
 /**
  * The words of several pieces as one draft, in the order they would be sent, a

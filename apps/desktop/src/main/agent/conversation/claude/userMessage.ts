@@ -52,6 +52,15 @@ export function uuidOrigin(uuid: string | undefined): SentOrigin | undefined {
 	);
 }
 
+/** A user message of the main conversation's with `content` (a text, or blocks), as the CLI reads and writes it. */
+export function userMessage(content: unknown) {
+	return {
+		type: "user",
+		message: { role: "user", content },
+		parent_tool_use_id: null,
+	} as const;
+}
+
 /**
  * A user message for stdin. One written while a turn runs is queued for that
  * turn's next step (`priority: "next"`, which the CLI also assumes when none
@@ -65,21 +74,17 @@ export function userLine(
 	midTurn: boolean,
 ): string {
 	return JSON.stringify({
-		type: "user",
+		// Plain words stay a string, as the CLI's own messages are; with
+		// images, the images come first, as the API advises.
+		...userMessage(
+			images.length === 0
+				? text
+				: [
+						...images.map(imageBlock),
+						...(text === "" ? [] : [{ type: "text", text }]),
+					],
+		),
 		uuid: originUuid(origin),
-		message: {
-			role: "user",
-			// Plain words stay a string, as the CLI's own messages are; with
-			// images, the images come first, as the API advises.
-			content:
-				images.length === 0
-					? text
-					: [
-							...images.map(imageBlock),
-							...(text === "" ? [] : [{ type: "text", text }]),
-						],
-		},
-		parent_tool_use_id: null,
 		session_id: "",
 		...(midTurn ? { priority: "next" } : {}),
 		[ORIGIN_KEY]: origin,

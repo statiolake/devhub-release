@@ -18,14 +18,13 @@
  */
 
 import type { MotionContext, MotionResult } from "../context";
-import { positionAtWantX, wantedX } from "../change";
+import { wantedX } from "../change";
 import { defineMotion } from "../registry";
-import { startofline } from "../options/startofline";
+import { toLine } from "../options/startofline";
 import { scrolloff } from "../options/window";
 import { lastGraphemeStart, firstNonBlankIndex } from "../text";
 import type { Cursor, Pos } from "../types";
 import { cursorRows, rowOf } from "../view";
-import { firstNonBlankOf } from "../targets";
 
 /** The text of a view line, and where in its model line it starts (0-based). */
 function rowText(
@@ -156,16 +155,13 @@ function windowLine(ctx: MotionContext, viewLine: number): number {
   return next <= to ? lineAt(next, from, to) : lineNumber;
 }
 
-/** A window row: its line (`windowLine`), then the first non-blank or the cursor's curswant, as `G` does. */
+/** A window row: its line (`windowLine`), as `G` goes to one. */
 function toRow(
   ctx: MotionContext,
   cursor: Cursor,
   viewLine: number,
-): Pos | MotionResult {
-  const lineNumber = windowLine(ctx, viewLine);
-  if (ctx.option(startofline)) return firstNonBlankOf(ctx.buffer, lineNumber);
-  const { wantX } = cursor;
-  return { pos: positionAtWantX(ctx.view, lineNumber, wantX), wantX };
+): MotionResult {
+  return toLine(ctx, cursor, windowLine(ctx, viewLine));
 }
 
 export const windowTop = defineMotion({

@@ -31,6 +31,7 @@ import type {
   EditorHotExitBufferWire,
 } from "../../ipc/editorHotExit";
 import type { EditorFileReadWire } from "../../ipc/editorFiles";
+import { isWrittenKind } from "../../model/editorSessionFile";
 import { sameFile } from "../../model/workspaceFile";
 import { bufferOfFile } from "../session/buffers";
 import {
@@ -165,14 +166,7 @@ export function hotExitBackup(
   file: Pick<FileState, "base" | "encoding" | "bom"> | undefined,
   cursor: EditorHotExitBufferWire["cursor"],
 ): EditorBackupWire {
-  // A list's text is the session's own (it is never modified); the
-  // preview, the LSP trace and the file tree have none.
-  if (
-    entry.kind === "list" ||
-    entry.kind === "preview" ||
-    entry.kind === "lspTrace" ||
-    entry.kind === "files"
-  )
+  if (!isWrittenKind(entry.kind))
     throw new Error(
       `hot exit: buffer ${String(entry.number)} is a ${entry.kind}`,
     );

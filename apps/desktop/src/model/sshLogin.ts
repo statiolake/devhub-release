@@ -1,6 +1,10 @@
 /**
  * An SSH login's origin, `ssh://<host>` (`docs/secrets.md`, "SSH"): the host
  * as ssh's password prompt names it, lower-cased; no user, port or path.
+ *
+ * It is a DNS name, so its case says nothing. A machine's id keeps the case
+ * (`machineId.ts`): it holds what `ssh` is given, and an alias of
+ * `~/.ssh/config` written in another case is another alias.
  */
 
 const SCHEME = "ssh://";

@@ -8,6 +8,7 @@
  */
 
 import type { Key } from "../core/types";
+import { fencedBlocks } from "../../model/markdownCode";
 import type { LayoutRect } from "../../model/geometry";
 
 /** One part of a float: prose as Markdown, or code in a language. */
@@ -17,41 +18,20 @@ export type FloatPart =
 
 /**
  * A hover's Markdown as parts: a fenced code block is a code part (Monaco
- * colours it), everything between is Markdown. A fence is three or more
- * backticks or tildes at the start of a line (up to three spaces in), closed
- * by a line of the same character at least as long; one never closed runs to
- * the end, as CommonMark has it. The fence's first word is its language.
+ * colours it), everything between is Markdown.
  */
 export function floatParts(markdown: string): readonly FloatPart[] {
   const parts: FloatPart[] = [];
-  const lines = markdown.split("\n");
-  let prose: string[] = [];
-  const flush = () => {
-    const text = prose.join("\n");
+  const prose = (text: string) => {
     if (text.trim() !== "") parts.push({ kind: "markdown", text });
-    prose = [];
   };
-  for (let i = 0; i < lines.length; i++) {
-    const open = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/u.exec(lines[i]);
-    if (open === null) {
-      prose.push(lines[i]);
-      continue;
-    }
-    flush();
-    const fence = open[1];
-    const code: string[] = [];
-    i += 1;
-    const closing = new RegExp(
-      `^ {0,3}${fence[0]}{${String(fence.length)},}\\s*$`,
-      "u",
-    );
-    while (i < lines.length && !closing.test(lines[i])) {
-      code.push(lines[i]);
-      i += 1;
-    }
-    parts.push({ kind: "code", language: open[2], text: code.join("\n") });
+  let last = 0;
+  for (const { from, to, language, text } of fencedBlocks(markdown)) {
+    prose(markdown.slice(last, Math.max(last, from - 1)));
+    parts.push({ kind: "code", language, text });
+    last = to + 1;
   }
-  flush();
+  prose(markdown.slice(last));
   return parts;
 }
 

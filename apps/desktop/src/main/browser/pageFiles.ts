@@ -109,9 +109,10 @@ export class PageFiles {
 				const found = this.ports.tabOf(contents);
 				if (unasked && agentId !== undefined && found !== undefined)
 					found.browser.audit.record({
-						agentId,
+						by: { kind: "agent", agentId },
 						road: "page",
 						tab: found.tab.id,
+						kept: keeps(found.tab.container),
 						url: contents.getURL(),
 						action: "download",
 						target: basename(path),

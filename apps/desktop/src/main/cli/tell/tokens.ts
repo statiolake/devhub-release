@@ -14,17 +14,20 @@
  * not the rows added up. `--json` is `TokensJson`.
  */
 
+import { cutTo } from "../../../model/cutText.js";
 import { tokenCount } from "../../../model/amounts.js";
 import { namesOfMachine } from "../../../model/machineId.js";
 import { machineWhere } from "../../../model/machineName.js";
 import type {
-	TokenGrouping,
 	TokenRangeKind,
 	TokenReportWire,
 	TokenRowWire,
 	TokenTotalsWire,
-	TokenView,
 } from "../../../ipc/tokenUsage.js";
+import type {
+	TokenGrouping,
+	TokenView,
+} from "../../../model/tokenGroupings.js";
 import {
 	formatCost,
 	formatRate,
@@ -62,16 +65,13 @@ export function parseSince(value: string): TokenSince | undefined {
 		return { agoMs: Number(ago[1]) * unit };
 	}
 	if (/^\d{4}-\d{2}-\d{2}/u.test(value)) {
-		// A date alone is local midnight, as a person means it.
-		const at = Date.parse(
-			/^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T00:00` : value,
-		);
-		if (Number.isFinite(at)) return { at };
+		const at = parseUntil(value);
+		if (at !== undefined) return { at };
 	}
 	return undefined;
 }
 
-/** `--until`'s value: a date and time. */
+/** `--until`'s value: a date and time; a date alone is local midnight, as a person means it. */
 export function parseUntil(value: string): number | undefined {
 	const at = Date.parse(
 		/^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T00:00` : value,
@@ -199,8 +199,7 @@ export function tokensText(
 		56,
 		Math.max(4, ...lines.map(([name]) => name.length)),
 	);
-	const cut = (name: string) =>
-		name.length > width ? `${name.slice(0, width - 1)}…` : name;
+	const cut = (name: string) => cutTo(name, width);
 	const widths = columns.map(([head], index) =>
 		Math.max(head.length, ...lines.map(([, cells]) => cells[index]!.length)),
 	);

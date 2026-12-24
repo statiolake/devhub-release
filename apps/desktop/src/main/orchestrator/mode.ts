@@ -61,51 +61,12 @@
  */
 
 import type { Wording } from "../../model/notice.js";
-import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
-import { accountWindows } from "../../model/usage.js";
 import { clockTime } from "../../model/clockTime.js";
 import type { OrchestratorMode } from "../../model/orchestratorModes.js";
-import { planWindowWords } from "../../model/usageClis.js";
+import { planWindowWords, type UsageOver } from "../../model/usageClis.js";
 
 /** The mode every launch starts in: nothing of it is persisted. */
 export const LAUNCH_MODE: OrchestratorMode = "off";
-
-/** A window at or over the threshold: why saving was entered automatically. */
-export interface UsageOver {
-	readonly cli: string;
-	readonly window: string;
-	readonly usedPercent: number;
-	readonly threshold: number;
-	readonly resetsAt?: number;
-}
-
-/**
- * The window most over `threshold` now, if any: the highest use, in its
- * current period (one whose reset has passed is the last period's, and says
- * nothing).
- */
-export function usageOver(
-	limits: UsageLimitsWire,
-	threshold: number,
-	now: number,
-): UsageOver | undefined {
-	let best: UsageOver | undefined;
-	for (const one of limits.clis)
-		for (const window of accountWindows(one.windows ?? [])) {
-			const used = window.usedPercent;
-			if (used === undefined || used < threshold) continue;
-			if (window.resetsAt !== undefined && window.resetsAt <= now) continue;
-			if (best !== undefined && best.usedPercent >= used) continue;
-			best = {
-				cli: one.cli,
-				window: window.window,
-				usedPercent: used,
-				threshold,
-				...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),
-			};
-		}
-	return best;
-}
 
 /** What moved the mode, for the notice and the log. */
 export type ModeChange =

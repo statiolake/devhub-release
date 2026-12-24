@@ -21,7 +21,7 @@ import {
 	type LimitDecision,
 	type LimitResumeSettings,
 } from "./limitResume.js";
-import { HandClock, RESUME_ON } from "./limitResume.testKit.js";
+import { HandClock, RESUME_OFF, RESUME_ON } from "./limitResume.testKit.js";
 import type { OwnWords } from "./heldQueue.js";
 import { keeperPorts } from "./keeper.testKit.js";
 
@@ -63,10 +63,12 @@ function limitedTurn(
 function watching(
 	settings: () => LimitResumeSettings = () => RESUME_ON,
 	keepFails: () => Error | undefined = () => undefined,
+	orchestrators: () => boolean = () => false,
 ) {
 	const clock = new HandClock(NOW);
 	const kept: (LimitDecision | undefined)[] = [];
 	const said: OwnWords[] = [];
+	const over: boolean[] = [];
 	const shown: (LimitResume | undefined)[] = [];
 	let transcript: Transcript = EMPTY_TRANSCRIPT;
 	const resumer: LimitResumer = new LimitResumer(
@@ -88,6 +90,12 @@ function watching(
 			},
 		},
 		settings,
+		{
+			orchestrators,
+			over: () => {
+				over.push(resumer.limit!.over);
+			},
+		},
 	);
 	const see = (...events: ConversationEvent[]) => {
 		transcript = applyEvents(transcript, events);
@@ -100,6 +108,7 @@ function watching(
 		see,
 		shown: () => shown.at(-1),
 		said,
+		over,
 	};
 }
 
@@ -121,14 +130,15 @@ describe("a stop at a usage limit", () => {
 	});
 
 	it("is not resumed when its reset has already passed as it is seen", () => {
-		const { see, shown, clock } = watching();
+		const { see, shown, clock, said } = watching();
 		see(...limitedTurn("t1", NOW - 1));
 		expect(shown()).toEqual({
 			kind: "unscheduled",
 			reason:
 				"DevHub が読んだときには、もうリセットされていました。続けるにはメッセージを送ってください",
 		});
-		expect(clock.pending).toBe(0);
+		clock.advance(600_000);
+		expect(said).toEqual([]);
 	});
 
 	it("learns its reset after it first stood, and is resumed then", () => {
@@ -153,7 +163,7 @@ describe("a stop at a usage limit", () => {
 				},
 			}) satisfies ConversationEvent;
 		see(...limitedTurn("t1", undefined));
-		expect(resumer.reported).toBeUndefined();
+		expect(resumer.limit?.resetsAt).toBeUndefined();
 		see(window(100, NOW + 60_000));
 		expect(shown()).toEqual({
 			kind: "scheduled",
@@ -161,16 +171,16 @@ describe("a stop at a usage limit", () => {
 		});
 		// It has reset, and counts again.
 		see(window(2, NOW + 7_000_000));
-		expect(resumer.reported).toBe(NOW + 60_000);
+		expect(resumer.limit?.resetsAt).toBe(NOW + 60_000);
 		// The CLI's own word of the stop is better.
 		see(turnEnd("t1", NOW + 90_000));
-		expect(resumer.reported).toBe(NOW + 90_000);
+		expect(resumer.limit?.resetsAt).toBe(NOW + 90_000);
 		expect(shown()).toEqual({
 			kind: "scheduled",
 			at: NOW + 90_000 + RESET_MARGIN_MS,
 		});
 		see(ready("running"));
-		expect(resumer.reported).toBeUndefined();
+		expect(resumer.limit?.resetsAt).toBeUndefined();
 	});
 
 	const WORDS = "You've hit your usage limit. Try again in 2 hours.";
@@ -267,34 +277,143 @@ describe("a stop at a usage limit", () => {
 		expect(said).toEqual([]);
 	});
 
-	it("is not timed where somebody else says when, nor by the DevHub that reads it back", async () => {
-		const { see, shown, resumer, kept, clock, said } = watching();
-		see(...limitedTurn("t1", NOW + 60_000));
-		await resumer.whenTold();
-		expect(shown()).toEqual({ kind: "told" });
-		expect(kept.at(-1)).toEqual({ entry: "t1", told: true });
-		clock.advance(600_000);
-		expect(said).toEqual([]);
-		// Their words move it on.
-		see(ready("running"));
-		expect(shown()).toBeUndefined();
-
-		const again = watching();
-		again.see(
-			{ type: "restoring", restoring: true },
-			...limitedTurn("t1", NOW + 60_000),
-		);
-		again.resumer.restore({ n: 2, stop: { entry: "t1", told: true } });
-		again.see({ type: "restoring", restoring: false });
-		expect(again.shown()).toEqual({ kind: "told" });
-		again.clock.advance(600_000);
-		expect(again.said).toEqual([]);
+	it("says once more that its limit is over, whoever sends it on, and to nobody once it is gone", () => {
+		for (const settings of [RESUME_ON, RESUME_OFF])
+			for (const orchestrators of [true, false]) {
+				const { see, resumer, clock, over } = watching(
+					() => settings,
+					undefined,
+					() => orchestrators,
+				);
+				see(...limitedTurn("t1", NOW + 60_000));
+				expect(resumer.limit).toEqual({ resetsAt: NOW + 60_000, over: false });
+				clock.advance(60_000);
+				expect(resumer.limit?.over).toBe(false);
+				clock.advance(RESET_MARGIN_MS);
+				expect(resumer.limit).toEqual({ resetsAt: NOW + 60_000, over: true });
+				expect(over).toEqual([true]);
+			}
+		const gone = watching();
+		gone.see(...limitedTurn("t1", NOW + 60_000));
+		gone.see(ready("running"));
+		expect(gone.resumer.limit).toBeUndefined();
+		gone.clock.advance(600_000);
+		expect(gone.over).toEqual([]);
 	});
 
-	it("goes on at once on another account, whoever was to say when", async () => {
-		const { see, resumer, said } = watching();
+	describe("of an Agent the Orchestrator sends on", () => {
+		const sentOn = (settings = RESUME_ON) => {
+			let members = true;
+			const all = watching(
+				() => settings,
+				undefined,
+				() => members,
+			);
+			return {
+				...all,
+				member: (is: boolean) => {
+					members = is;
+					all.resumer.look();
+				},
+			};
+		};
+
+		it("is not timed here, nor by the DevHub that reads it back, which knows its reset still", () => {
+			const { see, shown, kept, clock, said } = sentOn();
+			see(ready("running"), turnEnd("t1", undefined, WORDS), ready("none"));
+			const resetsAt = NOW + 2 * 3_600_000;
+			expect(shown()).toEqual({ kind: "told" });
+			expect(kept).toEqual([{ entry: "t1", resetsAt }]);
+			clock.advance(3 * 3_600_000);
+			expect(said).toEqual([]);
+			// Their words move it on.
+			see(ready("running"));
+			expect(shown()).toBeUndefined();
+
+			const again = sentOn();
+			again.see(
+				{ type: "restoring", restoring: true },
+				ready("running"),
+				turnEnd("t1", undefined, WORDS),
+				ready("none"),
+			);
+			again.resumer.restore({ n: 2, stop: { entry: "t1", resetsAt } });
+			again.see({ type: "restoring", restoring: false });
+			expect(again.shown()).toEqual({ kind: "told" });
+			expect(again.resumer.limit).toEqual({ resetsAt, over: false });
+		});
+
+		it("is the clock's once its task is closed, before the reset", () => {
+			const { see, shown, member, clock, said } = sentOn();
+			see(...limitedTurn("t1", NOW + 60_000));
+			member(false);
+			expect(shown()).toEqual({
+				kind: "scheduled",
+				at: NOW + 60_000 + RESET_MARGIN_MS,
+			});
+			// And theirs again, as it comes to be a member.
+			member(true);
+			expect(shown()).toEqual({ kind: "told" });
+			clock.advance(600_000);
+			expect(said).toEqual([]);
+		});
+
+		it("is not gone on with by itself where its task is closed after the reset: nobody asked for that so late", () => {
+			const { see, shown, member, clock, said } = sentOn();
+			see(...limitedTurn("t1", NOW + 60_000));
+			clock.advance(600_000);
+			member(false);
+			expect(shown()).toMatchObject({ kind: "unscheduled" });
+			clock.advance(600_000);
+			expect(said).toEqual([]);
+		});
+
+		it("says nothing any more once its task is closed, where Settings has it not gone on with or the person cancelled it", async () => {
+			const off = sentOn(RESUME_OFF);
+			off.see(...limitedTurn("t1", NOW + 60_000));
+			expect(off.shown()).toEqual({ kind: "told" });
+			off.member(false);
+			expect(off.shown()).toBeUndefined();
+
+			const cancelled = sentOn();
+			cancelled.member(false);
+			cancelled.see(...limitedTurn("t1", NOW + 60_000));
+			await cancelled.resumer.cancel();
+			cancelled.member(true);
+			expect(cancelled.shown()).toEqual({ kind: "told" });
+			cancelled.member(false);
+			expect(cancelled.shown()).toBeUndefined();
+		});
+
+		it("does not say that the Orchestrator resumes it where nothing says when the limit resets", () => {
+			const { see, shown } = sentOn();
+			see(...limitedTurn("t1", undefined));
+			expect(shown()).toMatchObject({ kind: "unscheduled" });
+			see(turnEnd("t1", NOW + 60_000));
+			expect(shown()).toEqual({ kind: "told" });
+		});
+
+		it("is over for the clock where an earlier DevHub left it to the Orchestrator for good", () => {
+			const { see, shown, resumer, clock, said, member } = sentOn();
+			member(false);
+			see(
+				{ type: "restoring", restoring: true },
+				...limitedTurn("t1", NOW + 60_000),
+			);
+			resumer.restore({
+				n: 2,
+				stop: { entry: "t1", told: true } as LimitDecision,
+			});
+			see({ type: "restoring", restoring: false });
+			expect(shown()).toBeUndefined();
+			clock.advance(600_000);
+			expect(said).toEqual([]);
+		});
+	});
+
+	it("goes on at once on another account, whoever was to say when", () => {
+		const { see, resumer, said } = watching(undefined, undefined, () => true);
 		see(...limitedTurn("t1", NOW + 60_000));
-		await resumer.whenTold();
 		resumer.lifted()!();
 		expect(said).toHaveLength(1);
 		expect(said[0]!.take()).toMatchObject({ text: RESUME_ON.message });

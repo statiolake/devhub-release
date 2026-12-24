@@ -108,6 +108,11 @@ export class PagesLaid {
 		this.sayOverlays(workspaceId);
 	}
 
+	/** Whether a pane on screen shows the page. */
+	shows(contents: Electron.WebContents): boolean {
+		return this.laidAt.has(contents);
+	}
+
 	/** The tab a place names: one whose page is a view (never a popup's window). */
 	tabAt(workspaceId: string, id: number): BrowserTab | undefined {
 		return this.ports.browsers

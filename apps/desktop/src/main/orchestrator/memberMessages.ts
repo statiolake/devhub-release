@@ -214,20 +214,3 @@ export function eventMessage(
 		kind === undefined ? undefined : { task: task.id, kind },
 	);
 }
-
-/**
- * To a member stopped at its CLI's usage limit, once the limit has reset
- * (docs/orchestrator.md, "Usage limits"): go on where it stopped.
- */
-export function limitResumeMessage(
-	task: { readonly id: TaskId; readonly title: string },
-	cli: string,
-): string {
-	return systemNotice(
-		injected("limit_resume", {
-			TASK: String(task.id),
-			TITLE: task.title,
-			CLI: cli,
-		}),
-	);
-}

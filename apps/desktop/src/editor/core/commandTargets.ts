@@ -83,23 +83,12 @@ export function targetsOf(
       if (!isVisual(mode))
         throw new Error("execute: a selection target outside visual mode");
       set.cursors.forEach((c, i) =>
-        push(
-          selectionTarget(
-            core.buffer,
-            c.anchor,
-            c.head,
-            mode,
-            tabSize,
-            c.wantX === "eol",
-          ),
-          i,
-          {
-            visual: true,
-            ...(mode === "visualBlock"
-              ? {}
-              : { start: order(c.anchor, c.head)[0] }),
-          },
-        ),
+        push(selectionTarget(core.buffer, c, mode, tabSize), i, {
+          visual: true,
+          ...(mode === "visualBlock"
+            ? {}
+            : { start: order(c.anchor, c.head)[0] }),
+        }),
       );
       break;
     }
@@ -282,7 +271,12 @@ function amountTarget(
       column: Math.min(amount.columns, Math.max(1, max - 1)),
     };
   }
-  return selectionTarget(core.buffer, head, end, "visual", tabSize, false);
+  return selectionTarget(
+    core.buffer,
+    { anchor: head, head: end, wantX: 0 },
+    "visual",
+    tabSize,
+  );
 }
 
 /** A text object's range under a forced motion (`dVip` is as `dip`; `dvj`-like forcing of objects). */

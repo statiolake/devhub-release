@@ -17,6 +17,12 @@ export const DIAGNOSTIC_CODES = [
 
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 
+/** Why a Workspace's folder cannot be read. */
+export type RootUnreadable = Extract<
+  DiagnosticCode,
+  "root_missing" | "root_inaccessible"
+>;
+
 /**
  * The steps a close is made of, in the order they run.
  *

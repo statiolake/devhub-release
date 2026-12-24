@@ -207,15 +207,8 @@ export const visualReplaceChar = defineOperator({
       return;
     }
     const same = (text: string) =>
-      text
-        .split(/(\r\n|\n)/u)
-        .map((part) =>
-          part === "\n" || part === "\r\n"
-            ? part
-            : graphemes(part)
-                .map(() => typed)
-                .join(""),
-        )
+      graphemes(text)
+        .map((g) => (/[\r\n]/u.test(g.text) ? g.text : typed))
         .join("");
     for (const target of targets) {
       if (target.type === "char") {

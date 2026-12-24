@@ -32,9 +32,10 @@ import {
   type FindOptions,
   type FindStatus,
 } from "../../model/find";
-import { displayKeys } from "../../model/keyNotation";
+import { displayKeys, withKeys } from "../../model/keyNotation";
 import { isImeComposing } from "../../model/ime";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon } from "../conversation/icons";
+import { useKeysHere } from "../model/keysByLine";
 import type { FindEngine, StartFind } from "./engine";
 import "./find.css";
 
@@ -164,6 +165,17 @@ export const FindBar = forwardRef<
     }
   };
   const none = status.total === 0;
+  /** A step's name, with the bar's own keys for it (`onKeyDown`) and those bound to it. */
+  const bound = useKeysHere();
+  const keyed = (name: string, own: readonly string[], command: string) =>
+    withKeys(
+      name,
+      [
+        ...new Set(
+          [...own, ...(bound?.[command] ?? [])].map((k) => displayKeys(k)),
+        ),
+      ].join(" · "),
+    );
   const toggle = (option: keyof FindOptions) => () =>
     setOptions((was) => ({ ...was, [option]: !was[option] }));
   return (
@@ -225,7 +237,7 @@ export const FindBar = forwardRef<
           className="mac-icon-button"
           data-size="small"
           aria-label="前の一致"
-          title={`前の一致（${displayKeys("⇧↩, ⇧F3")}）`}
+          title={keyed("前の一致", ["⇧↩", "⇧F3"], "find_in_page_previous")}
           disabled={none}
           onClick={() => step(-1)}
         >
@@ -236,7 +248,7 @@ export const FindBar = forwardRef<
           className="mac-icon-button"
           data-size="small"
           aria-label="次の一致"
-          title="次の一致（Return, F3）"
+          title={keyed("次の一致", ["↩", "F3"], "find_in_page_next")}
           disabled={none}
           onClick={() => step(1)}
         >

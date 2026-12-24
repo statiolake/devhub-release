@@ -5,6 +5,7 @@
  */
 
 import type { MuxClient } from "./debuggerMux.js";
+import { thrownWords, type ExceptionDetails } from "./pageHands.js";
 import type { BrowserTab } from "./types.js";
 
 export class PageLog {
@@ -58,11 +59,9 @@ export class PageLog {
 			);
 		} else if (method === "Runtime.exceptionThrown") {
 			const details = params["exceptionDetails"] as
-				| { text?: string; exception?: { description?: string } }
+				| ExceptionDetails
 				| undefined;
-			this.console.push(
-				`[error] ${details?.exception?.description ?? details?.text ?? "exception"}`,
-			);
+			this.console.push(`[error] ${thrownWords(details, "exception")}`);
 		} else if (method === "Network.requestWillBeSent") {
 			const request = params["request"] as { method: string; url: string };
 			this.network.set(String(params["requestId"]), {

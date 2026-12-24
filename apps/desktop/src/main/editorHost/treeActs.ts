@@ -20,7 +20,7 @@ import { machineScript, whyFailed } from "../runtime/machineScript.js";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { EditorTreeOpWire } from "../../ipc/editorFiles.js";
-import { baseName, stripSlashes } from "../../model/pathNames.js";
+import { baseName, normalisePath } from "../../model/pathNames.js";
 import {
 	intoItself,
 	transferPlan,
@@ -316,7 +316,7 @@ function plainPath(path: string): string | undefined {
 		path.split("/").includes("..")
 	)
 		return undefined;
-	return stripSlashes(posix.normalize(path));
+	return normalisePath("/", path);
 }
 
 /** What an act is called in what is said of it. */

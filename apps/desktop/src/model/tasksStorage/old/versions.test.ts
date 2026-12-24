@@ -211,27 +211,6 @@ const OLD = {
       },
     ],
   },
-  memos: {
-    version: 2,
-    memos: [
-      { subject: "esc 1", text: "マージされたらリリース告知", at: 35 },
-      {
-        subject: "item acme/app#128",
-        text: "CI が通ったらレビュー依頼",
-        at: 57,
-      },
-      { subject: "item acme/ops#3", text: "まだ誰も見ていない", at: 58 },
-      { subject: "req 2", text: "Issue を起票させる", at: 140 },
-    ],
-  },
-  priorities: {
-    version: 1,
-    priorities: {
-      "item acme/web#7": { priority: "low", at: 131, note: "急がない" },
-      "req 2": { priority: "high", at: 141 },
-      "item acme/none#1": { priority: "high", at: 1 },
-    },
-  },
   requests: {
     version: 1,
     requests: [
@@ -371,16 +350,7 @@ describe("the conversion from before tasks", () => {
     expect(new Set(bound).size).toBe(bound.length);
   });
 
-  it("reads neither the memos nor the priorities", () => {
-    for (const task of file.tasks) expect(task).not.toHaveProperty("memo");
-    // A memo's subject makes no task of its own.
-    expect(file.tasks.some((one) => one.title === "acme/ops#3")).toBe(false);
-    // The priorities' file is not read: no task gets one, none is made.
-    expect(file.tasks.some((one) => one.title.includes("acme/none"))).toBe(
-      false,
-    );
-    // Every open task gets a fresh priority (by id, highest first), none
-    // from the old file.
+  it("gives every open task a priority of its own, by its number", () => {
     const open = file.tasks.filter((one) => one.done === undefined);
     expect(open.map((one) => one.priority)).toEqual(
       open.map((_, at) => open.length - at),
@@ -412,19 +382,38 @@ describe("the conversion from before tasks", () => {
     expect(file.orchestratorAgentId).toBe("orch-1");
   });
 
-  it("leaves out what does not read, never the rest", () => {
+  it("leaves out what does not read, never the rest, and says each with the file it is of", () => {
     const partial = migrateOldFiles(
       {
         escalations: {
           version: 1,
-          escalations: [{ id: "x" }, OLD.escalations.escalations[1]],
+          escalations: [
+            { id: 7 },
+            { id: 8, title: "空の話", entries: [] },
+            "nonsense",
+            OLD.escalations.escalations[1],
+          ],
         },
-        memos: "nonsense",
+        work: { version: 1, work: [{ subject: "item acme/app#9" }] },
+        requests: { version: 1, requests: [{ id: 3, at: 5 }] },
       },
       1_000,
-    ).file;
-    expect(partial.tasks.map((one) => one.title)).toEqual([
+    );
+    expect(partial.file.tasks.map((one) => one.title)).toEqual([
       "ログイン 500 の直し方",
+    ]);
+    expect(partial.left.map(({ of, why }) => [of, why])).toEqual([
+      ["escalations", "エスカレーション was set aside: it has no title"],
+      [
+        "escalations",
+        "エスカレーション「空の話」 was set aside: it has no entry that reads",
+      ],
+      ["escalations", "エスカレーション was set aside: it is no record"],
+      ["requests", "依頼 was set aside: it has no words or no time"],
+      [
+        "work",
+        "作業の記録「item acme/app#9」 was set aside: it has no agent that reads",
+      ],
     ]);
   });
 });

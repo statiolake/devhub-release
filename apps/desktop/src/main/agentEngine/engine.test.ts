@@ -26,7 +26,10 @@ import type { RestartedCli } from "../agent/conversation/hostLink.js";
 import { NO_GOAL_JUDGE } from "../agent/conversation/ports.testKit.js";
 
 import { SLEEP_OFF } from "../agent/conversation/sleepPlan.js";
-import { ConversationRefused } from "../agent/conversation/failures.js";
+import {
+	CONVERSATION_FAILURES,
+	ConversationRefused,
+} from "../agent/conversation/failures.js";
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import { portFailure } from "../terminal/ports.js";
 import { EngineClient } from "./client.js";
@@ -221,6 +224,60 @@ describe("a conversation in the engine", () => {
 			answer: { kind: "choice", choiceId: "allow", text: undefined },
 		});
 		expect(conversation.facts().observation.status).not.toBe("waiting");
+	});
+
+	it("says who goes on with it after a usage limit as main last said, a new engine too", async () => {
+		const { client, engines, open, hosts } = wired();
+		client.membersAre(new Set([AGENT]));
+		const conversation = open();
+		await settle();
+		const host = hosts[0]!;
+		// What else the engine asks of the CLI (its usage) is not the fixture's.
+		host.onWrite = () => undefined;
+		host.print({
+			type: "assistant",
+			message: {
+				id: "msg_limit",
+				role: "assistant",
+				content: [{ type: "text", text: "You've hit your limit" }],
+			},
+			parent_tool_use_id: null,
+			error: "rate_limit",
+		});
+		host.print({
+			type: "rate_limit_event",
+			rate_limit_info: {
+				status: "rejected",
+				resetsAt: Math.floor(Date.now() / 1000) + 3600,
+				rateLimitType: "five_hour",
+			},
+		});
+		host.print({
+			type: "result",
+			subtype: "success",
+			num_turns: 1,
+			is_error: true,
+			result: "You've hit your limit",
+		});
+		await settle();
+		const line = async () =>
+			(await conversation.snapshot()).transcript.limitResume;
+		expect(await line()).toEqual({ kind: "told" });
+		expect(conversation.facts().observation.lastTurn?.stopped).toMatchObject({
+			kind: "limit",
+			over: false,
+		});
+		engines[0]!.die(9);
+		await settle();
+		expect(await line()).toEqual({ kind: "told" });
+		// Its task is closed: nobody goes on with it (`[agents] resume_after_limit` is off).
+		client.membersAre(new Set());
+		await settle();
+		expect(await line()).toBeUndefined();
+		// The same again is no news.
+		const told = engines.at(-1)!.seen.length;
+		client.membersAre(new Set());
+		expect(engines.at(-1)!.seen).toHaveLength(told);
 	});
 
 	it("records on main's host of another machine when it became idle, and reads it back there", async () => {
@@ -460,6 +517,7 @@ describe("an engine that ends", () => {
 		expect(engines).toHaveLength(2);
 		expect(engines[1]!.seen.map((message) => message.type)).toEqual([
 			"settings",
+			"members",
 			"open",
 		]);
 		await settle();
@@ -610,6 +668,18 @@ describe("a failure crossing the wire", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
+
+	it.each(Object.values(CONVERSATION_FAILURES))(
+		"of a conversation is its own class on the far side, with words or none: %o",
+		(Failure) => {
+			for (const reason of ["Not now.", ""]) {
+				const sent = new Failure(reason);
+				const crossed = errorFromWire(structuredClone(errorToWire(sent)));
+				expect(crossed).toBeInstanceOf(Failure);
+				expect(crossed).toEqual(sent);
+			}
+		},
+	);
 
 	it("keeps its class, its words and, for the host link, its code and offset", () => {
 		// A clock that has moved on each time it is read, as it may between

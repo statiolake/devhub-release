@@ -2,10 +2,10 @@ import { sessionId } from "../../model/ids.js";
 import { describe, expect, it } from "vitest";
 import { guiAgentCli } from "../agent/conversation/hostCommand.js";
 import {
-	forkArgs,
 	resumedSession,
 	withSession,
 } from "../agent/conversation/sessionArgs.js";
+import { forkArgs } from "../agent/conversation/claude/sessionArgs.js";
 import { forksSession } from "./forkSession.js";
 
 const SESSION = sessionId("11111111-2222-4333-8444-555555555555");

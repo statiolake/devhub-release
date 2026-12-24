@@ -124,6 +124,8 @@
  * and the new CLI starts.
  */
 
+import { lineStart } from "./devhubLines.js";
+import { statOf } from "../../runtime/machineScript.js";
 import {
 	PROCESS_START,
 	REAP_EXIT,
@@ -131,6 +133,26 @@ import {
 	REAP_GRACE_TENTHS,
 	TREE_FUNCTION,
 } from "../../terminal/processTree.js";
+
+/** The files of the state directory, above: every script here and every path into it is made from these. */
+export const HOST_FILE = {
+	out: "out",
+	sent: "in.log",
+	input: "in",
+	stderr: "err",
+	pid: "pid",
+	pidStart: "pid.start",
+	cli: "cli",
+	cliStart: "cli.start",
+	exit: "exit",
+	version: "version",
+	again: "again",
+	againMark: "again.mark",
+	againNow: "again.now",
+	idle: "idle",
+	replacing: "replacing",
+	replacingOld: "replacing.old",
+} as const;
 
 /**
  * How the host is given an argv in a file or on a stdin: every word as the
@@ -202,6 +224,16 @@ const CLI_UMASK = "DEVHUB_CLI_UMASK";
  */
 export const SECRET_READER = "DEVHUB_SECRET_READER";
 
+/** What `exit` holds, in a status's place, when the host could not start the CLI. */
+export const HOST_FAILED = "host";
+
+/**
+ * What this host's `version` says: how it reads `again`, and where its secrets
+ * are. One that says another is not asked to start its CLI again
+ * (`RESTART_SCRIPT`), so it goes up with either.
+ */
+const HOST_VERSION = "4";
+
 /**
  * The host itself. `$1` is the state directory; the rest is the CLI's argv.
  *
@@ -243,42 +275,42 @@ export ${CLI_UMASK}
 umask 077
 D=$1
 shift
-command exec 2>"$D/err" 2>>"$D/err" || exit 70
-say() { printf 'devhub-agent-host: %s\\n' "$*" >&2; }
-ended() { printf '%s\\n' "$1" >"$D/exit.new" && mv -f "$D/exit.new" "$D/exit" && rm -f "$D/replacing"; }
-refuse() { say "$1"; ended host; exit 70; }
+command exec 2>"$D/${HOST_FILE.stderr}" 2>>"$D/${HOST_FILE.stderr}" || exit 70
+say() { printf '${HOST_NAME}: %s\\n' "$*" >&2; }
+ended() { printf '%s\\n' "$1" >"$D/${HOST_FILE.exit}.new" && mv -f "$D/${HOST_FILE.exit}.new" "$D/${HOST_FILE.exit}" && rm -f "$D/${HOST_FILE.replacing}"; }
+refuse() { say "$1"; ended ${HOST_FAILED}; exit 70; }
 chmod 700 "$D" || refuse "cannot make $D its login's own (0700)"
-if [ -f "$D/replacing" ]; then
+if [ -f "$D/${HOST_FILE.replacing}" ]; then
   # In the place of a host that could not start its CLI again: what the
   # system named as that host's and still runs is stopped first, so that no
   # two CLIs write one session, and that host's records go.
-  rm -f "$D/exit"
-  reap "$(cat "$D/replacing.old" 2>/dev/null)" ||
+  rm -f "$D/${HOST_FILE.exit}"
+  reap "$(cat "$D/${HOST_FILE.replacingOld}" 2>/dev/null)" ||
     refuse "the CLI this host takes the place of is still running, so another is not started on its session"
-  rm -f "$D/in" "$D/cli" "$D/cli.start" "$D/again" "$D/again.new" "$D/again.mark" "$D/replacing.old" &&
-    cat "$D/replacing" >"$D/again.now" ||
+  rm -f "$D/${HOST_FILE.input}" "$D/${HOST_FILE.cli}" "$D/${HOST_FILE.cliStart}" "$D/${HOST_FILE.again}" "$D/${HOST_FILE.again}.new" "$D/${HOST_FILE.againMark}" "$D/${HOST_FILE.replacingOld}" &&
+    cat "$D/${HOST_FILE.replacing}" >"$D/${HOST_FILE.againNow}" ||
     refuse "cannot take the place of the host that was in $D"
 fi
-: >>"$D/out" || refuse "cannot create the journal $D/out"
-chmod 600 "$D/err" "$D/out" &&
-  { [ ! -f "$D/in.log" ] || chmod 600 "$D/in.log"; } ||
+: >>"$D/${HOST_FILE.out}" || refuse "cannot create the journal $D/${HOST_FILE.out}"
+chmod 600 "$D/${HOST_FILE.stderr}" "$D/${HOST_FILE.out}" &&
+  { [ ! -f "$D/${HOST_FILE.sent}" ] || chmod 600 "$D/${HOST_FILE.sent}"; } ||
   refuse "cannot make the host's files in $D its login's own (0600)"
-mkfifo "$D/in" || refuse "cannot make the input pipe $D/in"
-command exec 3<>"$D/in" || refuse "cannot open the input pipe $D/in"
-printf '4\\n' >"$D/version" || refuse "cannot record the host's version in $D/version"
-{ started "$$" >"$D/pid.start.new" && [ -s "$D/pid.start.new" ] &&
-  mv -f "$D/pid.start.new" "$D/pid.start" &&
-  printf '%s\\n' "$$" >"$D/pid.new" && mv -f "$D/pid.new" "$D/pid"; } ||
-  refuse "cannot record the host's pid and its start in $D/pid"
-rm -f "$D/replacing" || refuse "cannot say that the host in $D is in place"
+mkfifo "$D/${HOST_FILE.input}" || refuse "cannot make the input pipe $D/${HOST_FILE.input}"
+command exec 3<>"$D/${HOST_FILE.input}" || refuse "cannot open the input pipe $D/${HOST_FILE.input}"
+printf '${HOST_VERSION}\\n' >"$D/${HOST_FILE.version}" || refuse "cannot record the host's version in $D/${HOST_FILE.version}"
+{ started "$$" >"$D/${HOST_FILE.pidStart}.new" && [ -s "$D/${HOST_FILE.pidStart}.new" ] &&
+  mv -f "$D/${HOST_FILE.pidStart}.new" "$D/${HOST_FILE.pidStart}" &&
+  printf '%s\\n' "$$" >"$D/${HOST_FILE.pid}.new" && mv -f "$D/${HOST_FILE.pid}.new" "$D/${HOST_FILE.pid}"; } ||
+  refuse "cannot record the host's pid and its start in $D/${HOST_FILE.pid}"
+rm -f "$D/${HOST_FILE.replacing}" || refuse "cannot say that the host in $D is in place"
 run() {
   /bin/sh -c '${PROCESS_START}
 t=
 trap "t=1" TERM
-{ started "$$" >"$1/cli.start.new" && [ -s "$1/cli.start.new" ] &&
-  mv -f "$1/cli.start.new" "$1/cli.start" &&
-  printf "%s\\n" "$$" >"$1/cli.new" && mv -f "$1/cli.new" "$1/cli"; } || exit 70
-[ ! -f "$1/again.now" ] || { cat "$1/again.now" && rm -f "$1/again.now"; } || exit 70
+{ started "$$" >"$1/${HOST_FILE.cliStart}.new" && [ -s "$1/${HOST_FILE.cliStart}.new" ] &&
+  mv -f "$1/${HOST_FILE.cliStart}.new" "$1/${HOST_FILE.cliStart}" &&
+  printf "%s\\n" "$$" >"$1/${HOST_FILE.cli}.new" && mv -f "$1/${HOST_FILE.cli}.new" "$1/${HOST_FILE.cli}"; } || exit 70
+[ ! -f "$1/${HOST_FILE.againNow}" ] || { cat "$1/${HOST_FILE.againNow}" && rm -f "$1/${HOST_FILE.againNow}"; } || exit 70
 trap - TERM
 [ -z "$t" ] || exit 143
 shift
@@ -287,14 +319,14 @@ unset ${CLI_UMASK}
 if [ -n "\${${SECRET_READER}-}" ]; then eval "$${SECRET_READER}" || exit 1; fi
 unset ${SECRET_READER}
 command -v -- "$1" >/dev/null 2>&1 || { "$@"; exit; }
-exec "$@"' ${CLI_NAME} "$D" "$@" <&3 3<&- >>"$D/out" &
+exec "$@"' ${CLI_NAME} "$D" "$@" <&3 3<&- >>"$D/${HOST_FILE.out}" &
   c=$!
   wait "$c"
   s=$?
-  [ "$(cat "$D/cli" 2>/dev/null)" = "$c" ] ||
-    refuse "cannot record the CLI's pid in $D/cli"
-  [ ! -f "$D/again.now" ] ||
-    refuse "cannot write the CLI's new start into the journal $D/out"
+  [ "$(cat "$D/${HOST_FILE.cli}" 2>/dev/null)" = "$c" ] ||
+    refuse "cannot record the CLI's pid in $D/${HOST_FILE.cli}"
+  [ ! -f "$D/${HOST_FILE.againNow}" ] ||
+    refuse "cannot write the CLI's new start into the journal $D/${HOST_FILE.out}"
   return "$s"
 }
 again() {
@@ -310,18 +342,18 @@ $l"
       k=$((k - 1))
     done
     set -- "$@" "$a"
-  done <"$D/again" || bad=1
+  done <"$D/${HOST_FILE.again}" || bad=1
   [ -z "$bad" ] ||
-    refuse "cannot read the arguments to start the CLI again with from $D/again"
-  mv -f "$D/again.mark" "$D/again.now" ||
-    refuse "cannot take the CLI's new start from $D/again.mark"
-  rm -f "$D/again"
-  command : >"$D/err" || refuse "cannot empty $D/err for the CLI's new start"
+    refuse "cannot read the arguments to start the CLI again with from $D/${HOST_FILE.again}"
+  mv -f "$D/${HOST_FILE.againMark}" "$D/${HOST_FILE.againNow}" ||
+    refuse "cannot take the CLI's new start from $D/${HOST_FILE.againMark}"
+  rm -f "$D/${HOST_FILE.again}"
+  command : >"$D/${HOST_FILE.stderr}" || refuse "cannot empty $D/${HOST_FILE.stderr} for the CLI's new start"
   run "$@"
 }
 run "$@"
 s=$?
-while [ -f "$D/again" ]; do
+while [ -f "$D/${HOST_FILE.again}" ]; do
   again
   s=$?
 done
@@ -331,10 +363,12 @@ ended "$s"
 /** How long a host on its way, the first or one in another's place, is waited for, in minutes. */
 const COMING_MINUTES = 2;
 
+/** `gone`: the host in `$D` wrote how it ended, or no process answers at its `pid`. Needs `PROCESS_START`. */
+const GONE_FUNCTION = `gone() { [ -f "$D/${HOST_FILE.exit}" ] || ! alive "$D/${HOST_FILE.pid}"; }`;
+
 /**
- * `over`: the host in `$D` is over — its `exit` is written, or no process
- * answers at its `pid` — and no host is on its way in its place
- * (`replacing`). Needs `PROCESS_START`; the one test of it, for the stream
+ * `over`: the host in `$D` is over: it is `gone`, and no host is on its way in
+ * its place (`replacing`). Needs `PROCESS_START`; the one test of it, for the stream
  * and for `ENDING_SCRIPT`.
  *
  * Neither file is read at the same instant as the other, and a replacement
@@ -349,8 +383,8 @@ const COMING_MINUTES = 2;
  * `COMING_MINUTES` never came about, the machine having gone down under
  * it, and is nothing to wait for.
  */
-export const OVER_FUNCTION = `gone() { [ -f "$D/exit" ] || ! alive "$D/pid"; }
-coming() { [ -f "$D/replacing" ] && [ -n "$(find "$D/replacing" -mmin -${String(COMING_MINUTES)} 2>/dev/null)" ]; }
+export const OVER_FUNCTION = `${GONE_FUNCTION}
+coming() { [ -f "$D/${HOST_FILE.replacing}" ] && [ -n "$(find "$D/${HOST_FILE.replacing}" -mmin -${String(COMING_MINUTES)} 2>/dev/null)" ]; }
 over() { gone && ! coming && gone; }`;
 
 /** `$0` of a journal stream. */
@@ -414,27 +448,27 @@ ${PROCESS_START}
 D=$1
 N=$2
 T=\${3:-${STREAM_POLL_TENTHS}}
-say() { printf 'devhub-agent-stream: %s\\n' "$*" >&2; }
+say() { printf '${STREAM_NAME}: %s\\n' "$*" >&2; }
 ${OVER_FUNCTION}
 # A whole second is said as one: a \`sleep\` that takes no fraction still takes it.
 if [ $((T % 10)) -eq 0 ]; then P=$((T / 10)); else P=$((T / 10)).$((T % 10)); fi
 nap() { sleep "$P" 2>/dev/null || sleep 1; }
 n=0
-while [ ! -f "$D/pid" ] && [ ! -f "$D/exit" ]; do
+while [ ! -f "$D/${HOST_FILE.pid}" ] && [ ! -f "$D/${HOST_FILE.exit}" ]; do
   [ -d "$D" ] || { say "there is no host state at $D"; exit ${STREAM_EXIT.stateMissing}; }
   n=$((n + 1))
   [ $((n * T)) -le $((${HOST_START_SECONDS} * 10)) ] ||
     { say "the host in $D did not start within ${HOST_START_SECONDS} seconds"; exit ${STREAM_EXIT.notStarted}; }
   nap
 done
-s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; exit ${STREAM_EXIT.stateMissing}; }
+s=$(wc -c <"$D/${HOST_FILE.out}") || { say "the journal $D/${HOST_FILE.out} cannot be read"; exit ${STREAM_EXIT.stateMissing}; }
 last=$((s))
 [ "$last" -ge "$N" ] ||
-  { say "the journal $D/out has $last bytes, fewer than the $N already read: it was truncated or replaced"; exit ${STREAM_EXIT.truncated}; }
+  { say "the journal $D/${HOST_FILE.out} has $last bytes, fewer than the $N already read: it was truncated or replaced"; exit ${STREAM_EXIT.truncated}; }
 if over; then exit ${STREAM_EXIT.hostOver}; fi
 if [ "$N" -gt 0 ]; then F=$N; else F=1; fi
 exec 4<&0
-tail -c +$F -f "$D/out" &
+tail -c +$F -f "$D/${HOST_FILE.out}" &
 t=$!
 tt=$(started "$t")
 me=$(started "$$")
@@ -444,12 +478,12 @@ ww=$(started "$w")
 stop() { same "$w" "$ww" && kill "$w" 2>/dev/null; same "$t" "$tt" && kill "$t" 2>/dev/null; exit "$1"; }
 while :; do
   if over; then stop ${STREAM_EXIT.hostOver}; fi
-  s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; stop ${STREAM_EXIT.stateMissing}; }
+  s=$(wc -c <"$D/${HOST_FILE.out}") || { say "the journal $D/${HOST_FILE.out} cannot be read"; stop ${STREAM_EXIT.stateMissing}; }
   s=$((s))
   [ "$s" -ge "$last" ] ||
-    { say "the journal $D/out went from $last to $s bytes: it was truncated or replaced"; stop ${STREAM_EXIT.truncated}; }
+    { say "the journal $D/${HOST_FILE.out} went from $last to $s bytes: it was truncated or replaced"; stop ${STREAM_EXIT.truncated}; }
   last=$s
-  same "$t" "$tt" || { say "tail stopped following $D/out"; stop ${STREAM_EXIT.tailStopped}; }
+  same "$t" "$tt" || { say "tail stopped following $D/${HOST_FILE.out}"; stop ${STREAM_EXIT.tailStopped}; }
   nap
 done
 `;
@@ -461,6 +495,9 @@ export const WRITE_EXIT = {
 	/** The host cannot start its CLI again itself ("Replacing a host"). */
 	notInPlace: 6,
 } as const;
+
+/** The state directory `$D` is there; without it a script says so and does nothing. */
+const STATE_THERE = `[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }`;
 
 /**
  * One line into the CLI, and into `in.log`. `$1` is the state directory; stdin
@@ -484,20 +521,21 @@ export const WRITE_EXIT = {
 export const WRITE_SCRIPT = `set -u
 umask 077
 ${PROCESS_START}
+${GONE_FUNCTION}
 D=$1
 # A host being replaced is waited for like one starting: its pipe is the next's to make.
-while [ ! -f "$D/pid" ] || [ -f "$D/replacing" ]; do
-  [ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
-  [ ! -f "$D/exit" ] || [ -f "$D/replacing" ] || { echo "the host in $D ended before it started" >&2; exit ${WRITE_EXIT.hostGone}; }
+while [ ! -f "$D/${HOST_FILE.pid}" ] || [ -f "$D/${HOST_FILE.replacing}" ]; do
+  ${STATE_THERE}
+  [ ! -f "$D/${HOST_FILE.exit}" ] || [ -f "$D/${HOST_FILE.replacing}" ] || { echo "the host in $D ended before it started" >&2; exit ${WRITE_EXIT.hostGone}; }
   sleep 0.1 2>/dev/null || sleep 1
 done
-[ -p "$D/in" ] || { echo "there is no input pipe at $D/in" >&2; exit ${WRITE_EXIT.stateMissing}; }
-if [ -f "$D/exit" ] || ! alive "$D/pid"; then
+[ -p "$D/${HOST_FILE.input}" ] || { echo "there is no input pipe at $D/${HOST_FILE.input}" >&2; exit ${WRITE_EXIT.stateMissing}; }
+if gone; then
   echo "the host in $D has ended, so nothing is reading its input" >&2; exit ${WRITE_EXIT.hostGone}
 fi
 IFS= read -r x || { echo "the write to $D carried no line" >&2; exit 2; }
-printf '%s\\n' "$x" >>"$D/in.log" || exit 1
-printf '%s\\n' "\${x#* }" >"$D/in"
+printf '%s\\n' "$x" >>"$D/${HOST_FILE.sent}" || exit 1
+printf '%s\\n' "\${x#* }" >"$D/${HOST_FILE.input}"
 `;
 
 /**
@@ -508,9 +546,9 @@ printf '%s\\n' "\${x#* }" >"$D/in"
 export const KEEP_SCRIPT = `set -u
 umask 077
 D=$1
-[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
+${STATE_THERE}
 IFS= read -r x || { echo "the line to keep in $D did not come whole" >&2; exit 2; }
-printf '%s\\n' "$x" >>"$D/in.log"
+printf '%s\\n' "$x" >>"$D/${HOST_FILE.sent}"
 `;
 
 /**
@@ -540,7 +578,7 @@ printf '%s\\n' "$x" >>"$D/in.log"
  * host"). Those are a host from before restarts (no `cli`: stopping its CLI
  * would end the Agent), one that wrote no `cli.start` (nothing says the
  * process at its `cli` pid is still its CLI), one that would add the argv to
- * its own (no `version`), and one of an earlier version than `4` (which reads
+ * its own (no `version`), and one of an earlier version than `HOST_VERSION` (which reads
  * `again` otherwise, or its secrets from where DevHub no longer keeps them).
  * Like `WRITE_SCRIPT`'s, no sentence here may say "is not running".
  */
@@ -550,38 +588,39 @@ D=$1
 ${PROCESS_START}
 ${TREE_FUNCTION}
 ${REAP_FUNCTION}
-if [ ! -f "$D/pid" ] || [ -f "$D/exit" ] || ! alive "$D/pid"; then
+${GONE_FUNCTION}
+if gone; then
   echo "the host in $D has ended or never started, so there is no CLI to start again" >&2; exit ${WRITE_EXIT.hostGone}
 fi
-[ ! -f "$D/replacing" ] || { echo "the host in $D is already being replaced" >&2; exit 1; }
-[ -f "$D/cli" ] ||
+[ ! -f "$D/${HOST_FILE.replacing}" ] || { echo "the host in $D is already being replaced" >&2; exit 1; }
+[ -f "$D/${HOST_FILE.cli}" ] ||
   { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before restarts" >&2; exit ${WRITE_EXIT.notInPlace}; }
-[ -f "$D/cli.start" ] ||
+[ -f "$D/${HOST_FILE.cliStart}" ] ||
   { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before the CLI's start was recorded with its pid, so nothing says the process at that pid is still its CLI" >&2; exit ${WRITE_EXIT.notInPlace}; }
-[ "$(cat "$D/version" 2>/dev/null)" = 4 ] ||
+[ "$(cat "$D/${HOST_FILE.version}" 2>/dev/null)" = ${HOST_VERSION} ] ||
   { echo "the host in $D cannot start its CLI again in place: it was started by an earlier DevHub, which gave its CLI its arguments or its secrets another way" >&2; exit ${WRITE_EXIT.notInPlace}; }
-[ ! -f "$D/again" ] || { echo "the CLI in $D is already being started again" >&2; exit 1; }
+[ ! -f "$D/${HOST_FILE.again}" ] || { echo "the CLI in $D is already being started again" >&2; exit 1; }
 IFS= read -r n || { echo "the restart of $D carried nothing" >&2; exit 2; }
 case $n in ''|*[!0-9]*) echo "the restart of $D carried no count of arguments" >&2; exit 2 ;; esac
-rm -f "$D/again.new" "$D/again.mark" || exit 1
-: >"$D/again.new" && chmod 600 "$D/again.new" || exit 1
+rm -f "$D/${HOST_FILE.again}.new" "$D/${HOST_FILE.againMark}" || exit 1
+: >"$D/${HOST_FILE.again}.new" && chmod 600 "$D/${HOST_FILE.again}.new" || exit 1
 i=0
 while [ "$i" -lt "$n" ]; do
   IFS= read -r k || { echo "the restart of $D carried fewer arguments than $n" >&2; exit 2; }
   case $k in ''|*[!0-9]*) echo "the restart of $D carried an argument without its count of lines" >&2; exit 2 ;; esac
-  printf '%s\\n' "$k" >>"$D/again.new" || exit 1
+  printf '%s\\n' "$k" >>"$D/${HOST_FILE.again}.new" || exit 1
   j=0
   while [ "$j" -le "$k" ]; do
     IFS= read -r a || { echo "the restart of $D carried an argument cut short" >&2; exit 2; }
-    printf '%s\\n' "$a" >>"$D/again.new" || exit 1
+    printf '%s\\n' "$a" >>"$D/${HOST_FILE.again}.new" || exit 1
     j=$((j + 1))
   done
   i=$((i + 1))
 done
-cat >"$D/again.mark" || exit 1
-[ -s "$D/again.mark" ] || { echo "the restart of $D carried no mark" >&2; exit 2; }
-c=$(cat "$D/cli")
-cs=$(cat "$D/cli.start")
+cat >"$D/${HOST_FILE.againMark}" || exit 1
+[ -s "$D/${HOST_FILE.againMark}" ] || { echo "the restart of $D carried no mark" >&2; exit 2; }
+c=$(cat "$D/${HOST_FILE.cli}")
+cs=$(cat "$D/${HOST_FILE.cliStart}")
 same "$c" "$cs" ||
   { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
 # Each with its start, so that what is stopped after the grace is what was
@@ -593,9 +632,9 @@ case " $(echo $family) " in
   *) same "$c" "$cs" || { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
      echo "cannot read which processes the CLI in $D started: ps lists no process $c" >&2; exit 1 ;;
 esac
-mv -f "$D/again.new" "$D/again" || exit 1
+mv -f "$D/${HOST_FILE.again}.new" "$D/${HOST_FILE.again}" || exit 1
 { same "$c" "$cs" && kill "$c"; } ||
-  { rm -f "$D/again" "$D/again.mark"; echo "the CLI in $D could not be stopped to start it again" >&2; exit 1; }
+  { rm -f "$D/${HOST_FILE.again}" "$D/${HOST_FILE.againMark}"; echo "the CLI in $D could not be stopped to start it again" >&2; exit 1; }
 # The CLI first, alone: stopped while it writes the mark, it finishes that
 # (a cat of its own) before it ends, which a SIGTERM to the cat would cut.
 waited=0
@@ -633,44 +672,85 @@ ${PROCESS_START}
 ${TREE_FUNCTION}
 ${HOSTS_FUNCTION}
 ${OVER_FUNCTION}
-[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
+${STATE_THERE}
 ! coming || { echo "the host in $D is already being replaced" >&2; exit 1; }
-rm -f "$D/replacing" "$D/replacing.new" "$D/replacing.old" || exit 1
-cat >"$D/replacing.new" || exit 1
-[ -s "$D/replacing.new" ] || { echo "the replacement of the host in $D carried no mark" >&2; exit 2; }
-h=$(cat "$D/pid" 2>/dev/null)
-c=$(cat "$D/cli" 2>/dev/null)
+rm -f "$D/${HOST_FILE.replacing}" "$D/${HOST_FILE.replacing}.new" "$D/${HOST_FILE.replacingOld}" || exit 1
+cat >"$D/${HOST_FILE.replacing}.new" || exit 1
+[ -s "$D/${HOST_FILE.replacing}.new" ] || { echo "the replacement of the host in $D carried no mark" >&2; exit 2; }
+h=$(cat "$D/${HOST_FILE.pid}" 2>/dev/null)
+c=$(cat "$D/${HOST_FILE.cli}" 2>/dev/null)
 if gone; then
-  if [ -n "$c" ] && same "$c" "$(cat "$D/cli.start" 2>/dev/null)"; then tree "$c"; fi >"$D/replacing.old" || exit 1
+  if [ -n "$c" ] && same "$c" "$(cat "$D/${HOST_FILE.cliStart}" 2>/dev/null)"; then tree "$c"; fi >"$D/${HOST_FILE.replacingOld}" || exit 1
   found=${REPLACED.over}
 elif hosts "$h" "$D"; then
-  tree "$h" >"$D/replacing.old" || exit 1
+  tree "$h" >"$D/${HOST_FILE.replacingOld}" || exit 1
   found=${REPLACED.identified}
 else
-  : >"$D/replacing.old" || exit 1
+  : >"$D/${HOST_FILE.replacingOld}" || exit 1
   found=${REPLACED.unidentified}
 fi
-mv -f "$D/replacing.new" "$D/replacing" || exit 1
+mv -f "$D/${HOST_FILE.replacing}.new" "$D/${HOST_FILE.replacing}" || exit 1
 echo "$found"
 `;
 
 /** A replacement that did not come about: the host in `$1` is as it was. */
-export const UNREPLACE_SCRIPT = `rm -f "$1/replacing" "$1/replacing.new" "$1/replacing.old"
+export const UNREPLACE_SCRIPT = `rm -f "$1/${HOST_FILE.replacing}" "$1/${HOST_FILE.replacing}.new" "$1/${HOST_FILE.replacingOld}"
 `;
 
 /** Everything DevHub has written to the host. `$1` is the state directory. */
 export const SENT_LOG_SCRIPT = `D=$1
-[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
-[ -f "$D/in.log" ] || exit 0
-exec cat -- "$D/in.log"
+${STATE_THERE}
+[ -f "$D/${HOST_FILE.sent}" ] || exit 0
+exec cat -- "$D/${HOST_FILE.sent}"
+`;
+
+/** How long the journal is, in bytes: 0 when there is none yet. */
+export const JOURNAL_SIZE_SCRIPT = `[ -f "$1/${HOST_FILE.out}" ] || { echo 0; exit 0; }; exec wc -c < "$1/${HOST_FILE.out}"`;
+
+/** The journal from its `$2`th byte, counted from 1, to its end. */
+export const JOURNAL_END_SCRIPT = `exec tail -c "+$2" -- "$1/${HOST_FILE.out}"`;
+
+/**
+ * What a DevHub attaching again knows of how long the Agent has sat, by this
+ * machine's clock: on the first line, the seconds since `out` or `in.log`
+ * last changed; on a second, when DevHub left one, the `idle` record's
+ * journal offset and the seconds since the time it names. Nothing when there
+ * is no journal.
+ */
+export const LAST_ACTIVITY_SCRIPT = `[ -f "$1/${HOST_FILE.out}" ] || exit 0
+m() { ${statOf(["mtime"], '"$1"')}; }
+n=$(date +%s) || exit 1
+a=$(m "$1/${HOST_FILE.out}") || exit 1
+if [ -f "$1/${HOST_FILE.sent}" ]; then b=$(m "$1/${HOST_FILE.sent}") || exit 1; [ "$b" -le "$a" ] || a=$b; fi
+echo $(( n - a ))
+[ -f "$1/${HOST_FILE.idle}" ] || exit 0
+read -r o t <"$1/${HOST_FILE.idle}" || exit 1
+echo "$o $(( n - t ))"
+`;
+
+/**
+ * DevHub's record that the conversation became idle at journal offset `$2`,
+ * `$3` seconds ago, by this machine's clock: `idle`, replaced whole.
+ */
+export const MARK_IDLE_SCRIPT = `t=$(( $(date +%s) - $3 )) || exit 1
+printf '%s %s\\n' "$2" "$t" >"$1/${HOST_FILE.idle}.new" || exit 1
+exec mv -f "$1/${HOST_FILE.idle}.new" "$1/${HOST_FILE.idle}"
 `;
 
 /** How many bytes of `err` an ending carries. */
 export const STDERR_TAIL_BYTES = 4096;
 
-/** How each line that says the CLI is not running begins (`OVER_SCRIPT`). */
-export const SLEEP_LINE = '{"type":"devhub_sleep"';
-export const OVER_LINE = '{"type":"devhub_over"';
+/** How each line that says the CLI is not running begins. */
+const SLEEP_LINE = lineStart("devhub_sleep");
+const OVER_LINE = lineStart("devhub_over");
+
+/** What `OVER_SCRIPT` says when it wrote nothing. */
+export const OVER_SAID = {
+	/** The host is not over. */
+	running: "running",
+	/** The journal said so already. */
+	known: "known",
+} as const;
 
 /**
  * Say in the journal that the host is over. `$1` is the state directory, `$2`
@@ -689,17 +769,26 @@ umask 077
 D=$1
 ${PROCESS_START}
 ${OVER_FUNCTION}
-[ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
-over || { cat >/dev/null; echo running; exit 0; }
+${STATE_THERE}
+over || { cat >/dev/null; echo ${OVER_SAID.running}; exit 0; }
 if [ "\${2-}" != again ]; then
-  case "$(tail -n 1 "$D/out" 2>/dev/null | cut -c 1-${String(Math.max(SLEEP_LINE.length, OVER_LINE.length))})" in
-    '${SLEEP_LINE}'*|'${OVER_LINE}'*) cat >/dev/null; echo known; exit 0 ;;
+  case "$(tail -n 1 "$D/${HOST_FILE.out}" 2>/dev/null | cut -c 1-${String(Math.max(SLEEP_LINE.length, OVER_LINE.length))})" in
+    '${SLEEP_LINE}'*|'${OVER_LINE}'*) cat >/dev/null; echo ${OVER_SAID.known}; exit 0 ;;
   esac
 fi
-[ -f "$D/pid" ] || [ -f "$D/exit" ] || echo host >"$D/exit" || exit 1
-if [ -s "$D/out" ] && [ -n "$(tail -c 1 "$D/out")" ]; then printf '\\n' >>"$D/out" || exit 1; fi
-cat >>"$D/out"
+[ -f "$D/${HOST_FILE.pid}" ] || [ -f "$D/${HOST_FILE.exit}" ] || echo ${HOST_FAILED} >"$D/${HOST_FILE.exit}" || exit 1
+if [ -s "$D/${HOST_FILE.out}" ] && [ -n "$(tail -c 1 "$D/${HOST_FILE.out}")" ]; then printf '\\n' >>"$D/${HOST_FILE.out}" || exit 1; fi
+cat >>"$D/${HOST_FILE.out}"
 `;
+
+/** The first line `ENDING_SCRIPT` says; after `exited`, what the host wrote in `exit`. */
+export const ENDING = {
+	missing: "missing",
+	starting: "starting",
+	running: "running",
+	vanished: "vanished",
+	exited: "exit ",
+} as const;
 
 /**
  * How the host ended, and the end of its stderr. `$1` is the state directory.
@@ -717,11 +806,11 @@ cat >>"$D/out"
 export const ENDING_SCRIPT = `D=$1
 ${PROCESS_START}
 ${OVER_FUNCTION}
-[ -d "$D" ] || { echo missing; exit 0; }
-if [ ! -f "$D/pid" ] && [ ! -f "$D/exit" ] && [ -n "$(find "$D" -maxdepth 0 -mmin -${String(COMING_MINUTES)} 2>/dev/null)" ]; then echo starting
-elif ! over; then echo running
-elif [ -f "$D/exit" ]; then printf 'exit %s\\n' "$(cat "$D/exit")"
-else echo vanished
+[ -d "$D" ] || { echo ${ENDING.missing}; exit 0; }
+if [ ! -f "$D/${HOST_FILE.pid}" ] && [ ! -f "$D/${HOST_FILE.exit}" ] && [ -n "$(find "$D" -maxdepth 0 -mmin -${String(COMING_MINUTES)} 2>/dev/null)" ]; then echo ${ENDING.starting}
+elif ! over; then echo ${ENDING.running}
+elif [ -f "$D/${HOST_FILE.exit}" ]; then printf '${ENDING.exited}%s\\n' "$(cat "$D/${HOST_FILE.exit}")"
+else echo ${ENDING.vanished}
 fi
-[ ! -f "$D/err" ] || exec tail -c ${STDERR_TAIL_BYTES} "$D/err"
+[ ! -f "$D/${HOST_FILE.stderr}" ] || exec tail -c ${STDERR_TAIL_BYTES} "$D/${HOST_FILE.stderr}"
 `;

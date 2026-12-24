@@ -60,7 +60,7 @@
 import { type MethodEffect, effectOf } from "./pageMethods.js";
 import { CERTIFICATES_KEPT, NotAllowed } from "./policy.js";
 import { recordedTime, timeOfDay } from "../../model/clockTime.js";
-import { siteOf } from "../../model/cookieSites.js";
+import { siteOf } from "../../model/site.js";
 import { failureText } from "../../model/failure.js";
 
 /** Something an Agent left on in a tab: what it is called, and what takes it off. */
@@ -283,8 +283,18 @@ export class SiteTouches {
 	/** The profile is kept: what `kept` remembers of it counts, and what comes is kept there. */
 	rememberedIn(kept: TouchedSites): void {
 		this.#kept = kept;
-		for (const [site, touched] of Object.entries(kept.touchedSites()))
-			this.#sites.set(site, touched);
+		for (const [name, touched] of Object.entries(kept.touchedSites())) {
+			// Kept under a name that is not a site: it is of the whole site.
+			const site = siteOf(name);
+			const before = this.#sites.get(site);
+			const whole = {
+				...(before ?? touched),
+				origins: [...new Set([...(before?.origins ?? []), ...touched.origins])],
+			};
+			if (site === name && before === undefined) this.#sites.set(site, whole);
+			else this.#set(site, whole);
+			if (site !== name) kept.keepTouchedSite(name, undefined);
+		}
 	}
 
 	/** `places`: origins, and hosts of cookies. */
@@ -307,6 +317,17 @@ export class SiteTouches {
 		return this.#sites.get(siteAt(place));
 	}
 
+	/**
+	 * What an Agent touched that `place` is under and that is not its site: a
+	 * public suffix, whose cookies may reach it. Clearing its site ends none.
+	 */
+	above(place: string): TouchedSite | undefined {
+		const labels = siteAt(place).split(".");
+		return labels
+			.map((_, n) => this.#sites.get(labels.slice(n + 1).join(".")))
+			.find((one) => one !== undefined);
+	}
+
 	times(site: string): number {
 		return this.#times.get(site) ?? 0;
 	}
@@ -317,7 +338,11 @@ export class SiteTouches {
 	 */
 	cleared(site: string, times: number): boolean {
 		if (this.times(site) !== times) return false;
-		if (this.#sites.has(site)) this.#set(site, undefined);
+		// One kept from before for all that is under a public suffix stands.
+		const wider = this.#sites
+			.get(site)
+			?.origins.some((one) => siteAt(one) !== site);
+		if (wider === false) this.#set(site, undefined);
 		return true;
 	}
 
@@ -922,6 +947,9 @@ export class DocumentGuard {
 		const site = this.#page.sites.of(origin);
 		if (site !== undefined)
 			return { what: site.what, at: site.at, asks: true, site: siteAt(origin) };
+		const above = this.#page.sites.above(origin);
+		if (above !== undefined)
+			return { what: above.what, at: above.at, asks: true };
 		const { doubt } = this.#group;
 		return doubt === undefined
 			? undefined

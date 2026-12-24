@@ -61,10 +61,6 @@ const ALLOWED: Readonly<
 		reads: 1,
 		why: "inside an extension part: takes Node mode back out of its own environment",
 	},
-	"main/agent/conversation/claude/sdkBridgeMain.ts": {
-		reads: 2,
-		why: "the SDK bridge process: its own environment, which the Agent's host gave it, handed to the CLI",
-	},
 	"main/diagnostics/mainErrors.ts": {
 		reads: 1,
 		why: "reads one of DevHub's own variables, named by a constant",

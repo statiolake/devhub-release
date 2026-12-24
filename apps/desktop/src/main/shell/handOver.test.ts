@@ -8,6 +8,7 @@
  * one in, is `orchestratorFeed.test.ts`'s.
  */
 
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it, vi } from "vitest";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { AgentProfile } from "../../model/agentProfile.js";
@@ -101,7 +102,7 @@ describe("a refusal the person's own act met", () => {
 				),
 			notices: noticesInto(published),
 		});
-		app.manageAgent("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
+		app.manageAgent(anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d"));
 		await settle();
 		expect(published).toEqual([
 			expect.objectContaining({
@@ -128,7 +129,7 @@ describe("a refusal the person's own act met", () => {
 			dispatch: () => Promise.reject(refusal),
 			notices: noticesInto(published),
 		});
-		app.manageAgent("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d");
+		app.manageAgent(anAgentId("5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d"));
 		await settle();
 		expect(published.map((one) => one.summary)).toEqual([
 			"Orchestrator 自身は管理下に置けません。",

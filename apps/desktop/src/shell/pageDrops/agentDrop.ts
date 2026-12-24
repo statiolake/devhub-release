@@ -12,14 +12,13 @@
 import type { DropPlacementWire } from "../../ipc/pageDrops";
 import { isPictureType } from "../../model/pictures";
 import {
-  inputOf,
+  takingInput,
   insertFiles,
   insertPaths,
   type FilesDrag,
   type FilesDropped,
   type Taking,
 } from "./registry";
-import { Refusal } from "../../model/refusal";
 import { baseName } from "../../model/pathNames";
 
 export interface AgentDropPorts {
@@ -48,9 +47,7 @@ export function agentFiles(
         insertPaths(drop, paths);
         return;
       }
-      const found = inputOf(drop);
-      if (found === undefined)
-        throw new Refusal("このページにはパスを入れる入力欄がありません");
+      const found = takingInput(drop);
       const files = drop.entries.flatMap((one) =>
         one.file === undefined ? [] : [one.file],
       );

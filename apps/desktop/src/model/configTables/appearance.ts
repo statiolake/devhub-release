@@ -53,7 +53,6 @@ export const APPEARANCE = {
             : undefined,
         means:
           "ウインドウ、ターミナル、エディタの配色テーマ: 組み込みのテーマか [themes.<name>] の表。",
-        typeNote: ': "<name>" か "light:<name>,dark:<name>"',
         example: "light:Catppuccin Latte,dark:Catppuccin Mocha",
         row: {
           label: "テーマ",
@@ -130,12 +129,12 @@ export const APPEARANCE = {
       {
         default: 13,
         refused: "invalid_appearance",
-        means: "ターミナルとエディタのフォントサイズ（px）。",
+        means: "ターミナルとエディタのフォントサイズ。",
         example: 14,
         row: {
           label: "サイズ",
           name: "エージェントペーンのフォントサイズ",
-          unit: "pt",
+          unit: "px",
         },
       },
     ),
@@ -166,7 +165,7 @@ export const APPEARANCE = {
         default: 1,
         refused: "invalid_appearance",
         means:
-          "DevHub の等幅テキスト（ターミナル、エディタ、会話のコード・ファイルのプレビュー・差分・コマンド出力）の行の高さ。フォント自身の行の高さの倍数。",
+          "DevHub の等幅テキスト（ターミナル、エディタ、会話のコード・ファイルのプレビュー・差分・コマンド出力）の行の高さ。",
         example: 1.2,
         row: {
           label: "行の高さ",
@@ -230,7 +229,6 @@ export const APPEARANCE = {
         default: 8,
         refused: "invalid_appearance",
         means: "ターミナルの文字のまわりの余白。",
-        typeNote: "（px）",
         example: 12,
         row: { label: "余白", name: "エージェントペーンの余白", unit: "px" },
       },

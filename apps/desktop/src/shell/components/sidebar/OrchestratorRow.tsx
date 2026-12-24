@@ -106,7 +106,7 @@ export function OrchestratorRow({
           `${TASK_STATE_DISPLAY_WORDS[state]} ${String(tasks.length)} 件${queuedWords(tasks)}`,
       ),
     // The mode, always: off at every launch, so its absence would hide it.
-    `モード: ${modeWords(board.mode ?? "off").label}${board.autoSaving === undefined ? "" : "（自動: 使用量が Saving のしきい値を超過）"}`,
+    `モード: ${modeWords(board.mode).label}${board.autoSaving === undefined ? "" : "（自動: 使用量が Saving のしきい値を超過）"}`,
     ...(total > 0 ? [`配下 ${String(total)} 件`] : []),
     // Every delivery is a fork of the leader, on its own model; the gate
     // checker and members on their purposes' profiles.

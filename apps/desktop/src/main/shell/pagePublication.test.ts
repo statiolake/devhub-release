@@ -13,7 +13,7 @@ import { defaultConfig } from "../../model/config.js";
 import { Workspace } from "../../model/workspace.js";
 import { workspaceId } from "../../model/ids.js";
 import { workspaceLocation } from "../../model/location.js";
-import { pageTouchKey } from "../../model/pageKinds.js";
+import { pageOfKind } from "../../model/pageKinds.js";
 import { putInNewTab } from "../../model/layoutTree.js";
 import type { WorkspaceLayout } from "../../model/layoutShape.js";
 import type { LayoutState, WorkspaceTree } from "../../model/windowLayout.js";
@@ -225,7 +225,7 @@ describe("the pages Agents operate", () => {
 		...snapshot,
 		workspaces: snapshot.workspaces.map((one) =>
 			one.id === id
-				? { ...one, touches: { [pageTouchKey("browser", tab)]: "agent-1" } }
+				? { ...one, touches: { [pageOfKind("browser", tab)]: "agent-1" } }
 				: one,
 		),
 	});

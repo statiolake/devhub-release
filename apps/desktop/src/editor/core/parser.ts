@@ -35,17 +35,31 @@ import { graphemes } from "./text";
 /** The keymap's tables: one per mode, plus the text objects after `i`/`a`. */
 export type KeymapMode = EditorMode | "textObject";
 
+/** The table a mode of the engine reads (`modes.ts` `keymapMode`); the others are the parser's own, while a command waits. */
+export type EngineKeymapMode = Extract<
+  EditorMode,
+  "normal" | "visual" | "insert" | "replace"
+>;
+
 /**
  * How many character arguments a command takes: a number, or one that
- * depends on those typed so far (`ds2(` and `ds (` take one more after the
- * count or the blank; `ysiwtdiv>` takes a tag up to `>` or `<CR>`). The
- * parser waits while fewer than it says were typed, asking again after
- * each.
+ * depends on a macro being recorded (`q`) and on the characters typed so far
+ * (`ds2(` and `ds (` take one more after the count or the blank;
+ * `ysiwtdiv>` takes a tag up to `>` or `<CR>`). The parser waits while fewer
+ * than it says were typed, asking again after each.
  */
-export type CharsNeeded = number | ((got: readonly string[]) => number);
+export type CharCount =
+  | number
+  | ((state: {
+      readonly recording: boolean;
+      readonly chars: readonly string[];
+    }) => number);
+
+/** A `CharCount` as the command began with it: whether a macro is recorded is settled then. */
+type CharsNeeded = number | ((got: readonly string[]) => number);
 
 /** How many character arguments `need` asks for once `got` were typed. */
-export function charsNeeded(need: CharsNeeded, got: readonly string[]): number {
+function charsNeeded(need: CharsNeeded, got: readonly string[]): number {
   return typeof need === "number" ? need : need(got);
 }
 
@@ -54,7 +68,7 @@ export type BoundTo =
   | {
       readonly kind: "motion";
       readonly id: string;
-      readonly chars: CharsNeeded;
+      readonly chars: CharCount;
       readonly line?: CmdlineKind;
     }
   | { readonly kind: "textObject"; readonly id: string }
@@ -62,20 +76,20 @@ export type BoundTo =
       readonly kind: "operator";
       readonly id: string;
       /** Character arguments after the target (vim-surround's `ys{motion}{char}`). */
-      readonly charsAfterTarget: CharsNeeded;
+      readonly charsAfterTarget: CharCount;
     }
   /** The waiting operator's own key again, a linewise target: `dd`, `gUU`, `gUgU`. */
   | { readonly kind: "operatorLine" }
   | {
       readonly kind: "action";
       readonly id: string;
-      readonly chars: CharsNeeded;
+      readonly chars: CharCount;
       readonly line?: CmdlineKind;
     }
   | {
       readonly kind: "insert";
       readonly id: string;
-      readonly chars: CharsNeeded;
+      readonly chars: CharCount;
     }
   /** The keys stand for other keys (`x` is `dl`): they are parsed in their place. */
   | {
@@ -533,7 +547,7 @@ const MAX_ALIAS_DEPTH = 16;
 export function step(
   state: ParserState,
   key: Key,
-  mode: "normal" | "visual" | "insert" | "replace",
+  mode: EngineKeymapMode,
   keymap: Keymap,
   context: Omit<LookupContext, "operator">,
 ): StepResult {
@@ -555,7 +569,7 @@ export function step(
 function feed(
   state: ParserState,
   key: Key,
-  mode: "normal" | "visual" | "insert" | "replace",
+  mode: EngineKeymapMode,
   keymap: Keymap,
   context: Omit<LookupContext, "operator">,
   depth: number,
@@ -658,7 +672,7 @@ export function press(
   before: ParserState,
   binding: BoundTo,
   keys: readonly Key[],
-  mode: "normal" | "visual" | "insert" | "replace",
+  mode: EngineKeymapMode,
   keymap: Keymap,
   context: Omit<LookupContext, "operator">,
 ): StepResult {
@@ -683,13 +697,17 @@ export function press(
 function bound(
   state: ParserState,
   binding: BoundTo,
-  mode: "normal" | "visual" | "insert" | "replace",
+  mode: EngineKeymapMode,
   keymap: Keymap,
   context: Omit<LookupContext, "operator">,
   at: { readonly chars: readonly string[]; readonly depth: number },
 ): StepResult {
   const { keys } = state;
   const { depth } = at;
+  const needOf = (count: CharCount): CharsNeeded =>
+    typeof count === "number"
+      ? count
+      : (chars) => count({ recording: context.recording, chars });
   if (isTyping(mode)) {
     if (binding.kind === "feed") {
       return {
@@ -706,7 +724,7 @@ function bound(
       chars: at.chars,
       keys: state.typed,
     };
-    return needs(state, command, binding.chars, undefined, "command");
+    return needs(state, command, needOf(binding.chars), undefined, "command");
   }
 
   const register = state.register;
@@ -754,11 +772,11 @@ function bound(
             ...state,
             operator: {
               id: binding.id,
-              charsAfterTarget: binding.charsAfterTarget,
+              charsAfterTarget: needOf(binding.charsAfterTarget),
             },
           },
           command,
-          binding.charsAfterTarget,
+          needOf(binding.charsAfterTarget),
           undefined,
           "command",
         );
@@ -774,7 +792,7 @@ function bound(
             count: operator
               ? multiply(operator.count, state.count)
               : state.count,
-            charsAfterTarget: binding.charsAfterTarget,
+            charsAfterTarget: needOf(binding.charsAfterTarget),
           },
         },
       };
@@ -814,7 +832,13 @@ function bound(
           register,
           count: state.count,
         };
-        return needs(state, command, binding.chars, binding.line, "command");
+        return needs(
+          state,
+          command,
+          needOf(binding.chars),
+          binding.line,
+          "command",
+        );
       }
       const forced = state.forced;
       const target: Target =
@@ -838,7 +862,13 @@ function bound(
         count: multiply(operator.count, state.count),
       };
       if (binding.kind === "motion") {
-        return needs(state, command, binding.chars, binding.line, "target");
+        return needs(
+          state,
+          command,
+          needOf(binding.chars),
+          binding.line,
+          "target",
+        );
       }
       return complete(state, command);
     }
@@ -851,7 +881,13 @@ function bound(
         register,
         count: operator ? multiply(operator.count, state.count) : state.count,
       };
-      return needs(state, command, binding.chars, binding.line, "command");
+      return needs(
+        state,
+        command,
+        needOf(binding.chars),
+        binding.line,
+        "command",
+      );
     }
     case "feed": {
       // What was typed before it (a count, a register, an operator waiting

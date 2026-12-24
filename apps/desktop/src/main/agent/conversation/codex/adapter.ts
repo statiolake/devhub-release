@@ -64,7 +64,7 @@
  * DevHub's bug, not Codex's, and the caller's root reports it.
  */
 
-import { ASIDE_NOTHING_YET, asideMessage } from "../aside.js";
+import { ASIDE_NOTHING_YET } from "../aside.js";
 import type { JsonValue } from "../../../../model/jsonValue.js";
 import { AsideThreads } from "./asideThreads.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -95,11 +95,12 @@ import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
 import type { ServerRequest } from "./protocol/ServerRequest.js";
 import type { ServerNotification } from "./protocol/ServerNotification.js";
 import type { RequestId as RpcId } from "./protocol/RequestId.js";
-import { codexInitialize } from "./initialize.js";
+import { codexInitialize, INITIALIZED } from "./initialize.js";
 import type { InitializeParams } from "./protocol/InitializeParams.js";
-import { modeOf } from "./modes.js";
+import { modeOf, workspaceOf, type WorkspaceWrite } from "./modes.js";
 import { codexMcpServer } from "./mcp.js";
 import { DrawnItems } from "./drawnItems.js";
+import { turnEndEntry } from "./entryIds.js";
 import {
 	accountResponse,
 	anyObjectResponse,
@@ -162,7 +163,7 @@ import {
 import { OpenRequests } from "../openRequests.js";
 import { McpReport } from "../mcpReport.js";
 import { overOf, type HostEnding } from "../hostOver.js";
-import { codexBareThread, type CodexBareThread } from "../bare.js";
+import { codexBareThread, type CodexBareThread } from "./bare.js";
 import { NOTICE_WORDS } from "../../../../model/noticeWords.js";
 import type { GoalRequest } from "../../../../model/goal.js";
 import {
@@ -171,7 +172,6 @@ import {
 	type AnswerEntry,
 	type EntryId,
 	type SentImage,
-	type TurnStopped,
 	type McpState,
 	type RequestAnswer,
 	type RequestId,
@@ -188,7 +188,7 @@ import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { SessionId } from "../../../../model/ids.js";
 import { rewindTargets } from "../../../../model/conversationReadings.js";
 import { NO_USAGE, type Usage } from "../../../../model/usage.js";
-import { signInHow, signInSaid } from "../../../../model/providerWords.js";
+import { signInHow } from "../../../../model/providerWords.js";
 
 /** The agent, as the transcript's sentences name it. */
 const AGENT = AGENT_KIND_NAMES.codex;
@@ -219,7 +219,7 @@ export interface CodexAdapterOptions {
 		| (() => string | undefined)
 		| undefined;
 	/**
-	 * A bare profile's thread (`../bare.ts`, `codexBareThread`): its base
+	 * A bare profile's thread (`bare.ts`, `codexBareThread`): its base
 	 * instructions, sandbox, approval policy and config, and no developer
 	 * instructions of DevHub's.
 	 */
@@ -229,6 +229,8 @@ export interface CodexAdapterOptions {
 	 * greeted: a folder's trust, which decides it, comes after this adapter.
 	 */
 	readonly profiles?: () => boolean;
+	/** What a workspace-write sandbox of it gives, as read when it was started (`CodexNow`). */
+	readonly workspace?: () => WorkspaceWrite | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +332,8 @@ interface ServerScope {
 	/** The turn of the conversation's thread asked to stop, unless app-server refused. */
 	stopping: string | undefined;
 	runningTurn: string | undefined;
+	/** Its account is a ChatGPT plan's (`AccountReading.onPlan`), or it has not said. */
+	onPlan: boolean;
 }
 
 function newServerScope(writer: TranscriptWriter): ServerScope {
@@ -345,6 +349,7 @@ function newServerScope(writer: TranscriptWriter): ServerScope {
 		interrupts: new Map(),
 		stopping: undefined,
 		runningTurn: undefined,
+		onPlan: true,
 	};
 }
 
@@ -363,6 +368,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		mcp: () => this.mcpState(),
 		asked: () => this.asked(),
 		waits: () => this.sends.waiting,
+		signIn: () => signInHow("codex"),
+		onPlan: () => this.server.onPlan,
 	});
 	private version: string | undefined;
 	/**
@@ -408,7 +415,9 @@ export class CodexAdapter implements ProtocolAdapter {
 	/** The reset of the limit the main thread's last turn stopped at, which Codex may say only after the turn. */
 	/** The servers the last full `mcpServerStatus/list` named; the pages of one still listing are `mcpListing`. */
 	private readonly mcp = new McpReport(codexMcpServer);
-	private readonly session = new CodexSession(this.writer);
+	private readonly session = new CodexSession(this.writer, () =>
+		this.options.workspace?.(),
+	);
 	private readonly sends = new CodexSentMessages(
 		this.writer,
 		() => this.mainThread,
@@ -460,7 +469,6 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	encode(command: ConversationCommand): readonly string[] {
 		return this.writer.lines(() => {
-			this.writer.refuseIfBroken();
 			switch (command.kind) {
 				case "send":
 					return this.send(command.text, command.images, command.origin);
@@ -491,8 +499,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	/** Ask a side question on a fork of the main thread (`AsideThreads`). */
 	private askAside({
 		id,
-		question,
-		history,
+		message,
 	}: Extract<ConversationCommand, { kind: "aside" }>): void {
 		const thread = this.resumable(this.mainThread);
 		if (thread === undefined)
@@ -506,7 +513,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			cwd: this.writer.current.session.cwd ?? this.options.cwd,
 			model: model.current,
 			effort: effort.current,
-			message: asideMessage(question, history, "read"),
+			message,
 		});
 	}
 
@@ -605,7 +612,6 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	rewind(message: EntryId): RewindPlan {
 		const lines = this.writer.lines(() => {
-			this.writer.refuseIfBroken();
 			if (this.mainThread === undefined || this.historyMode !== "paginated") {
 				throw new Error(
 					`${this.codexName} cannot take back a turn of this thread: only a paginated thread can be reverted`,
@@ -1033,15 +1039,16 @@ export class CodexAdapter implements ProtocolAdapter {
 					initializeResponse(this.reader, result).userAgent,
 				);
 				this.publishSession();
-				if (!this.server.sentMethods.has("initialized")) {
-					this.writer.write(JSON.stringify({ method: "initialized" }));
+				if (!this.server.sentMethods.has(INITIALIZED.method)) {
+					this.writer.write(JSON.stringify(INITIALIZED));
 				}
 				return this.callOnce("account/read", {} satisfies GetAccountParams);
 			}
 			case "account/read": {
 				const account = accountResponse(this.reader, result);
+				this.server.onPlan = account.onPlan;
 				if (account.account === null && account.requiresOpenaiAuth) {
-					return this.writer.notSignedIn(undefined, signInHow("codex"));
+					return this.writer.notSignedIn(undefined);
 				}
 				return this.openThread();
 			}
@@ -1347,6 +1354,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			effort: opened.reasoningEffort ?? undefined,
 			mode: modeOf(opened.approvalPolicy, opened.sandbox),
 			cwd: opened.cwd,
+			workspace: workspaceOf(opened.sandbox),
 		});
 		this.publishSession();
 		// A thread opened has no goal until Codex says (a resumed one's comes
@@ -1390,9 +1398,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (turn.status === "inProgress") {
 			this.server.runningTurn = turn.id;
 		} else {
-			// What a past turn used is not in what `thread/resume` hands back;
-			// a limit that stopped it is over by now, and was not this Agent's.
-			this.endTurn(threadId, turn, undefined, undefined);
+			// What a past turn used is not in what `thread/resume` hands back.
+			this.endTurn(threadId, turn, undefined, "history");
 		}
 	}
 
@@ -1518,27 +1525,7 @@ export class CodexAdapter implements ProtocolAdapter {
 	}
 
 	private finishTurn(threadId: string, turn: TurnFacts): void {
-		// Codex names no reset with the refusal: its windows say it.
-		this.endTurn(
-			threadId,
-			turn,
-			this.turnUsage(),
-			turn.error?.usageLimited === true
-				? { kind: "limit", resetsAt: undefined }
-				: undefined,
-		);
-		// The provider refused the sign-in (`unauthorized`, or a failed turn
-		// whose words say so: a refresh token expired or revoked,
-		// `signInSaid`): the thread takes no turn until the person signs in
-		// again, and Retry starts app-server afresh to read the new sign-in
-		// and goes on with the turn. What it said is the reason.
-		if (
-			threadId === this.mainThread &&
-			(turn.error?.unauthorized === true ||
-				(turn.status === "failed" && signInSaid(turn.error?.message)))
-		) {
-			this.writer.notSignedIn(turn.error?.message, signInHow("codex"));
-		}
+		this.endTurn(threadId, turn, this.turnUsage(), "live");
 	}
 
 	/**
@@ -1552,7 +1539,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		threadId: string,
 		turn: TurnFacts,
 		usage: Usage | undefined,
-		stopped: TurnStopped | undefined,
+		when: "live" | "history",
 	): void {
 		this.items.turnEnded(threadId);
 		// Codex ends what a turn asked with the turn: an answer now would
@@ -1563,7 +1550,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 		this.children.sayUnplaced();
 		const answers = this.sends.answeredBy(threadId, turn.id);
-		const ended = entryId(`${threadId}/turn/${turn.id}`);
+		const ended = turnEndEntry(threadId, turn.id);
 		// The thread runs one turn at a time, so whichever ends for the first
 		// time is the one running, also under another id: a review starts under
 		// one and completes under the one `review/start` was answered with.
@@ -1575,7 +1562,13 @@ export class CodexAdapter implements ProtocolAdapter {
 			detail: turn.error?.message,
 			usage,
 			durationMs: turn.durationMs ?? undefined,
-			stopped,
+			// Codex names no reset with the refusal: its windows say it.
+			stopped:
+				turn.error?.usageLimited === true
+					? { kind: "limit", resetsAt: undefined }
+					: undefined,
+			signedOut: turn.error?.unauthorized === true,
+			when,
 			answers,
 		});
 		if (!again || this.server.runningTurn === turn.id) {

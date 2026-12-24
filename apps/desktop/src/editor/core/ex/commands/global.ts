@@ -13,13 +13,12 @@
  * substitute pattern.
  */
 
-import { LineReader } from "../../../../model/lineHead";
+import { LineReader, mayDelimit } from "../../../../model/lineHead";
 import { mapPos } from "../../cursors";
 import type { ExContext, Pos } from "../../context";
 import type { TextEdit } from "../../types";
 import { defineEx, defineHook, defineState } from "../../registry";
-import { joinedLines, searchMatchCase, takePattern } from "../../search";
-import { ignorecase, smartcase } from "../../options/search";
+import { compiled, joinedLines, matchCaseFor, takePattern } from "../../search";
 import { lastSubstitute, NO_FLAGS } from "../lastSubstitute";
 import { firstNonBlankOf } from "../../targets";
 
@@ -35,7 +34,7 @@ export function parseGlobal(
   args: string,
 ): { pattern: string; command: string } | undefined {
   const d = args[0];
-  if (d === undefined || /[A-Za-z0-9\s"|]/u.test(d)) return undefined;
+  if (!mayDelimit(d)) return undefined;
   const r = new LineReader(args, 1);
   const pattern = r.pattern(d);
   const command = args.slice(r.i).trimStart();
@@ -107,11 +106,7 @@ function run(
     return;
   }
   const { pattern, noSmartcase } = wanted;
-  const matchCase = searchMatchCase(
-    wanted,
-    ctx.option(ignorecase),
-    ctx.option(smartcase),
-  );
+  const matchCase = matchCaseFor(ctx, wanted);
   const substitute = ctx.get(lastSubstitute);
   ctx.set(lastSubstitute, {
     pattern,
@@ -131,7 +126,7 @@ function run(
       ]
     : (ctx.command.spans ?? [{ start: 1, end: lineCount }]);
   const text = joinedLines(ctx.buffer);
-  const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
+  const regex = compiled(pattern, matchCase);
   const hit = new Set<number>();
   for (const span of spans) {
     for (let l = span.start; l <= span.end; ) {

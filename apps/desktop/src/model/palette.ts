@@ -107,6 +107,29 @@ export function isPaletteColor(value: string): boolean {
   return COLOR.test(value);
 }
 
+/** The properties the palette's roles are drawn by, but the tab groups', by which of them an extension's frame is told too. */
+const ROLE_PROPERTIES = {
+  shared: {
+    "color-scheme": "base",
+    "--chrome": "chrome",
+    "--surface": "surface",
+    "--primary": "ink",
+    "--accent": "accent",
+    "--accent-ink": "accentInk",
+    "--severity-error": "error",
+    "--severity-warning": "warning",
+    "--severity-info": "info",
+    "--severity-hint": "hint",
+    "--status-working": "working",
+    "--status-waiting": "waiting",
+    "--status-idle": "idle",
+    "--status-done": "done",
+  },
+  own: { "--pinned": "pinned", "--bond": "bond" },
+} as const satisfies Readonly<
+  Record<string, Readonly<Record<string, keyof ShellPalette>>>
+>;
+
 /**
  * The custom properties one palette sets, as CSS declarations.
  *
@@ -128,26 +151,13 @@ export function paletteVariables(
   palette: ShellPalette,
 ): ReadonlyArray<readonly [string, string]> {
   return [
-    ["color-scheme", palette.base],
-    ["--chrome", palette.chrome],
-    ["--surface", palette.surface],
-    ["--primary", palette.ink],
-    ["--accent", palette.accent],
-    ["--accent-ink", palette.accentInk],
-    ["--severity-error", palette.error],
-    ["--severity-warning", palette.warning],
-    ["--severity-info", palette.info],
-    ["--severity-hint", palette.hint],
-    ["--status-working", palette.working],
-    ["--status-waiting", palette.waiting],
-    ["--status-idle", palette.idle],
-    ["--status-done", palette.done],
-    ["--pinned", palette.pinned],
-    ["--bond", palette.bond],
-    ...palette.groups.map((colour, index): readonly [string, string] => [
-      `--group-${String(index + 1)}`,
-      colour,
-    ]),
+    ...Object.entries({
+      ...ROLE_PROPERTIES.shared,
+      ...ROLE_PROPERTIES.own,
+    }).map(([name, role]) => [name, palette[role]] as const),
+    ...palette.groups.map(
+      (colour, index) => [`--group-${String(index + 1)}`, colour] as const,
+    ),
   ];
 }
 
@@ -181,20 +191,7 @@ export function paletteStyleSheet(palette: ShellPalette): string {
  * colours for code, and the terminal's face, size and line.
  */
 export const APPEARANCE_PROPERTIES: readonly string[] = [
-  "color-scheme",
-  "--chrome",
-  "--surface",
-  "--primary",
-  "--accent",
-  "--accent-ink",
-  "--severity-error",
-  "--severity-warning",
-  "--severity-info",
-  "--severity-hint",
-  "--status-working",
-  "--status-waiting",
-  "--status-idle",
-  "--status-done",
+  ...Object.keys(ROLE_PROPERTIES.shared),
   ...CODE_COLORS.map((name) => `--code-${name}`),
   "--font-mono",
   "--code-size",

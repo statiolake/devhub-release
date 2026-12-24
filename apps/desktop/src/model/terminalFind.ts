@@ -6,19 +6,17 @@
  */
 
 import { foldCase, nextMatch, type FindOptions } from "./find.js";
-import { textAt, type Cell, type Rows } from "./terminalSelection.js";
+import {
+  lineBottom,
+  textAt,
+  type Cell,
+  type Rows,
+} from "./terminalSelection.js";
 
 /** A match, both ends inclusive: a wide character whole. */
 export interface FoundAt {
   readonly start: Cell;
   readonly end: Cell;
-}
-
-/** The first row of the line row `y` is in. */
-export function lineTop(rows: Rows, y: number): number {
-  let top = y;
-  while (top > 0 && rows.wrapped(top - 1)) top--;
-  return top;
 }
 
 /** The matches on the line drawn on rows `top`…`bottom`, in order. */
@@ -77,8 +75,7 @@ export function foundOnRows(
   if (query === "") return [];
   const found: FoundAt[] = [];
   for (let top = 0; top < rows.height; ) {
-    let bottom = top;
-    while (bottom + 1 < rows.height && rows.wrapped(bottom)) bottom++;
+    const bottom = lineBottom(rows, top);
     found.push(...foundOnLine(rows, top, bottom, query, options));
     top = bottom + 1;
   }

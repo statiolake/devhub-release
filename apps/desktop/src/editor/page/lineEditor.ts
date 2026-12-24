@@ -63,7 +63,7 @@ import {
   THEME_NAME,
   wornEditorTheme,
 } from "../monaco/theme";
-import { MonacoBuffer } from "../monaco/buffer";
+import { MonacoBuffer, outsideBufferId } from "../monaco/buffer";
 import { MonacoView } from "../monaco/view";
 import { registerCompletion, windowMenu } from "./completion";
 import { lineFeatures, type LineCompleter } from "./lineFeatures";
@@ -86,8 +86,6 @@ export function lineEditorIn(root: Element): LineEditor | undefined {
 }
 
 let registered = false;
-/** Buffer ids of command lines: below the session's and the code views'. */
-let lines = -1_000_000;
 
 export interface LineEditorOptions {
   /** Where the line's Monaco is made. */
@@ -184,15 +182,17 @@ export class LineEditor {
       ...(theme === undefined ? {} : fontOptions(theme)),
     });
     this.#fitHeight();
-    lines -= 1;
-    const buffer = new MonacoBuffer(lines, this.#model);
+    const buffer = new MonacoBuffer(outsideBufferId(), this.#model);
     const view = new MonacoView(this.#editor);
     this.#menu = windowMenu(
       this.#editor,
       () => {
         this.#asked(acceptCompletion);
       },
-      () => undefined,
+      // A line's items bring no other edits.
+      (_model, { since }) => {
+        since.dispose();
+      },
     );
     this.#suggest = suggestInternals(this.#editor);
     const features = lineFeatures(

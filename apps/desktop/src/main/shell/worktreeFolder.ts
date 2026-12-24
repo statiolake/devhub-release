@@ -26,6 +26,7 @@
  * DevHub reads.
  */
 
+import type { RootUnreadable } from "../../model/close.js";
 import { readText } from "../runtime/wholeText.js";
 import { join, resolve } from "node:path";
 import {
@@ -238,7 +239,7 @@ export function isWorktreeOf(
 export async function folderUnreadableReason(
 	runtime: Runtime,
 	folder: string,
-): Promise<"root_missing" | "root_inaccessible" | undefined> {
+): Promise<RootUnreadable | undefined> {
 	try {
 		return (await runtime.stat(folder)) === "directory"
 			? undefined

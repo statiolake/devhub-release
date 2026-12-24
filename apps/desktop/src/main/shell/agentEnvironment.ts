@@ -4,7 +4,6 @@
  */
 
 import type { AgentProfile } from "../../model/agentProfile.js";
-import { DEVHUB_VARIABLES } from "../cli/devhubLine.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { AgentSessionCommand } from "../terminal/ports.js";
 
@@ -42,6 +41,9 @@ export function withEnvironment(
 		: { ...command, env: { ...command.env, ...env } };
 }
 
+/** What a session is told of its role and subject in (`orchestrator/sessionContext.ts`). */
+const CONTEXT_VARIABLE = "DEVHUB_CONTEXT";
+
 /** `command` with `DEVHUB_CONTEXT` set to `context`, when there is one. */
 export function withContext(
 	command: AgentSessionCommand,
@@ -51,6 +53,6 @@ export function withContext(
 		? command
 		: {
 				...command,
-				env: { ...command.env, [DEVHUB_VARIABLES.context]: context },
+				env: { ...command.env, [CONTEXT_VARIABLE]: context },
 			};
 }

@@ -10,7 +10,7 @@
  * (`E: rust の言語サーバーはどれも参照を提供していません`).
  */
 
-import { noLanguageServer } from "../languageFeatures";
+import { FEATURE_WORDS, noLanguageServer } from "../languageFeatures";
 import { showLocationList } from "../locations";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
@@ -34,12 +34,14 @@ export const references = defineAction({
       pending,
       (after, locations) => {
         if (locations.length === 0) {
-          after.error(`E: ${pending.server}: 参照が見つかりません`);
+          after.error(
+            `E: ${pending.server}: ${FEATURE_WORDS.references}が見つかりません`,
+          );
           return;
         }
         showLocationList(
           after,
-          `参照: ${String(locations.length)} 箇所`,
+          `${FEATURE_WORDS.references}: ${String(locations.length)} 箇所`,
           locations,
         );
       },

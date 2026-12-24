@@ -7,7 +7,6 @@ import {
   cmdlineTyped,
   openCmdline,
   registerAsLine,
-  wordBeforeCaret,
   type CmdlineEnv,
   type CmdlineKind,
   type CmdlineState,
@@ -65,6 +64,7 @@ function line(
   return self;
 }
 
+import { wordStartBefore } from "./text";
 describe("the command line's keys", () => {
   it("<CR> (CTRL-M, CTRL-J) runs the line, wherever the caret is", () => {
     for (const k of ["<CR>", "<C-m>", "<C-j>"]) {
@@ -97,12 +97,14 @@ describe("the command line's keys", () => {
   });
 
   it("CTRL-W deletes the word before the caret, CTRL-U all before it", () => {
-    expect(wordBeforeCaret("foo bar", 7)).toBe(4);
-    expect(wordBeforeCaret("foo bar  ", 9)).toBe(4);
-    expect(wordBeforeCaret("s/foo/", 6)).toBe(5);
-    expect(wordBeforeCaret("s/foo", 5)).toBe(2);
-    expect(wordBeforeCaret("日本語 で", 5)).toBe(4);
-    expect(wordBeforeCaret("", 0)).toBe(0);
+    expect(wordStartBefore("foo bar", 7)).toBe(4);
+    expect(wordStartBefore("foo bar  ", 9)).toBe(4);
+    expect(wordStartBefore("s/foo/", 6)).toBe(5);
+    expect(wordStartBefore("s/foo", 5)).toBe(2);
+    expect(wordStartBefore("日本語 で", 5)).toBe(4);
+    // a word ends where the script changes, as insert mode's CTRL-W has it
+    expect(wordStartBefore("漢字かな", 4)).toBe(2);
+    expect(wordStartBefore("", 0)).toBe(0);
     expect(line(":", "e foo/bar.ts").keys("<C-w>").shown).toBe("e foo/bar.|");
     expect(line(":", "e foo| bar").keys("<C-w>").shown).toBe("e | bar");
     expect(line(":", "s/a/|b/g").keys("<C-u>").shown).toBe("|b/g");

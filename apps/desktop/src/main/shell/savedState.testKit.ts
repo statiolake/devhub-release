@@ -4,6 +4,7 @@ import { fakeOf } from "../../model/fake.testKit.js";
 import type { PersistedAppState } from "../../model/stateRecord.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import type { JsonStateStore } from "../storage/stateStore.js";
+import { StateFile } from "../storage/stateFile.js";
 import { quietNotices } from "./notices.testKit.js";
 import { SavedState } from "./savedState.js";
 
@@ -13,18 +14,17 @@ export function savedStateOver(
 	written: () => void,
 ): SavedState {
 	const model = scratchModel();
-	return new SavedState(state, {
-		store: fakeOf<JsonStateStore>("JsonStateStore", {
-			path: "/state.json",
-			saveState: async () => {
-				written();
-			},
-		}),
+	const store = fakeOf<JsonStateStore>("JsonStateStore", {
+		path: "/state.json",
+		saveState: async () => {
+			written();
+		},
+	});
+	return new SavedState(new StateFile(store, state), {
 		model: () => model,
 		snapshot: () => model.snapshot(),
 		notices: quietNotices(),
 		accept: () => undefined,
-		beforeTaken: () => undefined,
 		taken: () => undefined,
 	});
 }

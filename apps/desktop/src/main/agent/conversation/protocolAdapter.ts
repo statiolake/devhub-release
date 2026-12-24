@@ -41,7 +41,6 @@ import type {
 	SentOrigin,
 	SettingName,
 } from "../../../model/conversation.js";
-import type { AsidePair } from "../../../model/aside.js";
 import type { GoalRequest } from "../../../model/goal.js";
 
 export type ConversationCommand =
@@ -104,16 +103,15 @@ export type ConversationCommand =
 	| { readonly kind: "goal"; readonly request: GoalRequest }
 	/**
 	 * A side question (`model/aside.ts`), only where `SessionFacts.aside` is
-	 * "request": answered from the conversation as it is now and `history`,
-	 * whatever the turn is doing, without either touching the other. What
+	 * "request": `message` (`asideMessage`) put to the conversation as it is
+	 * now, whatever the turn is doing, without either touching the other. What
 	 * comes of it arrives as an `aside-answer` of its `id`, always one: a CLI
 	 * that refuses, or is gone first, is a failed one.
 	 */
 	| {
 			readonly kind: "aside";
 			readonly id: string;
-			readonly question: string;
-			readonly history: readonly AsidePair[];
+			readonly message: string;
 	  };
 
 /**

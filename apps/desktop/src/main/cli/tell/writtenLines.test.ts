@@ -46,7 +46,9 @@ describe("the lines DevHub writes for whoever runs them", () => {
 	it("are each taken as the documents write them", async () => {
 		const refused: string[] = [];
 		let read = 0;
-		for (const path of trackedFiles().filter((one) => /^docs\/[^/]+\.md$/u.test(one)))
+		for (const path of trackedFiles().filter((one) =>
+			/^docs\/[^/]+\.md$/u.test(one),
+		))
 			for (const { at, text } of documentTexts(textAt(path)))
 				for (const { line } of writtenLines(text)) {
 					read += 1;

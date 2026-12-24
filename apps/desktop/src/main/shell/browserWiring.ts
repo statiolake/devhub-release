@@ -147,13 +147,14 @@ export function wireBrowsers(parts: BrowserParts): BrowserHost {
 				settings.config.ssh.agent_access,
 				settings.config.agents.agent_access,
 			),
+		sleepMinutes: () => settings.config.browser.sleep_minutes,
 		grantsChanged: () => {
 			projection.publish();
 		},
 		workspaceExists: (workspaceId) =>
 			coordinator.model.workspace(parseWorkspaceId(workspaceId)) !== undefined,
 		agentName: (agentId) =>
-			coordinator.model.agentLabelIfOpen(parseAgentId(agentId)) ?? agentId,
+			coordinator.model.agentCalled(parseAgentId(agentId)),
 		workspaceOfAgent: (agentId) =>
 			coordinator.model.workspaceForAgent(parseAgentId(agentId))?.id,
 		workspaceFolder: (workspaceId) => {

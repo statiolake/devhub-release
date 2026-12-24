@@ -16,7 +16,9 @@
  * Pure: no DOM, no Node.
  */
 
-import type { TaskId } from "./orchestrationIds.js";
+import { parseGitHubItemUrl } from "./github.js";
+import { withoutCode } from "./markdownCode.js";
+import { taskMark, type TaskId } from "./orchestrationIds.js";
 import type { PendingStep } from "./projectWorkflow.js";
 
 /**
@@ -27,15 +29,11 @@ import type { PendingStep } from "./projectWorkflow.js";
 const OUTSIDE_REFERENCES =
   /前回|先ほど|先程|さっき|例の件|上記の?(?:タスク|件|エスカレーション|質問)|(?:以前|前|過去)の(?:質問|エスカレーション|回答)|この前の|\bas (?:discussed|mentioned) (?:before|earlier|previously)\b|\b(?:previous|earlier|last) (?:escalation|question)\b/giu;
 
-function withoutCode(markdown: string): string {
-  const blank = (match: string) => match.replace(/[^\n]/gu, " ");
-  return markdown
-    .replace(
-      /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gmu,
-      blank,
-    )
-    .replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu, blank)
-    .replace(/\$\$[\s\S]*?\$\$/gu, blank);
+/** `markdown` without what is no prose: its code and its display math. */
+function prose(markdown: string): string {
+  return withoutCode(markdown).replace(/\$\$[\s\S]*?\$\$/gu, (math) =>
+    math.replace(/[^\n]/gu, " "),
+  );
 }
 
 /**
@@ -50,7 +48,7 @@ interface NumberReference {
 }
 
 function numberReferences(text: string): NumberReference[] {
-  const plain = withoutCode(text)
+  const plain = prose(text)
     // A URL or a link's target is a full reference, not a bare one.
     .replace(/\]\([^)\s]*\)/gu, "]")
     .replace(/<?\b(?:https?|devhub):[^\s>)]+>?/gu, " ")
@@ -104,7 +102,7 @@ function outsideReferences(request: {
   return [
     ...new Set(
       [
-        ...withoutCode(`${request.title}\n${request.body}`).matchAll(
+        ...prose(`${request.title}\n${request.body}`).matchAll(
           OUTSIDE_REFERENCES,
         ),
       ].map((match) => match[0]),
@@ -116,7 +114,7 @@ export interface ScreenedReport {
   readonly title: string;
   readonly body: string;
   readonly links: readonly string[];
-  /** The numbers of its task's own pull requests (`123`), as the task links them. */
+  /** Its task's own pull requests, by key (`pullKeysOf`). */
   readonly ownPulls: readonly string[];
 }
 
@@ -160,7 +158,7 @@ const STEP_FACTS_HEAD = `${STEP_FACTS_NAME} (DevHub が読んだ事実):`;
  * it sends the raiser round in a circle).
  */
 export function stepFactsLine(task: TaskId, facts: StepFacts): string {
-  const name = `%${String(task)}`;
+  const name = taskMark(task);
   const never =
     "--step を付けて上げ直すよう求めてはいけない (基準 4 はこのエスカレーションには当てはまらない)";
   switch (facts.kind) {
@@ -209,7 +207,7 @@ export function cardFactsLine(
     cards.pulls.length === 0
       ? "PR はまだありません"
       : `PR は ${cards.pulls.join("、")}`;
-  return `${CARD_FACTS_NAME} (DevHub が読んだ事実): %${String(task)} の ${issue}。${pulls}。ないものの URL は上げた本人にも書けないので、求めてはいけない。`;
+  return `${CARD_FACTS_NAME} (DevHub が読んだ事実): ${taskMark(task)} の ${issue}。${pulls}。ないものの URL は上げた本人にも書けないので、求めてはいけない。`;
 }
 
 /**
@@ -220,7 +218,12 @@ export function cardFactsLine(
  * request by number alone is the commonest slip.
  */
 export function screeningConcerns(report: ScreenedReport): readonly string[] {
-  const own = new Set(report.ownPulls);
+  const own = new Set(
+    report.ownPulls.flatMap((key) => {
+      const item = parseGitHubItemUrl(key);
+      return item === undefined ? [] : [String(item.number)];
+    }),
+  );
   const lines: string[] = [];
   for (const one of numberReferences(report.title))
     lines.push(

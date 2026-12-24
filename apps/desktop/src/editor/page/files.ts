@@ -22,6 +22,8 @@
  * command. What went right (written, reloaded) is the status bar's.
  */
 
+import { baseName } from "../../model/pathNames";
+import { Refusal } from "../../model/refusal";
 import type {
   EditorFileReadWire,
   EditorFileWrittenWire,
@@ -174,13 +176,6 @@ export function externalChange(
   }
 }
 
-/** The lines Vim counts in a text: a final line end ends the last line, it does not start one. */
-export function lineCount(text: string): number {
-  if (text === "") return 0;
-  const breaks = text.match(/\n/gu)?.length ?? 0;
-  return text.endsWith("\n") ? breaks : breaks + 1;
-}
-
 /** The notices' keys of a buffer's facts (`notices.ts`). */
 export const conflictKey = (buffer: number): string =>
   `conflict:${String(buffer)}`;
@@ -271,11 +266,39 @@ export function unopenedOf(
   };
 }
 
+/** What stands in the place of the text of `path` while it is read. */
+export function readingWords(path: string): string {
+  return `${baseName(path)} を読み込み中…`;
+}
+
+/** What is said of a buffer whose file is still being read. */
+export const STILL_READING = "まだ読み込み中です";
+
+/** Why the read of `file` was refused, in words; `undefined` when it was not. */
+function refusedWhy(file: FileState | undefined): string | undefined {
+  return file?.status === "refused"
+    ? (file.reason ?? "読み込めませんでした")
+    : undefined;
+}
+
+/** `one` waited for the read of `file`, which is over: it hears how it went. */
+export function hearRead(
+  file: FileState | undefined,
+  one: {
+    readonly resolve: () => void;
+    readonly reject: (why: Refusal) => void;
+  },
+): void {
+  const why = refusedWhy(file);
+  if (why === undefined) one.resolve();
+  else one.reject(new Refusal(why));
+}
+
 /** Why a buffer cannot be written now, or `undefined` when it can. */
 export function unwritable(file: FileState): string | undefined {
-  if (file.status === "loading") return "まだ読み込み中です";
-  if (file.status === "refused")
-    return `開かれていません（${file.reason ?? "読み込めませんでした"}）`;
+  if (file.status === "loading") return STILL_READING;
+  const why = refusedWhy(file);
+  if (why !== undefined) return `開かれていません（${why}）`;
   return undefined;
 }
 

@@ -1,3 +1,4 @@
+import { anAgentId } from "./ids.testKit.js";
 import { taskId, gateId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import { subjectOf } from "../main/orchestrator/events.js";
@@ -39,7 +40,7 @@ describe("a subject", () => {
 
   it("keeps the dispatcher's one line per subject as it was spelled (golden)", () => {
     const task = { id: taskId(3), title: "t" };
-    const agent = { id: "a1", name: "n" };
+    const agent = { id: anAgentId("a1"), name: "n" };
     expect([
       subjectOf({ type: "task.notice", task, text: "", conditions: [] }),
       subjectOf({ type: "person.new_request", task, text: "" }),

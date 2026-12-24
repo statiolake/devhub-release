@@ -1,3 +1,4 @@
+import { shortId } from "../../model/idNames.js";
 import { eventOf, exhausted } from "../../model/taskMoment.js";
 import type { AgentId } from "../../model/ids.js";
 import { failureText } from "../../model/failure.js";
@@ -7,7 +8,7 @@ import {
 	sameCondition,
 	conditionSaid,
 } from "../../model/condition.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { linkName } from "../../model/github.js";
 import { basename } from "node:path";
 import { toldLine, type TurnWords } from "../../model/turns.js";
@@ -33,7 +34,7 @@ import {
 import { eventMessage } from "./memberMessages.js";
 import { clockTime } from "../../model/clockTime.js";
 import { transcriptSection } from "../../model/devhubEscalation.js";
-import type { Task } from "../../model/tasks.js";
+import type { Leftover, Task } from "../../model/tasks.js";
 import {
 	agentsTaken,
 	recordOf,
@@ -48,7 +49,6 @@ import { overridingTrouble } from "../../model/forMaster.js";
 import type { DevhubRaise, DevhubRaised } from "../../model/escalationRules.js";
 import type { TaskStore } from "./taskStore.js";
 import { EventDispatcher } from "./eventDispatcher.js";
-import { shortId } from "./eventWords.js";
 import { injected } from "../../model/injectedTexts.js";
 import { failureReason } from "../failureReason.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
@@ -61,7 +61,7 @@ export interface TaskTellingPorts {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
-		"log" | "agents" | "lastWords" | "transcript"
+		"log" | "agent" | "agents" | "lastWords" | "transcript"
 	>;
 	readonly store: Pick<
 		TaskStore,
@@ -171,7 +171,7 @@ export class TaskTelling {
 					},
 				);
 				this.ports.host.log(
-					`[event] %${String(task.id)}: ${row.kind} to its member ${shortId(member.agentId)}`,
+					`[event] ${taskMark(task.id)}: ${row.kind} to its member ${shortId(member.agentId)}`,
 				);
 				return;
 			}
@@ -185,7 +185,7 @@ export class TaskTelling {
 				});
 				if (!sent) return;
 				this.ports.host.log(
-					`[event] %${String(task.id)}: ${row.kind} to the leader${told(row) ? " (it stands after the member's turn on it: the audit)" : ""}`,
+					`[event] ${taskMark(task.id)}: ${row.kind} to the leader${told(row) ? " (it stands after the member's turn on it: the audit)" : ""}`,
 				);
 				return;
 			}
@@ -308,7 +308,7 @@ export class TaskTelling {
 		});
 		this.#wordsRead.delete(conditionKey(row));
 		this.ports.host.log(
-			`[event] %${String(taskId)}: ${row.kind} not settled by the member nor the leader: a trouble raised`,
+			`[event] ${taskMark(taskId)}: ${row.kind} not settled by the member nor the leader: a trouble raised`,
 		);
 	}
 
@@ -487,7 +487,7 @@ export class TaskTelling {
 		if (raised.kind !== "stands") {
 			const tracking = store.task(raised.escalation.taskId)?.tracking === true;
 			this.ports.host.log(
-				`[escalation] DevHub raised ${escalationRef(raised.escalation.id)} (${raised.escalation.kind}, %${String(raised.escalation.taskId)}${tracking ? ", its tracking task" : ""}): ${raise.condition.kind} ${raise.condition.subject} ${raise.condition.marks}`,
+				`[escalation] DevHub raised ${escalationRef(raised.escalation.id)} (${raised.escalation.kind}, ${taskMark(raised.escalation.taskId)}${tracking ? ", its tracking task" : ""}): ${raise.condition.kind} ${raise.condition.subject} ${raise.condition.marks}`,
 			);
 			this.ports.publish();
 		}
@@ -533,8 +533,7 @@ export class TaskTelling {
 	leaderReach(): "live" | "starting" | "gone" {
 		const leader = this.ports.store.orchestratorAgentId;
 		if (leader === undefined) return "gone";
-		if (this.ports.host.agents().some((one) => one.id === leader))
-			return "live";
+		if (this.ports.host.agent(leader) !== undefined) return "live";
 		return this.#leaderListed === leader ? "gone" : "starting";
 	}
 
@@ -586,7 +585,7 @@ export class TaskTelling {
 	}
 
 	/** The leader `id` is listed: from now on, not listed is gone (`leaderReach`). */
-	sawLeader(id: string): void {
+	sawLeader(id: AgentId): void {
 		this.#leaderListed = id;
 	}
 
@@ -596,12 +595,9 @@ export class TaskTelling {
 	}
 }
 
-/** A leftover's line (`<worktree>: <what>`), its folder by its name alone. */
-function folderNamed(leftover: string): string {
-	const end = leftover.indexOf(": ");
-	return end < 0
-		? leftover
-		: `${basename(leftover.slice(0, end))}: \`${leftover.slice(end + 2)}\``;
+/** A leftover, its worktree by the folder's name alone. */
+function folderNamed({ root, reason }: Leftover): string {
+	return `${basename(root)}: \`${reason}\``;
 }
 
 /**
@@ -611,7 +607,7 @@ function folderNamed(leftover: string): string {
  */
 function heldReportCan(
 	taskId: TaskId,
-	leftovers: readonly string[],
+	leftovers: readonly Leftover[],
 ): readonly string[] {
 	const id = String(taskId);
 	return [

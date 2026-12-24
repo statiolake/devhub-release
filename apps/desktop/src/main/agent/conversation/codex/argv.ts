@@ -1,3 +1,6 @@
+/** Codex's subcommand that speaks its JSON-RPC protocol on stdio. */
+export const APP_SERVER = "app-server";
+
 /**
  * The argv that makes a Codex profile speak `app-server` instead of its TUI.
  *
@@ -29,5 +32,5 @@ export function appServerArgs(
 		if (!arg.includes("=") && next !== undefined && !next.startsWith("-"))
 			at += 1;
 	}
-	return [...profileArgs, "app-server"];
+	return [...profileArgs, APP_SERVER];
 }

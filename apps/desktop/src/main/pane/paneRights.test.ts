@@ -1,6 +1,6 @@
 import { workspaceRoot } from "../../model/location.js";
 import type { NamedWorkspace } from "../../model/workspaceNames.js";
-import { aPageId } from "../../model/ids.testKit.js";
+import { aPageId, anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import type { PaneCaller } from "./paneCall.js";
 import type { PaneService } from "./paneService.js";
@@ -104,7 +104,7 @@ describe("an Agent in the person's pane", () => {
 		const { service, questions, anomalies } = setup(() => Promise.resolve(2));
 		const stray: PaneCaller = {
 			...agent,
-			actor: { kind: "agent", agentId: "a-gone" },
+			actor: { kind: "agent", agentId: anAgentId("a-gone") },
 		};
 		await expect(
 			service.runWords("term", ["keys", "left", "<CR>"], stray),
@@ -226,7 +226,7 @@ describe("an Agent in the person's pane", () => {
 		const first = service.runWords("term", ["keys", "left", "<CR>"], agent);
 		const second = service.runWords("term", ["keys", "right", "<CR>"], {
 			...agent,
-			actor: { kind: "agent", agentId: "a2" },
+			actor: { kind: "agent", agentId: anAgentId("a2") },
 		});
 		const refused =
 			expect(second).rejects.toThrow(/マスターは許しませんでした/);
@@ -463,7 +463,7 @@ describe("an Agent's own panes", () => {
 				["keys", (other.data as { pane: string }).pane, "<CR>"],
 				{
 					...agent,
-					actor: { kind: "agent", agentId: "a2" },
+					actor: { kind: "agent", agentId: anAgentId("a2") },
 				},
 			),
 		).rejects.toThrow(/マスターは許しませんでした/);

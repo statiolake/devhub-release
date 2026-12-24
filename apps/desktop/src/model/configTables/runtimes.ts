@@ -17,9 +17,17 @@ export function programRefusal(value: string): ValueRefusal | undefined {
 export const PROGRAM = ": 絶対パス、~/...、または PATH 上の名前";
 
 /** A tmux socket's name (`tmux -L <name>`): no separator or space, which would make it another socket or another argument. */
+const SOCKET_NAME_LENGTH = 64;
+
+/** What a tmux socket's name is, in words. */
+export const SOCKET_NAME = `英字、数字、ドット、ダッシュ、アンダースコアの ${String(SOCKET_NAME_LENGTH)} 文字まで`;
+
+/** Whether `value` is `SOCKET_NAME`. */
 export function isValidSocketName(value: string): boolean {
   return (
-    value.length > 0 && value.length <= 64 && /^[A-Za-z0-9_.-]+$/.test(value)
+    value.length > 0 &&
+    value.length <= SOCKET_NAME_LENGTH &&
+    /^[A-Za-z0-9_.-]+$/.test(value)
   );
 }
 
@@ -84,7 +92,7 @@ export const RUNTIMES = {
           isValidSocketName(name) ? undefined : { code: "invalid_socket_name" },
         means:
           "DevHub のセッションがある tmux のソケット。既定でない DevHub プロファイルはいつも自分のものを使う。",
-        typeNote: ": [A-Za-z0-9_.-]",
+        typeNote: `: ${SOCKET_NAME}`,
         example: "devhub-work",
       },
     ),

@@ -1,7 +1,7 @@
 import type { Brand } from "./brand.js";
 import { DomainErrorCode, invalid } from "./domainError.js";
 import { type MachineId, machinePlace, sshHostOf } from "./machineId.js";
-import { stripSlashes } from "./pathNames.js";
+import { placePath, stripSlashes } from "./pathNames.js";
 import { isWithin } from "./pathWithin.js";
 
 export type WorkspaceRoot = Brand<string, "WorkspaceRoot">;
@@ -11,32 +11,13 @@ export type RemoteIdentity = Brand<string, "RemoteIdentity">;
 export type SshHost = Brand<string, "SshHost">;
 
 /**
- * Lexical normalisation: `.` drops out, `..` pops, and a `..` that would
- * escape the root is rejected rather than clamped.
+ * Canonical Workspace Root: the duplicate-prevention key. A `..` that would
+ * escape `/` is refused rather than clamped (`placePath`).
  */
-function normalizeAbsolutePath(path: string): string {
-  if (path.length === 0 || path.includes("\0") || !path.startsWith("/")) {
-    throw invalid(DomainErrorCode.InvalidPath);
-  }
-  const parts: string[] = [];
-  for (const component of path.split("/")) {
-    if (component === "" || component === ".") {
-      continue;
-    }
-    if (component === "..") {
-      if (parts.pop() === undefined) {
-        throw invalid(DomainErrorCode.InvalidPath);
-      }
-      continue;
-    }
-    parts.push(component);
-  }
-  return `/${parts.join("/")}`;
-}
-
-/** Canonical Workspace Root: the duplicate-prevention key. */
 export function workspaceRoot(path: string): WorkspaceRoot {
-  return normalizeAbsolutePath(path) as WorkspaceRoot;
+  const root = placePath(path);
+  if (root === undefined) throw invalid(DomainErrorCode.InvalidPath);
+  return root as WorkspaceRoot;
 }
 
 /**
@@ -201,16 +182,34 @@ export function relocatedOnSameMachine(
  * Where the editor is attached plays no part: a folder opened in its dev
  * container is still that folder, and a window on the container is filed
  * under this key like any other window on it.
+ *
+ * The path is settled first (`placePath`), so a folder is found however it was
+ * written; one that says no folder is its own text, which no Workspace has.
+ * Files are kept under this key (`model/draft.ts`): it is never spelled anew.
  */
 export function locationKey(
   location: WorkspaceLocation | RequestedLocation,
 ): string {
+  const path = placePath(location.path) ?? location.path;
   switch (location.kind) {
     case "local":
-      return location.path;
+      return path;
     case "ssh":
-      return `ssh://${location.host}${location.path}`;
+      return `ssh://${location.host}${path}`;
   }
+}
+
+/** `locationKey` of a folder on a machine. */
+export function folderKey(machine: MachineId, folder: string): string {
+  return locationKey(requestedOnMachine(machine, folder));
+}
+
+/** Which of these (the open Workspaces, a task's worktrees) is on `folder` of `machine`: the one way that is told. */
+export function workspaceAt<
+  W extends { readonly machine: MachineId; readonly root: string },
+>(these: readonly W[], machine: MachineId, folder: string): W | undefined {
+  const key = folderKey(machine, folder);
+  return these.find((one) => folderKey(one.machine, one.root) === key);
 }
 
 /**

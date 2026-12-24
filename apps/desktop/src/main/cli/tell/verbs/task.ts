@@ -3,6 +3,13 @@
  * and how one ends.
  */
 
+import {
+	taskMark,
+	gateMark,
+	type TaskId,
+} from "../../../../model/orchestrationIds.js";
+import { isCardOf } from "../../../../model/cardTree.js";
+import { checkMarkdown } from "../../../../model/escalationChecks.js";
 import { planLines, gateLine, planText, countsWords } from "../words/plan.js";
 import {
 	refId,
@@ -11,8 +18,8 @@ import {
 	type PlanEdge,
 	refWords,
 	gateRef,
+	taskRef,
 } from "../../../../model/plan.js";
-import type { TaskId } from "../../../../model/orchestrationIds.js";
 import { escalationTold } from "../../../orchestrator/boardWire.js";
 import { escalationRef } from "../../../../model/raised.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
@@ -24,13 +31,13 @@ import {
 	agentsLine,
 	CLEANUP_SCOPE,
 	cleanupWords,
-	estimateOf,
 	taskDetailLines,
 } from "../words/task.js";
-import { pendingBefore } from "../../../../model/boardReading.js";
+import type { Task } from "../../../../model/tasks.js";
+import { escalationsShown, forMaster } from "../../../../model/forMaster.js";
 import { edgesChange } from "../edges.js";
 import { whenWords } from "../words/time.js";
-import { parseGitHubItemUrl, gitHubItemKey } from "../../../../model/github.js";
+import { parseGitHubItemUrl } from "../../../../model/github.js";
 import { Refusal } from "../../../../model/refusal.js";
 import { checkedLinks } from "./link.js";
 import {
@@ -40,7 +47,6 @@ import {
 } from "../words/escalation.js";
 import { visualRule } from "../../../../model/escalationVisuals.js";
 import type { TellCommand } from "../command.js";
-import { ROUTER_KEY } from "../../../orchestrator/sessionContext.js";
 import { priorityWords } from "../../../../model/priority.js";
 import { type Satisfier, parseSatisfier } from "../../../../model/gateTerms.js";
 import { closedAnswer } from "../words/closed.js";
@@ -102,20 +108,25 @@ export function taskVerbs(
 		call: TellCall,
 	): TellAnswer => {
 		ports.taskStore.editEdges(
-			edgesChange(command, (id) => call.task(id).plan.after),
+			edgesChange(command, (id) => after(call, id)),
 			clock.now(),
 		);
-		const task = call.task(command.id);
+		const task = said(call.task(command.id));
 		return {
 			message: [taskLine(task), ...planLines(task, clock.now())].join("\n"),
 			data: task,
 		};
 	};
+	/** What stands right before task `id`, which is one there. */
+	const after = (call: TellCall, id: TaskId): readonly NodeRef[] =>
+		ports.orchestrator.tasks.plan().preds(taskRef(call.task(id).id));
+	/** A task as an answer says it: `task`, after what was done to it. */
+	const said = (task: Task) => ports.orchestrator.board.taskWire(task);
 	return {
 		"task-new": (command, call) => newTask(ports, clock, call, command),
 		"task-edit": (command) => editTask(ports, clock, command),
 		"task-deadline": (command) => {
-			const task = ports.orchestrator.board.taskWire(
+			const task = said(
 				ports.taskStore.setDeadline(command.id, command.at, clock.now()),
 			);
 			return {
@@ -126,10 +137,7 @@ export function taskVerbs(
 		"task-after": placed,
 		"task-before": placed,
 		"task-deps-set": (command, call) => {
-			const { add, remove } = edgesChange(
-				command,
-				(id) => call.task(id).plan.after,
-			);
+			const { add, remove } = edgesChange(command, (id) => after(call, id));
 			ports.taskStore.editEdges({ add, remove }, clock.now());
 			const words = (edges: readonly PlanEdge[]) =>
 				edges.map(
@@ -144,11 +152,11 @@ export function taskVerbs(
 								...words(remove).map((one) => `- ${one}`),
 							].join(", ")}。`,
 					...command.sets.flatMap((one) => {
-						const task = call.task(one.id);
+						const task = said(call.task(one.id));
 						return [taskLine(task), ...planLines(task, clock.now())];
 					}),
 				].join("\n"),
-				data: command.sets.map((one) => call.task(one.id)),
+				data: command.sets.map((one) => said(call.task(one.id))),
 			};
 		},
 		"task-plan": () => planAnswer(ports, clock),
@@ -188,7 +196,7 @@ export function taskVerbs(
 		"task-priority": (command) => {
 			ports.orchestrator.tasks.setPriorityOrder(command.order);
 			return {
-				message: `優先度順: ${command.order.map((id) => `%${String(id)}`).join(" → ")}。`,
+				message: `優先度順: ${command.order.map(taskMark).join(" → ")}。`,
 				data: { order: command.order, run: ports.orchestrator.board.planRun() },
 			};
 		},
@@ -232,7 +240,7 @@ export function taskVerbs(
 		"task-gate-remove": (command) => {
 			ports.orchestrator.gates.removeGate(command.id);
 			return {
-				message: `gate=${String(command.id)} とその辺を外しました。`,
+				message: `${gateMark(command.id)} とその辺を外しました。`,
 				data: { id: command.id },
 			};
 		},
@@ -242,14 +250,13 @@ export function taskVerbs(
 			// (a named wrong turn, `model/decoys.ts`).
 			const item = parseGitHubItemUrl(command.url);
 			if (item?.kind === "issue") {
-				if (
-					task.issue !== undefined &&
-					gitHubItemKey(task.issue) === gitHubItemKey(item)
-				)
+				if (isCardOf(task, command.url)) {
+					const same = said(task);
 					return {
-						message: `${taskLine(task)}\n${command.url} は作られたときから %${String(command.id)} の Issue なので、何も変えていません。${cardTreeWords(task)}`,
-						data: task,
+						message: `${taskLine(same)}\n${command.url} は作られたときから ${taskMark(command.id)} の Issue なので、何も変えていません。${cardTreeWords(same)}`,
+						data: same,
 					};
+				}
 				throw new Refusal(
 					ports.orchestrator.decoys.chosen(
 						"second_issue",
@@ -258,7 +265,7 @@ export function taskVerbs(
 					),
 				);
 			}
-			const linked = ports.orchestrator.board.taskWire(
+			const linked = said(
 				ports.taskStore.linkPull(command.id, command.url, clock.now()),
 			);
 			return {
@@ -267,7 +274,7 @@ export function taskVerbs(
 			};
 		},
 		"task-unlink": (command) => {
-			const unlinked = ports.orchestrator.board.taskWire(
+			const unlinked = said(
 				ports.orchestrator.tasks.unlinkPull(command.id, command.url),
 			);
 			return {
@@ -284,9 +291,9 @@ export function taskVerbs(
 				call,
 				agents,
 				(names) =>
-					`エージェント${names}を %${String(command.id)} に付ける (タスクを閉じるか外すと、一緒に終わる)`,
+					`エージェント${names}を ${taskMark(command.id)} に付ける (タスクを閉じるか外すと、一緒に終わる)`,
 			);
-			const task = ports.orchestrator.board.taskWire(
+			const task = said(
 				ports.orchestrator.tasks.bindTask(command.id, ids, command.role),
 			);
 			return {
@@ -295,30 +302,23 @@ export function taskVerbs(
 			};
 		},
 		"task-primary": (command, call) => {
-			const id = boundAgentOf(call, command.id, command.agent);
-			const task = ports.orchestrator.board.taskWire(
-				ports.orchestrator.tasks.choosePrimary(command.id, id),
-			);
+			const id = boundAgentOf(ports, call, command.id, command.agent);
+			const task = said(ports.orchestrator.tasks.choosePrimary(command.id, id));
 			return {
 				message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
 				data: task,
 			};
 		},
 		"task-unbind": (command, call) => {
-			const id = boundAgentOf(call, command.id, command.agent);
-			const task = ports.orchestrator.board.taskWire(
-				ports.taskStore.unbind(command.id, id, clock.now()),
-			);
+			const id = boundAgentOf(ports, call, command.id, command.agent);
+			const task = said(ports.taskStore.unbind(command.id, id, clock.now()));
 			return {
 				message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
 				data: task,
 			};
 		},
 		"task-done": async (command, call) => {
-			if (command.body.trim() === "")
-				throw new Refusal(
-					"本文が空です。したこと、その証拠、残りがないことを書いてください。",
-				);
+			checkMarkdown(command.body);
 			const { links, dropped } = await checkedLinks(
 				ports,
 				call,
@@ -343,7 +343,7 @@ export function taskVerbs(
 					: {}),
 				...(command.agent === undefined
 					? {}
-					: { contact: boundAgentId(call, command.id, command.agent) }),
+					: { contact: boundAgentId(ports, call, command.id, command.agent) }),
 				...(call.caller?.agentId === undefined
 					? {}
 					: { raisedBy: call.caller.agentId }),
@@ -353,12 +353,12 @@ export function taskVerbs(
 				return {
 					message:
 						done.already === "done"
-							? `%${String(command.id)} はすでに完了しています。何もしていません。`
-							: `%${String(command.id)} はいま後片付けの途中です。終われば閉じます。何もしなくてかまいません。`,
+							? `${taskMark(command.id)} はすでに完了しています。何もしていません。`
+							: `${taskMark(command.id)} はいま後片付けの途中です。終われば閉じます。何もしなくてかまいません。`,
 					data: null,
 				};
 			if (done.closed !== undefined) {
-				const closed = ports.orchestrator.board.taskWire(done.closed);
+				const closed = said(done.closed);
 				return {
 					message:
 						done.unconfirmed === undefined
@@ -368,26 +368,28 @@ export function taskVerbs(
 				};
 			}
 			return {
-				message: `完了を報告しました: ${escalationRef(done.escalation.id)}「${done.escalation.title}」が %${String(command.id)} の完了の下書きです。あなたの番が終わると (タスクにほかのエスカレーションが出ていなければ) マスターのボードに出て、マスターの「完了」でタスクが閉じます (エージェントは止まり、ワークツリーは消えます)。それまでは escalation edit ${String(done.escalation.id)} --title <t> --body - で直せます。コミットしていない・push していない変更を残さないでください。${attachedWords(attachments)}${done.note === undefined ? "" : `\n${done.note} 完了の報告の先頭にこれを書いて、マスターに上げます。工程を進める作業が残っているなら、続けてください。`}${dropped.length === 0 ? "" : `\n${dropped.join("\n")}`}`,
+				message: `完了を報告しました: ${escalationRef(done.escalation.id)}「${done.escalation.title}」が ${taskMark(command.id)} の完了の下書きです。あなたの番が終わると (タスクにほかのエスカレーションが出ていなければ) マスターのボードに出て、マスターの「完了」でタスクが閉じます (エージェントは止まり、ワークツリーは消えます)。それまでは escalation edit ${String(done.escalation.id)} --title <t> --body - で直せます。コミットしていない・push していない変更を残さないでください。${attachedWords(attachments)}${done.note === undefined ? "" : `\n${done.note} 完了の報告の先頭にこれを書いて、マスターに上げます。工程を進める作業が残っているなら、続けてください。`}${dropped.length === 0 ? "" : `\n${dropped.join("\n")}`}`,
 				data: escalationTold(done.escalation),
 			};
 		},
 		"task-drop": async (command, call) => {
-			const task = call.task(command.id);
+			const { board } = ports.orchestrator;
+			const line = taskLine(board.taskRef(call.task(command.id)));
 			const dropped = await ports.orchestrator.endings.dropTask(command.id);
 			return {
-				message: `${taskLine(task)} を外しました (完了ではなく、マスターには何も伝えていません)。${cleanupWords(dropped.steps)}`,
+				message: `${line} を外しました (完了ではなく、マスターには何も伝えていません)。${cleanupWords(dropped.steps)}`,
 				data: dropped.steps === undefined ? null : { steps: dropped.steps },
 			};
 		},
 		"task-cleanup": async (command, call) => {
-			const task = call.task(command.id);
+			const { board } = ports.orchestrator;
+			const line = taskLine(board.taskRef(call.task(command.id)));
 			const what = await ports.orchestrator.endings.cleanupTask(
 				command.id,
 				command.discard,
 			);
 			return {
-				message: `${taskLine(task)} を${what === "完了" ? "閉じました" : "外しました"}。${command.discard ? "残っていた変更は捨てました (ブランチとそのコミットは残っています)。" : ""}${CLEANUP_SCOPE}`,
+				message: `${line} を${what === "完了" ? "閉じました" : "外しました"}。${command.discard ? "残っていた変更は捨てました (ブランチとそのコミットは残っています)。" : ""}${CLEANUP_SCOPE}`,
 				data: null,
 			};
 		},
@@ -399,7 +401,7 @@ export function taskVerbs(
 				command.state,
 				command.project,
 			);
-			return { message: `%${String(command.id)}: ${state}`, data: { state } };
+			return { message: `${taskMark(command.id)}: ${state}`, data: { state } };
 		},
 		"task-list": () => listTasks(ports),
 	};
@@ -411,60 +413,35 @@ async function newTask(
 	call: TellCall,
 	command: Extract<TellCommand, { verb: "task-new" }>,
 ): Promise<TellAnswer> {
-	if (command.ephemeral === true) refuseEphemeral(ports, call);
-	const problem = ports.orchestrator.tasks.placementProblem({
-		title: command.title,
-		...(command.after === undefined ? {} : { after: command.after }),
-		...(command.before === undefined ? {} : { before: command.before }),
-		...(command.scope === undefined ? {} : { scope: command.scope }),
-	});
-	if (problem !== undefined)
-		throw new Refusal(
-			`task new を断りました: ${problem}。何も作っていません。`,
-		);
-	const context = call.sessionContext();
-	const madeIn =
-		context?.role === "router"
-			? ROUTER_KEY
-			: context?.role === "handler"
-				? context.delivery
-				: undefined;
-	const task = ports.orchestrator.board.taskWire(
-		ports.orchestrator.tasks.newTask(
-			{
-				title: command.title,
-				...(command.issue === undefined ? {} : { issue: command.issue }),
-				...(command.after === undefined ? {} : { after: command.after }),
-				...(command.before === undefined ? {} : { before: command.before }),
-				...(command.deadline === undefined
-					? {}
-					: { deadline: command.deadline }),
-				...(command.estimate === undefined
-					? {}
-					: { estimate: estimateOf(command.estimate) }),
-				...(command.scope === undefined ? {} : { scope: command.scope }),
-				...(command.priority === undefined
-					? {}
-					: { priority: command.priority }),
-				...(command.ephemeral === true ? { ephemeral: true as const } : {}),
-			},
-			madeIn,
-		),
+	const task = ports.orchestrator.tasks.askedTask(
+		{
+			title: command.title,
+			...(command.issue === undefined ? {} : { issue: command.issue }),
+			...(command.after === undefined ? {} : { after: command.after }),
+			...(command.before === undefined ? {} : { before: command.before }),
+			...(command.deadline === undefined ? {} : { deadline: command.deadline }),
+			...(command.estimate === undefined ? {} : { estimate: command.estimate }),
+			...(command.scope === undefined ? {} : { scope: command.scope }),
+			...(command.priority === undefined ? {} : { priority: command.priority }),
+			...(command.ephemeral === true ? { ephemeral: true as const } : {}),
+		},
+		call.sessionContext(),
 	);
-	const order = ports.orchestrator.board.planRun().order;
-	const placed = `優先度 ${task.plan.priority === undefined ? "なし" : priorityWords(task.plan.priority)}: 計画の順で ${String(order.indexOf(task.id) + 1)}/${String(order.length)}${command.priority === undefined ? ` (既定で最下位です。上げるなら task priority set <タスクを順に>)` : ""}。`;
+	const order = ports.taskStore.planOrder;
+	const placed = `優先度 ${task.priority === undefined ? "なし" : priorityWords(task.priority)}: 計画の順で ${String(order.indexOf(task.id) + 1)}/${String(order.length)}${command.priority === undefined ? ` (既定で最下位です。上げるなら task priority set <タスクを順に>)` : ""}。`;
 	const next =
-		pendingBefore(task).length > 0
+		ports.orchestrator.tasks.plan().pending(taskRef(task.id)).length > 0
 			? "計画の中で待ちます。前のものが満たされると、DevHub がリーダーにメンバーを始めるよう頼みます。"
 			: // The same with the run slots free or full: a start given now
 				// waits for a slot by itself (the queue is transparent).
 				`エージェントは agent new --task ${String(task.id)} … か issue assign <url> --task ${String(task.id)} … で始めるか、いるものを task bind ${String(task.id)} <a> --primary で付けてください。`;
+	const said = ports.orchestrator.board.taskWire(task);
 	return {
 		message: [
-			`${taskLine(task)} を作りました。${next}${placed}`,
-			...planLines(task, clock.now()),
+			`${taskLine(said)} を作りました。${next}${placed}`,
+			...planLines(said, clock.now()),
 		].join("\n"),
-		data: task,
+		data: said,
 	};
 }
 
@@ -490,7 +467,7 @@ function editTask(
 				...(command.title === undefined ? {} : { title: command.title }),
 				...(command.estimate === undefined
 					? {}
-					: { estimate: estimateOf(command.estimate) }),
+					: { estimate: command.estimate }),
 				...(command.scope === undefined ? {} : { scope: command.scope }),
 			},
 			clock.now(),
@@ -567,12 +544,17 @@ function showTask(
 ): TellAnswer {
 	const closed = call.closedShown({ kind: "task", id });
 	if (closed !== undefined) return closedAnswer(closed);
-	const task = call.task(id);
+	const its = call.task(id);
 	const now = clock.now();
 	// Being shown the answers is reading them: 'agent wait --any' stops
 	// reporting them.
-	for (const one of task.escalations)
+	const all = ports.orchestrator.escalations.all();
+	for (const one of escalationsShown(
+		all.filter((each) => each.taskId === id),
+		forMaster(id, all, ports.taskStore.troubles()),
+	))
 		acknowledgeEscalation(ports, memory, call, one);
+	const task = ports.orchestrator.board.taskWire(its);
 	const lines = [
 		taskLine(task),
 		...taskDetailLines(task, now),
@@ -592,33 +574,6 @@ function listTasks(ports: Ports): TellAnswer {
 				: tasks.map(taskLine).join("\n"),
 		data: { tasks },
 	};
-}
-
-/**
- * `task new --ephemeral` is a custom timer's: allowed only while
- * handling a `timer.elapsed` — its fork, or the router in the turn the
- * timer was sent to it itself (no fork took it) — and never inside an
- * ephemeral task itself.
- */
-function refuseEphemeral(ports: Ports, call: TellCall): void {
-	const context = call.sessionContext();
-	const inside =
-		context?.task === undefined
-			? undefined
-			: ports.orchestrator.board
-					.taskWires()
-					.find((one) => one.id === context.task);
-	if (inside?.ephemeral === true)
-		throw new Refusal(
-			`使い捨てのタスク %${String(inside.id)} の中では task new --ephemeral は使えません。--ephemeral を外して普通のタスクを作ってください (見つけたことをマスターに届けるのは普通のタスクです)。`,
-		);
-	if (
-		(context?.role !== "handler" && context?.role !== "router") ||
-		context.timer !== true
-	)
-		throw new Refusal(
-			"task new --ephemeral は、マスターのタイマー (timer.elapsed) の配信を処理している間だけ使えます。普通のタスクを作ってください。",
-		);
 }
 
 /**

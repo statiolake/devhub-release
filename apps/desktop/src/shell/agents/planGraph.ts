@@ -33,8 +33,17 @@
  * Pure: the board in, positions out.
  */
 
-import { refId, taskRef, type NodeRef } from "../../model/plan";
-import type { GateId, TaskId } from "../../model/orchestrationIds";
+import {
+  refId,
+  taskRef,
+  type DeadlineRisk,
+  type NodeRef,
+} from "../../model/plan";
+import {
+  taskMark,
+  type GateId,
+  type TaskId,
+} from "../../model/orchestrationIds";
 import type { FailureShown } from "../../model/failedAct";
 import type { TaskStateKind } from "../../model/taskState";
 import type {
@@ -82,7 +91,7 @@ export interface GraphNode {
    */
   readonly cleanupHeld?: true;
   /** Its deadline at risk. */
-  readonly risk?: "behind" | "late" | "overdue";
+  readonly risk?: DeadlineRisk;
   /** Pinned by the person (`TaskWire.pinned`): goes as in full in any mode. */
   readonly pinned?: true;
   /** Gates before it that wait only on its own work: they hold nothing. */
@@ -146,14 +155,12 @@ export function planGraph(
         ref,
         kind: "task",
         taskId: task.id,
-        label: `%${String(task.id)}`,
+        label: taskMark(task.id),
         title: task.title,
         // Its state, by the one function (`taskStateOf`), as main read it.
         state: task.state.kind === "done" ? "none" : task.state.kind,
         stalled: false,
-        ...(risk === "behind" || risk === "late" || risk === "overdue"
-          ? { risk }
-          : {}),
+        ...(risk !== undefined && risk !== "scope_conflict" ? { risk } : {}),
         ...(task.pinned === true ? { pinned: true as const } : {}),
         ...(task.plan.voidGates === undefined
           ? {}

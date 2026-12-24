@@ -56,6 +56,14 @@ const BLANK = /[ \t]/u;
 /** `machine`, whole: a name followed by a blank, a colon, a range's start or the line's end. */
 const MACHINE = /^machine(?=[\s:!.$%'/?\\*,;+\-0-9]|$)/u;
 
+/**
+ * Whether `c` may stand around a pattern (`:s#a#b#`, `:g+a+d`, `:sort /a/`):
+ * no letter, digit or blank, nor what starts a comment or ends the command.
+ */
+export function mayDelimit(c: string | undefined): c is string {
+  return c !== undefined && !/[A-Za-z0-9\s"|]/u.test(c);
+}
+
 /** A line being read, and how far. */
 export class LineReader {
   i: number;

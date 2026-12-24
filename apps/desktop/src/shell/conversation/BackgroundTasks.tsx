@@ -36,6 +36,7 @@ import {
   WORK_STATE_WORDS,
   type EntryId,
   type RunningTask,
+  type RunningTaskKind,
 } from "../../model/conversation";
 import { Confirm } from "./Confirm";
 import { useConversationActions } from "./ConversationContext";
@@ -76,7 +77,7 @@ export interface BackgroundRow {
 
 export interface BackgroundStop {
   readonly stoppable: RunningTask["stoppable"];
-  /** What is asked once more before it stops (`taskKind`). */
+  /** What is asked once more before it stops (`TASK_KINDS`). */
   readonly question: string;
   readonly run: () => Promise<void>;
 }
@@ -96,7 +97,7 @@ export function taskRow(
   return {
     id: task.id,
     title: runningTaskWords(task),
-    kind: taskKind(task.kind).word,
+    kind: TASK_KINDS[task.kind].word,
     phase: "running",
     // At work, or ended with the Agent still to be told (`RunningTask.ended`):
     // that one is not timed on.
@@ -105,7 +106,7 @@ export function taskRow(
     call: task.call,
     stop: {
       stoppable: task.stoppable,
-      question: taskKind(task.kind).stop,
+      question: TASK_KINDS[task.kind].stop,
       run: () => stopTask(task.id),
     },
   };
@@ -222,37 +223,29 @@ export function ComposerFooter({
   );
 }
 
+const STOP = "このバックグラウンドタスクを停止しますか？";
+
 /**
  * A kind of task (`RunningTask.kind`) to the person: its word, and what
  * pressing Stop asks before it stops, which is what stopping ends and what it
- * leaves. A kind only the CLI has a name for is a task.
+ * leaves.
  */
-export function taskKind(kind: string): {
-  readonly word: string;
-  readonly stop: string;
-} {
-  const stop = "このバックグラウンドタスクを停止しますか？";
-  switch (kind) {
-    case "shell":
-      return {
-        word: "シェル",
-        stop: "このバックグラウンドシェルを停止しますか？ 実行中のコマンドは終了します。",
-      };
-    case "subagent":
-      return {
-        word: "サブエージェント",
-        stop: "このサブエージェントを停止しますか？ ここまでの作業は残り、自動では再開しません。",
-      };
-    case "teammate":
-      return { word: "チームメイト", stop };
-    case "workflow":
-      return { word: "ワークフロー", stop };
-    case "cloud":
-      return { word: "クラウドのエージェント", stop };
-    default:
-      return { word: "タスク", stop };
-  }
-}
+export const TASK_KINDS: Readonly<
+  Record<RunningTaskKind, { readonly word: string; readonly stop: string }>
+> = {
+  shell: {
+    word: "シェル",
+    stop: "このバックグラウンドシェルを停止しますか？ 実行中のコマンドは終了します。",
+  },
+  subagent: {
+    word: "サブエージェント",
+    stop: "このサブエージェントを停止しますか？ ここまでの作業は残り、自動では再開しません。",
+  },
+  teammate: { word: "チームメイト", stop: STOP },
+  workflow: { word: "ワークフロー", stop: STOP },
+  cloud: { word: "クラウドのエージェント", stop: STOP },
+  other: { word: "タスク", stop: STOP },
+};
 
 function RowLine({
   row,

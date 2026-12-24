@@ -4,6 +4,8 @@
  * `run_background`, and what is recorded on the Agent it made.
  */
 
+import { taskMark } from "../../../model/orchestrationIds.js";
+import { openAgents } from "./agents.js";
 import type { TellPorts, TellAnswer } from "./ports.js";
 import { type StartCommand, TellCall } from "./call.js";
 import { STARTED_BY_KEY, UNMANAGED_IS_THE_PERSONS } from "./words/agent.js";
@@ -12,8 +14,7 @@ import {
 	type SessionContext,
 	memberContext,
 } from "../../orchestrator/sessionContext.js";
-import type { TaskWire } from "../../../ipc/orchestratorBoard.js";
-import { taskIssue } from "./words/issue.js";
+import type { Task } from "../../../model/tasks.js";
 import { parseGitHubItemUrl } from "../../../model/github.js";
 import { PARENT_KEY } from "../../../model/ownSessions.js";
 import type { AgentMeta } from "../../../model/agentMeta.js";
@@ -33,7 +34,7 @@ export function refuseSecondAgent(
 	links: readonly (string | undefined)[],
 	missing: string[],
 ): void {
-	const agents = ports.workspaces().flatMap((workspace) => workspace.agents);
+	const agents = openAgents(ports);
 	for (const link of links) {
 		const item = link === undefined ? undefined : parseGitHubItemUrl(link);
 		const refusal = item === undefined ? undefined : startRefusal(agents, item);
@@ -95,7 +96,7 @@ export function paneStartRecord(
 	call: TellCall,
 	how: "started" | "resumed",
 ): AgentMeta {
-	if (startsFromOrchestratorSide(call))
+	if (call.callerIsOrchestratorSide())
 		throw new Refusal(
 			`${UNMANAGED_IS_THE_PERSONS}。pane ではそれを付けられないので、何も始めていません。devhub --tell agent new --managed --task <t> … で始めてください (devhub --tell help agent)。`,
 		);
@@ -122,7 +123,7 @@ function startedBy(call: TellCall): string | undefined {
  */
 export async function starting<T>(
 	ports: Ports,
-	task: TaskWire | undefined,
+	task: Task | undefined,
 	start: (context: SessionContext | undefined) => Promise<T>,
 ): Promise<T> {
 	const end = ports.orchestrator.members.beginStart(task?.id);
@@ -130,11 +131,7 @@ export async function starting<T>(
 		// What its session is for, said by the start that makes it: the
 		// one fact its launch reads (`DEVHUB_CONTEXT`), whatever else is
 		// starting at the same time.
-		return await start(
-			task === undefined
-				? undefined
-				: memberContext({ id: task.id, issue: taskIssue(task) }),
-		);
+		return await start(task === undefined ? undefined : memberContext(task));
 	} finally {
 		end();
 	}
@@ -145,11 +142,8 @@ export async function starting<T>(
  * running here: an open task's, from anyone but a start being carried
  * out already. Every such start goes the same way, slots free or not.
  */
-export function background(
-	call: TellCall,
-	task: TaskWire | undefined,
-): boolean {
-	return task !== undefined && !call.background && task.state.kind !== "done";
+export function background(call: TellCall, task: Task | undefined): boolean {
+	return task !== undefined && !call.background;
 }
 
 /**
@@ -160,7 +154,7 @@ export function background(
 export function startInBackground(
 	ports: Ports,
 	call: TellCall,
-	task: TaskWire,
+	task: Task,
 	command: StartCommand["command"],
 	prepared?: StartCommand["prepared"],
 ): TellAnswer {
@@ -173,16 +167,9 @@ export function startInBackground(
 		asker: call.asker(),
 	});
 	const id = String(task.id);
+	const mark = taskMark(task.id);
 	return {
-		message: `開始しました: DevHub が %${id} の ${command.verb.replace("-", " ")} を実行し、エージェントは起動しだい %${id} に付きます。%${id} は処理中です (エージェントは task show ${id} で分かります)。`,
+		message: `開始しました: DevHub が ${mark} の ${command.verb.replace("-", " ")} を実行し、エージェントは起動しだい ${mark} に付きます。${mark} は処理中です (エージェントは task show ${id} で分かります)。`,
 		data: { started: true, task: task.id },
 	};
-}
-
-/**
- * The orchestrator's side (the orchestrator, its leader turns, a managed
- * agent): a start from there is GUI only (`requiredGui`).
- */
-export function startsFromOrchestratorSide(call: TellCall): boolean {
-	return call.asker() !== "person";
 }

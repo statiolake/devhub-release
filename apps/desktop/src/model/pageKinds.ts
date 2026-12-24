@@ -6,6 +6,7 @@
  */
 
 import type { Region } from "./keybindings.js";
+import type { WorkspaceId } from "./ids.js";
 import type { PageId } from "./pageId.js";
 
 /** What can be a page, by kind. */
@@ -122,9 +123,66 @@ export function pageHeld(page: PageRef): string {
 }
 
 /**
- * A page's key among the pages Agents are acting on (`AppModel.touchPage`):
- * its kind and its id.
+ * Which page of a Workspace it is, as one string: its kind and what it is held
+ * by. Two panes with one key show the same page. How it is spelled is known
+ * here alone; no kind has a `:` in its name, so two pages never share one.
  */
-export function pageTouchKey(of: PageKind, page: string): string {
+export function pageOfKind(of: PageKind, page: string): string {
   return `${of}:${page}`;
+}
+
+/** The page a pane's entry holds, by that key. */
+export function pageOfRef(ref: PageRef): string {
+  return pageOfKind(ref.of, pageHeld(ref));
+}
+
+/** Whether a pane's entry holds page `page` of a kind. */
+export function holdsPage(ref: PageRef, of: PageKind, page: string): boolean {
+  return ref.of === of && pageHeld(ref) === page;
+}
+
+/** Of the pages Agents are acting on, by `pageOfKind`, those of a kind, each with its Agent. */
+export function pagesTouched<T extends string>(
+  touches: Readonly<Record<string, T>> | undefined,
+  of: PageKind,
+): readonly (readonly [key: string, agentId: T])[] {
+  return Object.entries(touches ?? {}).filter(([key]) =>
+    key.startsWith(pageOfKind(of, "")),
+  );
+}
+
+/**
+ * The same over every Workspace's pages: the key what a page says of itself
+ * (its status items, its marks) is kept by, and its region (`regionKey`).
+ */
+export function pageKey(
+  workspaceId: WorkspaceId,
+  of: PageKind,
+  page: string,
+): string {
+  return `page:${workspaceId}:${pageOfKind(of, page)}`;
+}
+
+/**
+ * `pageKey` read back: its Workspace, its kind and what names it (a browser
+ * region's pane, any other page's id). Anything else (`agents`, a status
+ * item's card, `status:`, a window's own page) is none.
+ */
+export function pageOfKey(key: string):
+  | {
+      readonly workspaceId: WorkspaceId;
+      readonly of: PageKind;
+      readonly page: string;
+    }
+  | undefined {
+  const match = /^page:([^:]+):([^:]+):(.+)$/u.exec(key);
+  const of = match?.[2];
+  if (match === null || of === undefined) return undefined;
+  if (!(PAGE_KINDS as readonly string[]).includes(of))
+    throw new Error(`${key} is a page of no kind DevHub has`);
+  return {
+    workspaceId: (match[1] ?? "") as WorkspaceId,
+    of: of as PageKind,
+    page: match[3] ?? "",
+  };
 }

@@ -33,13 +33,12 @@ import { expandtab, shiftwidth, tabstop } from "../options/indent";
 import { defineHook, defineInsertAction, defineState } from "../registry";
 import { valueText } from "../registers";
 import {
-  charClassAt,
   colOfVcol,
   nextGrapheme,
-  previousGrapheme,
   cellsOf,
   vcolOf,
   indentOf,
+  wordStartBefore,
 } from "../text";
 import { isTyping, comparePos, range } from "../types";
 import { indentOfCells } from "../textFormat";
@@ -148,15 +147,8 @@ export const deleteWordBefore = defineInsertAction({
     deleteBefore(ctx, (head) => {
       if (head.column === 1) return lineBreakBefore(ctx, head.lineNumber);
       const text = ctx.buffer.getLineContent(head.lineNumber);
-      let i = head.column - 1;
-      const classBefore = (at: number) =>
-        charClassAt(text, previousGrapheme(text, at), false);
-      while (i > 0 && classBefore(i) === 0) i = previousGrapheme(text, i);
-      if (i > 0) {
-        const cls = classBefore(i);
-        while (i > 0 && classBefore(i) === cls) i = previousGrapheme(text, i);
-      }
-      return between({ lineNumber: head.lineNumber, column: i + 1 }, head);
+      const column = wordStartBefore(text, head.column - 1) + 1;
+      return between({ lineNumber: head.lineNumber, column }, head);
     });
   },
 });

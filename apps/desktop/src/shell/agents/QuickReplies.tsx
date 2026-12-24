@@ -4,6 +4,7 @@
  * task's extensions' entries at the leading edge.
  */
 
+import { lineTo } from "../../model/cutText";
 import { useState, type ReactElement } from "react";
 import type { EscalationWire } from "../../ipc/orchestratorBoard";
 import { escalationAnswers, YES_REPLY } from "../../model/escalationKinds";
@@ -14,8 +15,7 @@ import type { SpecialAction } from "./OrchestratorReport";
 
 /** "Yes" as a quick reply: the recommendation, short. */
 function yesLabel(text: string): string {
-  const flat = text.replace(/\s+/gu, " ").trim();
-  return [...flat].length > 40 ? `${[...flat].slice(0, 39).join("")}…` : flat;
+  return lineTo(text, 40);
 }
 
 /** The answers `question` offers, by role, from the one definition. */

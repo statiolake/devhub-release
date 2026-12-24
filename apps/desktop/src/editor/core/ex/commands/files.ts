@@ -25,6 +25,7 @@
  * the write-then-quit rules are `ex/commands/windows.ts`'s.
  */
 
+import { partOf } from "../../lineSpans";
 import { normalisePath } from "../../../../model/pathNames";
 import { vimError } from "../../../../model/vimErrors";
 import {
@@ -112,9 +113,7 @@ function pathFor(
 ): string | undefined {
   const file = fileFor(ctx, arg);
   if (file?.on === "toolchain") {
-    ctx.error(
-      `E: ${command} はマシン上のファイルを受け付けます。${arg.trim()} ではありません`,
-    );
+    ctx.error(machineFilesOnly(command, arg.trim()));
     return undefined;
   }
   return file?.path;
@@ -143,6 +142,11 @@ function badArgument(ctx: ExContext, arg: string): boolean {
     return true;
   }
   return false;
+}
+
+/** What `command` says of a file that is not on the machine (a container's, a commit's). */
+function machineFilesOnly(command: string, name: string): string {
+  return `E: ${command} はマシン上のファイルを受け付けます。${name} ではありません`;
 }
 
 /**
@@ -184,18 +188,13 @@ function write(ctx: ExContext, command: ExCommand): void {
     if (file === undefined) return;
     toOwn = bufferOfFile(state, file) === entry.number;
     if (file.on === "toolchain" && !toOwn) {
-      ctx.error(
-        `E: :w はマシン上のファイルを受け付けます。${typed} ではありません`,
-      );
+      ctx.error(machineFilesOnly(":w", typed));
       return;
     }
     path = file.path;
   }
-  const spans = command.spans;
-  const last = ctx.buffer.getLineCount();
-  const partial =
-    spans !== undefined &&
-    !(spans.length === 1 && spans[0].start <= 1 && spans[0].end >= last);
+  const { spans } = command;
+  const partial = partOf(spans, ctx.buffer.getLineCount()) !== undefined;
   if (toOwn && container && (partial || append)) {
     ctx.error("E: コンテナ内のファイルは :w で全体を書き込みます");
     return;
@@ -359,9 +358,7 @@ export const read = defineEx({
         return;
       }
       if (here.file.on === "toolchain") {
-        ctx.error(
-          `E: :r はマシン上のファイルを受け付けます。${bufferName(state, here)} ではありません`,
-        );
+        ctx.error(machineFilesOnly(":r", bufferName(state, here)));
         return;
       }
       path = here.file.path;

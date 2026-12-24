@@ -17,12 +17,15 @@ import { mergeDiff } from "../../../model/lineDiff";
 import type { ExtensionPage, PageView } from "./surface";
 import { HAS_KEYS } from "../../monaco/view";
 import { ViewKeys } from "./viewKeys";
+import { forgetPersonBindings, setPersonBindings } from "../personKeymap";
+import { placeTables } from "../placeTables.testKit";
 import { fakeOf } from "../../../model/fake.testKit";
 
 beforeAll(monacoUnderJsdom);
 
 const made: { dispose(): void }[] = [];
 afterEach(() => {
+  forgetPersonBindings();
   for (const one of made.splice(0)) one.dispose();
 });
 
@@ -158,6 +161,40 @@ describe("a view's keys", () => {
       side: "old",
       search: { pattern: "c", index: 1, total: 1 },
     });
+    keys.dispose();
+  });
+
+  it("says its keys as they are bound now", () => {
+    const { page, helps } = fakePage();
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [{ editor: editorOf("a\nb") }],
+      selectedText: () => "",
+    });
+    keys.update(node("inline"));
+    const said = () => {
+      keys.key("g");
+      keys.key("?");
+      const choices = helps.at(-1) as { label: string; detail: string }[];
+      return choices.find((one) => one.label === "移動")?.detail.split(" ");
+    };
+    // `e` is an action's here.
+    expect(said()).toEqual([..."hjklwb", "gg", "G", "%", "<C-d>", "<C-u>"]);
+    setPersonBindings({
+      bindings: [
+        {
+          keys: ["<C-n>"],
+          place: "normal",
+          command: "motion:down",
+          args: [],
+          source: ["keybindings", 0],
+        },
+      ],
+      taken: [],
+      places: placeTables(),
+    });
+    expect(said()?.[1]).toBe("<C-n>");
     keys.dispose();
   });
 

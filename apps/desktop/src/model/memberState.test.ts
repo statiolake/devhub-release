@@ -44,7 +44,7 @@ const readOf = (more: World) => {
 /** Its last turn, stopped at a usage limit it stands at. */
 const LIMITED = {
   outcome: "failed",
-  stopped: { kind: "limit", entry: "t1", resetsAt: undefined },
+  stopped: { kind: "limit", entry: "t1", resetsAt: undefined, over: false },
 } as const;
 
 describe("one agent at work (agentWorks)", () => {

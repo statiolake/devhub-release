@@ -13,13 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { guiAgentCli, OPENCODE_FORK_SCRIPT } from "../hostCommand.js";
-import {
-	OPENCODE_FORK_ARG,
-	resumeArgs,
-	resumedSession,
-	withSession,
-} from "../sessionArgs.js";
+import { guiAgentCli } from "../hostCommand.js";
+import { resumeArgs, resumedSession, withSession } from "../sessionArgs.js";
+import { isForkAt, OPENCODE_FORK_ARG, OPENCODE_FORK_SCRIPT } from "./launch.js";
 
 const run = promisify(execFile);
 
@@ -171,4 +167,11 @@ esac
 			"acp --pure",
 		]);
 	});
+});
+
+it("cuts OpenCode's session only at a message's name", () => {
+	expect(isForkAt("user:msg_a1")).toBe(true);
+	expect(isForkAt("reply:msg_a1")).toBe(true);
+	expect(isForkAt("reply:$(true)")).toBe(false);
+	expect(isForkAt("msg_a1")).toBe(false);
 });

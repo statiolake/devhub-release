@@ -14,7 +14,7 @@ import { workspaceLocation } from "../../model/location.js";
 import { addRunningAgent } from "../../model/agents.testKit.js";
 import { scratchModel } from "../../model/workspaces.testKit.js";
 import { failureText } from "../../model/failure.js";
-import { codexStructuredArgs } from "../agent/conversation/sessionArgs.js";
+import { codexStructuredArgs } from "../agent/conversation/codex/sessionArgs.js";
 import { toDomainProfile } from "./domainProfile.js";
 import type { AgentProfilesPorts } from "./agentProfiles.js";
 import { basename, dirname } from "node:path";

@@ -55,6 +55,14 @@ import {
 	SENT_LOG_SCRIPT,
 	OVER_SCRIPT,
 	ENDING_SCRIPT,
+	ENDING,
+	HOST_FAILED,
+	HOST_FILE,
+	JOURNAL_END_SCRIPT,
+	JOURNAL_SIZE_SCRIPT,
+	LAST_ACTIVITY_SCRIPT,
+	MARK_IDLE_SCRIPT,
+	OVER_SAID,
 } from "./hostScript.js";
 import {
 	type MachineNames,
@@ -70,33 +78,6 @@ import { OperationDeadline } from "../../terminal/command.js";
 import { REAP_EXIT } from "../../terminal/processTree.js";
 import { type HostOver, overMark, type HostEnding } from "./hostOver.js";
 import { posix } from "node:path";
-
-/**
- * What a DevHub attaching again knows of how long the Agent has sat, by this
- * machine's clock: on the first line, the seconds since `out` or `in.log`
- * last changed; on a second, when DevHub left one, the `idle` record's
- * journal offset and the seconds since the time it names. Nothing when there
- * is no journal. GNU and busybox `stat -c`, BSD's `-f`.
- */
-const LAST_ACTIVITY_SCRIPT = `[ -f "$1/out" ] || exit 0
-m() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
-n=$(date +%s) || exit 1
-a=$(m "$1/out") || exit 1
-if [ -f "$1/in.log" ]; then b=$(m "$1/in.log") || exit 1; [ "$b" -le "$a" ] || a=$b; fi
-echo $(( n - a ))
-[ -f "$1/idle" ] || exit 0
-read -r o t <"$1/idle" || exit 1
-echo "$o $(( n - t ))"
-`;
-
-/**
- * DevHub's record that the conversation became idle at journal offset `$2`,
- * `$3` seconds ago, by this machine's clock: `idle`, replaced whole.
- */
-const MARK_IDLE_SCRIPT = `t=$(( $(date +%s) - $3 )) || exit 1
-printf '%s %s\\n' "$2" "$t" >"$1/idle.new" || exit 1
-exec mv -f "$1/idle.new" "$1/idle"
-`;
 
 /**
  * How long a GUI Agent has sat, as its host's files say (`HostLink.lastActivity`).
@@ -261,13 +242,24 @@ function markLines(mark: readonly string[]): string {
 	return mark.map((line) => `${line}\n`).join("");
 }
 
-/** A line of `in.log`: `line`, written after `afterOffset` of the journal at the time `at`. */
+/** A line of `in.log` (`writtenOf` reads it back): `line`, written after `afterOffset` of the journal at the time `at`. */
 export function writtenRecord(
 	line: string,
 	afterOffset: number,
 	at: number,
 ): string {
 	return `${String(afterOffset)}@${String(at)} ${line}\n`;
+}
+
+/** What a line of `in.log` says, or undefined for one that says no place in the journal. */
+function writtenOf(record: string): SentRecord | undefined {
+	const match = /^(\d+)(?:@(\d+))? /u.exec(record);
+	if (match === null) return undefined;
+	return {
+		afterOffset: Number(match[1]),
+		...(match[2] === undefined ? {} : { at: Number(match[2]) }),
+		line: record.slice(match[0].length),
+	};
 }
 
 /**
@@ -624,7 +616,7 @@ export class HostLink {
 	 */
 	async journalSize(): Promise<number> {
 		const result = await this.#read(
-			'[ -f "$1/out" ] || { echo 0; exit 0; }; exec wc -c < "$1/out"',
+			JOURNAL_SIZE_SCRIPT,
 			LINK_COMMAND.journalSize,
 			[],
 			limits("ジャーナルの大きさ", this.#directory),
@@ -731,19 +723,15 @@ export class HostLink {
 			.slice(0, -1)
 			.split("\n")
 			.map((entry, index) => {
-				const match = /^(\d+)(?:@(\d+))? /u.exec(entry);
-				if (match === null) {
+				const written = writtenOf(entry);
+				if (written === undefined) {
 					throw new HostLinkFailure(
 						"unreadable",
 						`エージェントホスト (${machinePrefix(this.#runtime.names)}${this.#directory}) の入力ログの ${String(index + 1)} 行目にジャーナルの位置がありません`,
 						undefined,
 					);
 				}
-				return {
-					afterOffset: Number(match[1]),
-					...(match[2] === undefined ? {} : { at: Number(match[2]) }),
-					line: entry.slice(match[0].length),
-				};
+				return written;
 			});
 	}
 
@@ -767,7 +755,9 @@ export class HostLink {
 			again ? ["again"] : [],
 		);
 		const answer = said.toString("utf8").trim();
-		return answer === "running" || answer === "known" ? answer : "said";
+		return answer === OVER_SAID.running || answer === OVER_SAID.known
+			? answer
+			: "said";
 	}
 
 	/** How the host ended (`ENDING_SCRIPT`); undefined for one that has not. */
@@ -784,17 +774,20 @@ export class HostLink {
 		const newline = text.indexOf("\n");
 		const verdict = newline === -1 ? text : text.slice(0, newline);
 		const stderrTail = newline === -1 ? "" : text.slice(newline + 1);
-		if (verdict === "missing") {
+		if (verdict === ENDING.missing) {
 			throw new HostLinkFailure(
 				"state_missing",
 				stateMissing(this.#directory, this.#runtime.names, ""),
 				undefined,
 			);
 		}
-		if (verdict === "running" || verdict === "starting") return undefined;
-		if (verdict === "vanished") return { kind: "vanished", stderrTail };
-		const written = verdict.startsWith("exit ") ? verdict.slice(5) : undefined;
-		if (written === "host") return { kind: "host_failed", stderrTail };
+		if (verdict === ENDING.running || verdict === ENDING.starting)
+			return undefined;
+		if (verdict === ENDING.vanished) return { kind: "vanished", stderrTail };
+		const written = verdict.startsWith(ENDING.exited)
+			? verdict.slice(ENDING.exited.length)
+			: undefined;
+		if (written === HOST_FAILED) return { kind: "host_failed", stderrTail };
 		if (written !== undefined && /^\d+$/u.test(written)) {
 			return { kind: "exited", code: Number(written), stderrTail };
 		}
@@ -808,10 +801,10 @@ export class HostLink {
 	/** The journal from a byte offset to its end, for a host that is over. */
 	async #readFrom(offset: number): Promise<Buffer> {
 		const result = await this.#read(
-			'exec tail -c "+$2" -- "$1/out"',
+			JOURNAL_END_SCRIPT,
 			LINK_COMMAND.journalEnd,
 			[String(offset + 1)],
-			limits("ジャーナル", posix.join(this.#directory, "out")),
+			limits("ジャーナル", posix.join(this.#directory, HOST_FILE.out)),
 			"ジャーナルの末尾の読み取り",
 		);
 		this.#answered(result, "ジャーナル");

@@ -19,6 +19,12 @@
  */
 
 import {
+	gateMark,
+	taskMark,
+	type TaskId,
+} from "../../../model/orchestrationIds.js";
+import { openAgent } from "./agents.js";
+import {
 	type MachineId,
 	THIS_MACHINE,
 	isThisMachine,
@@ -38,14 +44,14 @@ import {
 	whyUnanswered,
 	wordOf,
 } from "../../questions/questions.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
 import {
+	gateRef,
 	isTaskRef,
 	type NodeRef,
-	parseNodeRef,
 	type PlanEdge,
 	refId,
 	refWords,
+	taskRef,
 } from "../../../model/plan.js";
 import type { TellCall } from "./call.js";
 import type { TellCommand } from "./command.js";
@@ -76,7 +82,7 @@ export interface BeyondHost {
 /** Ask; returns when the person lets it, throws the refusal when not. */
 export type AskBeyondHost = (asked: BeyondHost) => Promise<void>;
 
-type Ports = Pick<TellPorts, "workspaces" | "orchestrator">;
+type Ports = Pick<TellPorts, "workspaces" | "orchestrator" | "taskStore">;
 
 /** What of `command` lies past the ssh host it came from; undefined: nothing. */
 export function beyondHost(
@@ -103,10 +109,7 @@ export function beyondHost(
 	if (about === undefined) return undefined;
 	return {
 		machine: caller.machine,
-		agent: ports
-			.workspaces()
-			.flatMap((workspace) => workspace.agents)
-			.find((agent) => agent.id === caller.agentId)?.name,
+		agent: openAgent(ports, caller.agentId)?.name,
 		command: card.spelled,
 		about,
 		// A program run on this machine is never let with a task's plan.
@@ -133,9 +136,8 @@ function planChanged(
 	card: VerbCard,
 	command: TellCommand,
 ): readonly PlanChange[] | undefined {
-	const tasks = ports.orchestrator.board.taskWires();
-	const after = (id: TaskId) =>
-		tasks.find((one) => one.id === id)?.plan.after ?? [];
+	const now = ports.orchestrator.tasks.plan();
+	const after = (id: TaskId) => now.preds(taskRef(id));
 	const { add, remove } =
 		command.verb === "task-after" ||
 		command.verb === "task-before" ||
@@ -143,7 +145,7 @@ function planChanged(
 			? edgesChange(command, after)
 			: { add: [], remove: [] };
 	const stands = ({ from, to }: PlanEdge) =>
-		isTaskRef(to) && after(refId(to)).some((one) => one.ref === from);
+		isTaskRef(to) && after(refId(to)).includes(from);
 	const taken = remove.filter((edge) => !isTaskRef(edge.to) || stands(edge));
 	const waits: readonly { readonly on: string; readonly to: NodeRef }[] = [
 		...add
@@ -170,7 +172,7 @@ function planChanged(
 		// It is the one that waits that is changed. One that is not there is the
 		// verb's own to refuse.
 		...waits.flatMap(({ on: ahead, to }) =>
-			isTaskRef(to) && tasks.some((one) => one.id === refId(to))
+			isTaskRef(to) && ports.taskStore.task(refId(to)) !== undefined
 				? [{ words: `${ahead}あとに ${refWords(to)}`, tasks: [refId(to)] }]
 				: [],
 		),
@@ -186,16 +188,16 @@ function planChanged(
 			: commandSubjects(command).gates;
 	if (orders.length === 0 && gates.length === 0) return undefined;
 	return [
-		...ports.orchestrator.board
-			.gateWires()
+		...ports.orchestrator.gates
+			.all()
 			.filter((gate) => gates.includes(gate.id))
 			.map((gate) => {
-				const tasks = [...gate.before, ...gate.after].flatMap((text) => {
-					const ref = parseNodeRef(text);
-					return ref !== undefined && isTaskRef(ref) ? [refId(ref)] : [];
-				});
+				const ref = gateRef(gate.id);
+				const tasks = [...now.succs(ref), ...now.preds(ref)]
+					.filter(isTaskRef)
+					.map((one) => refId(one));
 				return {
-					words: `gate=${String(gate.id)} (${tasks.map((id) => `%${String(id)}`).join("、")})`,
+					words: `${gateMark(gate.id)} (${tasks.map(taskMark).join("、")})`,
 					tasks,
 				};
 			}),
@@ -228,7 +230,7 @@ function tasksPlanned(
 			...commandSubjects(command).tasks,
 			...(plan ?? []).flatMap((one) => one.tasks),
 			...agentsNamed(command).flatMap(
-				(name) => taskOf(ports, agentCalled(call, command, name)) ?? [],
+				(name) => taskOf(ports, agentCalled(ports, call, command, name)) ?? [],
 			),
 		]),
 	];
@@ -247,6 +249,7 @@ function agentsNamed(command: TellCommand): readonly string[] {
  * Agent takes it from the task's record, where it may have stopped.
  */
 function agentCalled(
+	ports: Ports,
 	call: TellCall,
 	command: TellCommand,
 	name: string,
@@ -254,7 +257,7 @@ function agentCalled(
 	const [task] = commandSubjects(command).tasks;
 	if (task === undefined || !("agent" in command)) return call.agentIdOf(name);
 	try {
-		return boundAgentId(call, task, name);
+		return boundAgentId(ports, call, task, name);
 	} catch {
 		return undefined;
 	}
@@ -295,7 +298,7 @@ function subject(
 	const machine = call.callerMachine();
 	const agents = agentsNamed(command);
 	for (const name of agents) {
-		const id = agentCalled(call, command, name);
+		const id = agentCalled(ports, call, command, name);
 		const home = ports
 			.workspaces()
 			.find((workspace) => workspace.agents.some((agent) => agent.id === id));
@@ -335,15 +338,15 @@ function keptAgent(
 	id: string | undefined,
 ): { readonly name: string; readonly machine: MachineId } | undefined {
 	const { tasks } = commandSubjects(command);
-	const kept = ports.orchestrator.board
-		.taskWires()
+	const kept = ports.taskStore
+		.tasks()
 		.filter((task) => tasks.includes(task.id))
-		.flatMap((task) => task.agents)
-		.find((agent) => agent.agentId === id);
+		.flatMap((task) => ports.orchestrator.members.agentsOf(task))
+		.find((agent) => agent.id === id);
 	return (
 		kept && {
 			name: kept.name,
-			machine: machineId(kept.machine ?? THIS_MACHINE),
+			machine: machineId(kept.record.machine ?? THIS_MACHINE),
 		}
 	);
 }
@@ -387,7 +390,7 @@ export class HostConsents {
 
 	readonly ask: AskBeyondHost = async (asked) => {
 		const plans = asked.tasks.map(
-			(task) => `${asked.machine}\t%${String(task)}`,
+			(task) => `${asked.machine}\t${taskMark(task)}`,
 		);
 		if (
 			this.#let.has(asked.machine) ||
@@ -412,7 +415,7 @@ export class HostConsents {
 					: [
 							{
 								word: "tasks",
-								label: `DevHub を終了するまで、${host} からの ${asked.tasks.map((task) => `%${String(task)}`).join("、")} のゲート・順序・担当の変更、メンバーの質問をマスターに上げることを許可`,
+								label: `DevHub を終了するまで、${host} からの ${asked.tasks.map(taskMark).join("、")} のゲート・順序・担当の変更、メンバーの質問をマスターに上げることを許可`,
 							},
 						]),
 				{

@@ -1,12 +1,9 @@
 /**
- * Which fenced blocks of an answer are pictures, and how a picture is
- * prepared to be drawn.
+ * How a picture is prepared to be drawn: an SVG as it was written, or the one
+ * a library made (Mermaid's, `mermaid.ts`; a chart, `vegaLite.ts`). Which
+ * blocks are pictures is `previewKinds.ts`'s to say.
  *
- * Two kinds: a ```mermaid block, drawn by Mermaid (`mermaid.ts`), and a
- * ```svg block — or an ```xml one whose whole content is one `<svg>` — drawn
- * as the image it is.
- *
- * What an Agent writes is not trusted, and neither is what Mermaid makes of
+ * What an Agent writes is not trusted, and neither is what a library makes of
  * it. Both are drawn the same way: as an `<img>` of a `data:` URL, never as
  * markup in this document — and the PNG a copy makes is painted from the same
  * image. An SVG loaded as an image is in Chromium's secure static mode: no
@@ -16,8 +13,8 @@
  * what `currentColor` is.
  */
 
+import { cutTo } from "../../model/cutText";
 import { failureText } from "../../model/failure";
-import { isWholeSvg } from "../../model/figures";
 
 /** The kinds drawn as a picture by `Diagram.tsx`. */
 export type DiagramKind = "mermaid" | "svg" | "vega-lite";
@@ -27,22 +24,6 @@ export const MAX_MERMAID_SOURCE = 20_000;
 export const MAX_SVG_SOURCE = 512 * 1024;
 /** Mermaid's output, after drawing: past it the drawing is not kept. */
 export const MAX_SVG_OUTPUT = 2 * 1024 * 1024;
-
-/**
- * The kind of picture a fenced block is, from its info string and contents,
- * or `undefined` for code.
- */
-export function diagramKindOf(
-  info: string | undefined,
-  code: string,
-): DiagramKind | undefined {
-  const word = info?.trim().split(/\s+/, 1)[0]?.toLowerCase();
-  if (word === "mermaid") return code.trim() === "" ? undefined : "mermaid";
-  if (word === "svg" || word === "xml") {
-    return isWholeSvg(code) ? "svg" : undefined;
-  }
-  return undefined;
-}
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 export interface SvgSize {
@@ -123,8 +104,7 @@ export function svgSizeOf(root: Element): SvgSize {
 }
 
 function firstLine(text: string): string {
-  const line = text.trim().split("\n", 1)[0]!.trim();
-  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+  return cutTo(text.trim().split("\n", 1)[0]!.trim(), 160);
 }
 
 /**

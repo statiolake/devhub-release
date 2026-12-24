@@ -5,6 +5,10 @@
  * version, and one reading of DevHub's own cost.
  */
 
+import {
+	noSuchProfileWords,
+	settingsProfile,
+} from "../../model/configuredProfiles.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { Socket } from "node:net";
 
@@ -84,6 +88,11 @@ export interface CliRequestsPorts {
 	readonly notices: Notices;
 	/** DevHub in front of whatever the person was looking at. */
 	readonly bringToFront: () => void;
+}
+
+/** The start `devhub --agent` is, as an Agent types it. */
+function agentNewLine(profile: string): string {
+	return `devhub --tell agent new --workspace <w> --profile ${profile} --unmanaged`;
 }
 
 /** The `devhub` command's small requests, answered by the running app. */
@@ -235,14 +244,13 @@ export class CliRequests
 		const caller = await this.#ports.cliTell().caller({
 			origin: request.origin,
 			machine,
-			context: request.context,
 			gone,
 			connection,
 		});
 		const byAgent = caller.agentId !== undefined;
 		if (args.length > 0 && byAgent)
 			throw new Refusal(
-				`エージェントは、始めるエージェントの CLI に引数を渡せません。何も始めていません。引数なしで始めてください: devhub --tell agent new --workspace <w> --profile ${profileId} --unmanaged (モデルは --model <m> で選べます)。ほかの引数が要るなら、マスターに頼んでください。${openedTerminalNote(caller)}`,
+				`エージェントは、始めるエージェントの CLI に引数を渡せません。何も始めていません。引数なしで始めてください: ${agentNewLine(profileId)} (モデルは --model <m> で選べます)。ほかの引数が要るなら、マスターに頼んでください。${openedTerminalNote(caller)}`,
 			);
 		if (args.length > 0 && caller.proof?.kind !== "terminal")
 			throw new Refusal(notThePersonsRefusal(GIVES_ARGUMENTS, caller.proof));
@@ -250,13 +258,9 @@ export class CliRequests
 		// a name that is not in the config is a typo on a command line, not an
 		// operation that failed — and the person needs to be told which names
 		// there are, not that an operation could not be completed.
-		const configured = this.#ports.config().agent_profiles;
-		if (!configured.some((profile) => profile.id === profileId)) {
-			const known = configured.map((profile) => profile.id).join(", ");
-			throw new Refusal(
-				`'${profileId}' というエージェントのプロファイルはありません。設定にあるプロファイル: ${known.length > 0 ? known : "なし"}。`,
-			);
-		}
+		const config = this.#ports.config();
+		if (settingsProfile(config, profileId) === undefined)
+			throw new Refusal(noSuchProfileWords(profileId, config.agent_profiles));
 		// The directory it was run in is one of the machine that asks: a
 		// Workspace elsewhere whose root spells the same thing is a different
 		// folder entirely.
@@ -286,7 +290,7 @@ export class CliRequests
 			} catch (failure: unknown) {
 				if (!(failure instanceof Refusal)) throw failure;
 				throw new Refusal(
-					`${failure.message}\nエージェントが実行した devhub --agent は、devhub --tell agent new --workspace <ワークスペース> --profile <プロファイル> --unmanaged と同じ開始です。ほかの指定が要るなら、それに足して始めてください。`,
+					`${failure.message}\nエージェントが実行した devhub --agent は、${agentNewLine("<profile>")} と同じ開始です。ほかの指定が要るなら、それに足して始めてください。`,
 				);
 			}
 		}
@@ -302,7 +306,7 @@ export class CliRequests
 		// choose; how it starts is said in its pane.
 		this.#ports.bringToFront();
 		await agent.started;
-		return `${this.#ports.model().agentLabelIfOpen(agent.id) ?? agent.id} が ${root} のワークスペースで動いています。`;
+		return `${this.#ports.model().agentCalled(agent.id)} が ${root} のワークスペースで動いています。`;
 	}
 
 	/**

@@ -1,11 +1,7 @@
 import { failureText } from "../../model/failure.js";
 import { escalationRef } from "../../model/raised.js";
-import {
-	type Condition,
-	sameCondition,
-	taskCondition,
-} from "../../model/condition.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
+import { type Condition, taskCondition } from "../../model/condition.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import { linkKey } from "../../model/github.js";
 import type { Troubles } from "./troubles.js";
 import { isDraft } from "../../model/escalations.js";
@@ -54,7 +50,7 @@ import type { TaskStore } from "./taskStore.js";
 import { readingIn } from "../../model/troubleReading.js";
 import { taskCardUrls } from "./taskCards.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
-import { PASS_GAP_MAX_MS } from "../../model/passTimes.js";
+import { passedOn } from "../../model/passTimes.js";
 import { type TroubleRequest } from "./troubles.js";
 import type { KindReadings } from "./conditions.js";
 import type { TaskCards } from "./taskCards.js";
@@ -156,8 +152,10 @@ export class StalledTasks {
 
 	/**
 	 * How long the passes have found each 放置 task's one step due and not
-	 * done (`step`). In memory: a launch starts off, and what stands is
-	 * found again by its passes.
+	 * done (`step`). In memory, unlike an act that failed (`Task.failedActs`,
+	 * a fact with its time): it moves at every pass, which would write the
+	 * tasks' file at every pass. A launch starts off, and what stands is
+	 * counted again from its first passes.
 	 */
 	readonly #stood = new Map<TaskId, Stood & { readonly seen: number }>();
 
@@ -238,12 +236,11 @@ export class StalledTasks {
 		const at = this.ports.now();
 		const on = waitMarks(found.on);
 		const was = this.#stood.get(id);
-		const gap = was === undefined ? 0 : at - was.seen;
 		const stood =
 			was?.on === on
 				? {
 						on,
-						ms: was.ms + (gap > PASS_GAP_MAX_MS ? 0 : gap),
+						ms: was.ms + (passedOn(was.seen, at) ? at - was.seen : 0),
 						seen: at,
 					}
 				: { on, ms: 0, seen: at };
@@ -333,12 +330,7 @@ export class StalledTasks {
 		const now = this.ports.now();
 		this.#causes = this.#found;
 		const reported = (cause: Cause) =>
-			store
-				.troubles()
-				.find(
-					(one) =>
-						troubleOpen(one) && isCause(causeReported(one.condition), cause),
-				);
+			this.ports.troubles().standing(causeCondition(cause));
 		for (const { cause, tasks: on } of this.#found.values()) {
 			const ids = (how: OnCause) =>
 				[...on].flatMap(([id, each]) => (each === how ? [id] : []));
@@ -439,7 +431,7 @@ export class StalledTasks {
 		};
 		return on.kind === "retry"
 			? this.#raiseLevel(report)
-			: this.ports.troubles().raiseByDevhub(report) !== undefined;
+			: this.ports.troubles().raiseByDevhub(report).kind === "raised";
 	}
 
 	/**
@@ -450,14 +442,9 @@ export class StalledTasks {
 	#raiseLevel(
 		request: TroubleRequest & { readonly condition: Condition },
 	): boolean {
-		if (this.ports.troubles().raiseByDevhub(request) !== undefined) return true;
-		const stands = this.ports.store
-			.troubles()
-			.find(
-				(one) =>
-					troubleOpen(one) && sameCondition(one.condition, request.condition),
-			);
-		if (stands === undefined) return false;
+		const raised = this.ports.troubles().raiseByDevhub(request);
+		if (raised.kind !== "stands") return raised.kind === "raised";
+		const stands = raised.trouble;
 		const revised = (stands.revisions?.length ?? 0) > 0;
 		const on =
 			request.tasks === undefined
@@ -504,7 +491,7 @@ export class StalledTasks {
 		else store.release(one.id, "devhub", SCREENING_STALLED_NOTE, now);
 		this.#stood.delete(task.id);
 		this.ports.host.log(
-			`[escalation] ${escalationRef(one.id)} (%${String(task.id)}, ${one.kind}) stood still: ${isDraft(one) ? "its draft shown by DevHub, its raiser not stopped" : "not judged, put on the board by DevHub"}`,
+			`[escalation] ${escalationRef(one.id)} (${taskMark(task.id)}, ${one.kind}) stood still: ${isDraft(one) ? "its draft shown by DevHub, its raiser not stopped" : "not judged, put on the board by DevHub"}`,
 		);
 		this.ports.publish();
 		return true;
@@ -552,7 +539,7 @@ export class StalledTasks {
 		}
 		this.ports.observe();
 		if (how === "close" || open.length === 0) return;
-		const names = open.map(([id]) => `%${String(id)}`).join(", ");
+		const names = open.map(([id]) => taskMark(id)).join(", ");
 		void this.ports.cardReads
 			.readCards({
 				operation: `「${TROUBLE_BUTTONS.retry}」 on ${names} standing still`,
@@ -583,9 +570,7 @@ export class StalledTasks {
 		const tasks = (report.tasks ?? [report.taskId]).flatMap(
 			(id) => this.ports.store.task(id) ?? [],
 		);
-		const cards = new Set(
-			tasks.flatMap((one) => [...cardTreeOf(one.issue, one.pulls).cards]),
-		);
+		const cards = new Set(tasks.flatMap((one) => [...cardTreeOf(one).cards]));
 		const urls = this.ports.cardReads.tryNow(cards, cause, now);
 		if (cause.kind === "no_profile") this.ports.leaderTurns.forks.retryHeld();
 		this.again(

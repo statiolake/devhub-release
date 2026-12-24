@@ -1,3 +1,4 @@
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { ApiKeyPool, REFUSED_FOR_MS } from "./apiKeyPool.js";
 import type { ApiKeySource } from "./apiKeySource.js";
@@ -28,7 +29,7 @@ describe("ApiKeyPool", () => {
 	it("with one key, is that key, and never moves", () => {
 		const { pool } = setup([WORK]);
 		expect(pool.source()?.uri).toBe(WORK);
-		expect(pool.refused("x", WORK)).toBe("none");
+		expect(pool.refused(anAgentId("x"), WORK)).toBe("none");
 		expect(pool.source()?.uri).toBe(WORK);
 	});
 
@@ -59,23 +60,23 @@ describe("ApiKeyPool", () => {
 
 	it("moves to the next key when the one an Agent ran with has no credit, and ends at none", () => {
 		const { pool } = setup([WORK, PERSONAL]);
-		expect(pool.refused("a1", WORK)).toBe("next");
+		expect(pool.refused(anAgentId("a1"), WORK)).toBe("next");
 		expect(pool.currentLabel()).toBe(PERSONAL);
-		expect(pool.refused("a1", PERSONAL)).toBe("none");
+		expect(pool.refused(anAgentId("a1"), PERSONAL)).toBe("none");
 		expect(pool.source()).toBeUndefined();
 	});
 
 	it("does not refuse the new key for an Agent still on the old one", () => {
 		const { pool } = setup([WORK, PERSONAL]);
-		expect(pool.refused("a1", WORK)).toBe("next");
+		expect(pool.refused(anAgentId("a1"), WORK)).toBe("next");
 		// a2's turn on WORK is refused too: PERSONAL stays in.
-		expect(pool.refused("a2", WORK)).toBe("next");
+		expect(pool.refused(anAgentId("a2"), WORK)).toBe("next");
 		expect(pool.currentLabel()).toBe(PERSONAL);
 	});
 
 	it("tries a refused key again after a while", () => {
 		const { pool, advance } = setup([WORK, PERSONAL]);
-		pool.refused("a1", WORK);
+		pool.refused(anAgentId("a1"), WORK);
 		advance(REFUSED_FOR_MS);
 		expect(pool.currentLabel()).toBe(WORK);
 	});

@@ -599,7 +599,11 @@ describe("the task store on disk", () => {
 		});
 		const { store, migrated } = TaskStore.load(dir, undefined, 5);
 		expect(migrated?.join(" ")).toMatch(
-			/converted to 1 tasks \(1 open\) and 1 escalations/u,
+			/escalations, work records and requests were converted to 1 tasks \(1 open\) and 1 escalations/u,
+		);
+		// The memos are not converted, and it is said where they are.
+		expect(migrated).toContain(
+			`${join(dir, "orchestrator-memos.json")} was not read (nothing reads it now) and was moved aside as ${join(dir, "orchestrator-memos.json.migrated")}.`,
 		);
 		expect(store.task(taskId(1))).toMatchObject({ title: "移行" });
 		expect(store.task(taskId(1))).not.toHaveProperty("memo");
@@ -653,6 +657,7 @@ describe("the task store on disk", () => {
 		const aside = `${path}.v2.migrated`;
 		const failing = (on: string): TaskStoreIo => ({
 			exists: existsSync,
+			names: () => [],
 			read: (at) => readFileSync(at, "utf8"),
 			write: (at, text) => {
 				if (broken && at === on) throw full;

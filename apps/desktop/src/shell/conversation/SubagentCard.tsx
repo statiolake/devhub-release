@@ -3,10 +3,10 @@
  * drawn in (`subagentLayout.tsx`).
  */
 
+import { WORK_ENDED } from "../../model/conversation";
 import { ColumnIcon, MaximizeIcon } from "./icons";
 import type { ReactNode } from "react";
 import {
-  SUBAGENT_ENDED,
   type SubagentEntry,
   type SubagentPlace,
   useLayoutStore,
@@ -31,7 +31,7 @@ export function SubagentCardActions({
   const beside = useSubagentPlace(entry.id) === "beside";
   return (
     <div className="conversation-subagent-actions">
-      {wide && !SUBAGENT_ENDED[entry.spawns.state] ? (
+      {wide && !WORK_ENDED[entry.spawns.state] ? (
         <IconAction
           label={`${label} を会話の横に表示`}
           tip={beside ? "会話の横に表示中: 押すとここに戻す" : "会話の横に表示"}

@@ -888,7 +888,9 @@ that already links it. Unmanaged `issue assign` can use DevHub's name
 and link the item to the task the person supplies. `agent new` takes `--name`, and in a
 clone's main checkout `--branch` and `--worktree-name`; `workspace open
 --worktree` takes `--worktree-name`. A call without one is refused, naming
-the flag. `--worktree-name` is one path segment, taken exactly (a folder
+the flag. One rule for the three (`unnamed`, `model/startRules.ts`), by who
+asks and not by `--managed`: a managed start of the person's may leave any
+name to DevHub. `--worktree-name` is one path segment, taken exactly (a folder
 already there, or the branch checked out elsewhere, is refused). The
 person's own starts keep DevHub's derived names (`<repo>_<branch>`). The
 branch is never renamed when the work moves to an Issue's task. A
@@ -938,9 +940,11 @@ esc=5 delivery=fork-2` (a leader turn screening escalation 5); `role=gate-check 
 `role=worker task=12 item=<Issue URL>`. Whoever makes the agent says what
 it is for (a delivery's fork its delivery, a start for a task that task),
 and its launch reads it from that creation (`shell/launchContext.ts`);
-a relaunch reads the task it is bound to. It is the start-time hint: the
-service reads the live state first (the open task an agent is bound to
-now). Nothing is filled in from it: the CLI is strict, and every
+a relaunch reads the task it is bound to. It tells the session, and DevHub
+never reads it back: who a caller is comes from what DevHub has now (the main
+leader, a running leader turn, the open task an agent is bound to), since a
+session may write its own environment. Nothing is filled in from it: the CLI
+is strict, and every
 argument that names a subject (`--task`, `--agent`, an escalation's or a
 gate's id, `trouble new`'s `--task` or `--no-task`) is given. A caller with no
 context (the person's terminal) is not limited.
@@ -1660,8 +1664,11 @@ task of its own: "困りごと").
 **The cleanup**, always:
 
 - the task's agents are stopped (members and any fork bound to it);
-- their worktrees are removed — the managed Workspaces that are a worktree
-  and hold only this task's managed agents; the branch is kept. **Before
+- their worktrees are removed; the branch is kept. Which are the task's own is
+  one rule for every removal (`model/worktreesOfTask.ts`): a managed Workspace
+  that is a worktree, holds only this task's agents, is not among the person's
+  rows too, and in which no other open task's agent ran. It is asked again as
+  the cleanup runs, and one that came to be another's stays, said. **Before
   anything is stopped, each worktree is checked**: one with uncommitted or
   untracked files, or commits not pushed, holds the cleanup (below) —
   DevHub discards nothing by itself here (unlike the done-Workspace sweep,
@@ -1682,9 +1689,12 @@ task of its own: "困りごと").
   board's pane forgets its scroll, unsent words and pictures once the
   board no longer shows it (said, "An answer being written"); a closed Workspace's state goes with it. On
   disk, its folder (`tasks/<id>/`) goes, and an escalation's
-  (`escalations/<id>/`) once the store lets it go; what stays is bounded
-  (the last closed escalations and their folders; the person's own pictures
-  left unsent, `unsent/`, for 30 days).
+  (`escalations/<id>/`) once it is closed: each only when the archive says
+  that the task or escalation is over. One no record names is kept (its record
+  did not read, in this run or an earlier one), and what is made later is never
+  given its number. While the tasks file did not read whole, no folder and no
+  finished work's worktree is taken. The person's own pictures left unsent
+  (`unsent/`) stay for 30 days.
 
 **The cleanup's hold: work left in a worktree is the leader's.** A
 finished task's worktree with something in it is almost always the
@@ -1829,9 +1839,7 @@ Two items, each that command (`model/commands.ts`):
 - **「タスクとワークツリーを削除…」**, offered only when the task has a
   worktree: the task dropped and its worktrees removed.
 
-A task's worktrees are those its cleanup removes (the managed Workspaces
-open now that are a worktree and hold only its agents, or that they ran in
-and have left) and the folders its
+A task's worktrees are those its cleanup removes ("Completion") and the folders its
 agents ran in whose Workspace has closed since (a stopped member's,
 closed by the unheld sweep with its folder kept) — each only when the
 folder says itself it is a linked worktree (`.git` file naming a
@@ -2036,7 +2044,7 @@ is about.
 | `usage_limit` | DevHub | a member's CLI stopped at its plan's usage limit: which CLI, when the limit resets, the task it stopped | 「上限回復まで待つ」 / 「閉じて開き直す」 | 「上限回復まで待つ」: nothing more: the task already waits on the reset holding no slot (`max_running`), and DevHub resumes its member on its session once the limit resets ("Usage limits"); 「閉じて開き直す」: DevHub closes the agent and takes it off the task; the leader, told the task has no member (`start_member`), starts the next on a profile it chooses, and the handover waits on the task for it ("Usage limits") |
 | `suppress_event` | a member or the leader (`escalation new … --event KIND [--pr URL]`) | muting an event of the task DevHub keeps telling, believed wrong: ci_failing for a CI that fails from a cause outside the work, such as an external service | 「通知を止めてよい」 / 「通知を続ける」 | 「通知を止めてよい」: the event is no longer told (`Task.suppressed`) until its condition is read false once, or the task ends ("What an agent may ask early: `suppress_event`") |
 | `browser_handover` | DevHub (a member's `devhub --tell browser ask …`) | a member waits for the person to operate DevHub's browser: a sign-in, 2FA, a captcha | 「できない」 | 「できない」: DevHub declines the agent's `browser ask` with the person's words (any answer does), and the agent goes on at once; handing the browser back in the browser is the other answer: it closes the escalation and the agent resumes ("Handing the browser to the person") |
-| `credential_question` | DevHub (its question about a secret, for a member) | a member waits for the person to answer DevHub's question about a secret: filling a login, a command run with a secret, an SSH password | 「断る」 | 「断る」: DevHub answers its question with the person's no, and the agent is told so and goes on at once; every other answer is given on the card in the agent's conversation, and closes the escalation ("A question about a secret") |
+| `credential_question` | DevHub (its question about a secret, for a member) | a member waits for the person to answer DevHub's question about a secret: filling a login, a command run with a secret, an SSH password | 「断る」 | 「断る」: DevHub answers its question with the person's no, and the agent is told so and goes on at once; every other answer is given on the question itself, on its task or on the card in the agent's conversation, and closes the escalation ("A question about a secret") |
 
 <!-- prettier-ignore-end -->
 
@@ -2490,7 +2498,7 @@ read`, `agent show` and every verb that reads an agent's
 
 | verdict | when | what happens |
 | --- | --- | --- |
-| `answer --text T` | the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide; never with 「通知を止めてよい」 on a mute, a button only the master may press (refused, telling it to answer otherwise or release; a step's approval, the other such button, never reaches it) | answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」) |
+| `answer --text T` | the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide; never with 「通知を止めてよい」 on a mute, a button only the master may press (refused, telling it to answer otherwise or release; a step's approval, the other such button, never reaches it) | answered; the leader's words go to the member (its `instruction`, after `leader_prefix`) |
 | `release` | the exception: it is not the leader's to answer (only the master can decide it), said with why. Never one whose subject cannot be identified: answer it first, asking the member to raise it again with what identifies it (the URL or name of what exists, what will be made and where of what does not yet) | on the board as the member wrote it, with its buttons |
 | `release --incomplete` | a decoy ("Named wrong turns") | **nothing is raised**; answered: 「情報不足で上げることはしません。判断できない文面はスクリーナーが差し戻しています。手元のもの (本文、Issue と PR、「■ リーダーの記憶」) で代理回答してください (escalation screen {ID} answer --text "<メンバーへの言葉>" --reason "<理由>")。回答してはいけない部類ならば、理由をつけて release してください。何も上げていません。」 |
 
@@ -2744,9 +2752,10 @@ to the usage readers): the CLI's own structured signal (Codex's
 the failed turn (`usageLimitSaid`: Codex's "You've hit your usage limit …
 try again at 3:05 PM", Claude's "5-hour limit reached ∙ resets 3pm", …).
 Any other failure is not a limit stop and stays what it is (the member
-stopped; the nag says so). The reset is the first known of: the CLI's own
-reset on the signal, the used-up window of its usage readout, the time its
-words name (`limitResetAt`). None known, the escalation says so.
+stopped; the nag says so). When it resets, and whether it is over, is what the
+member's conversation says of it (`AgentLimitStop`, by `LimitResumer`: "Going
+on after a usage limit" in [agent-gui.md](agent-gui.md)); the Orchestrator works
+out neither. None known, the escalation says so.
 
 **The rule.** When the task's member stands stopped so, DevHub, at the
 next pass:
@@ -2754,9 +2763,6 @@ next pass:
 - records the wait as a row `usage_limit` of the task, one for each member
   stopped so (marked by the agent, the CLI
   and the turn; `until`: the reset), told to nobody by itself — kept in `orchestrator-tasks.json`, so a restart keeps it;
-- takes over when the agent goes on (`LimitResumer.whenTold`, in place of its
-  own time, `[agents] resume_after_limit`): the task's resume is DevHub's,
-  through `max_running`, once, and the agent's conversation says so at its end;
 - frees the slot: a task with a `usage_limit` is not counted toward
   `max_running` (`MemberRuns`, the one rule), and the start or resume of it
   handed over is over, so the next task's start goes now;
@@ -2764,6 +2770,13 @@ next pass:
   one per task like every escalation): which CLI, when the limit resets,
   the task it stopped and the CLI's own words; 「上限回復まで待つ」
   recommended.
+
+When the agent goes on is DevHub's, through `max_running`, and not its
+conversation's by the clock (`[agents] resume_after_limit`). That is so of every
+member of an open task, stopped or not: the pass says who they are
+(`MemberStops.sayMembers`), and nothing is asked for a stop. The conversation
+says so at its end, for as long as it is so: once the task is closed the stop
+is the clock's.
 
 The task is then 待機 (使用上限) until the reset, the last one with more than
 one of its members stopped (`Ledger.limitOf`; one not known is the last) (回答待ち while the
@@ -2777,8 +2790,10 @@ once is the same limit stop, and the same rule.
 **The choices.**
 
 - **「上限回復まで待つ」**: nothing more by rule. Once the reset (plus `RESET_MARGIN_MS`)
-  is past — read from the task, level-triggered, so after a restart too — DevHub
-  resumes the member on its session (`limit_resume`), taking a `max_running`
+  is past — the conversation says so, which brings the pass; the row keeps the
+  reset for an agent closed meanwhile, and across a restart — DevHub
+  resumes the member on its session with
+  `[agents] resume_after_limit_message`, as its notice, taking a `max_running`
   slot like any
   resume, then, once nobody works on the task, each other member still
   stopped; a wait is cleared once the words are delivered. The member running
@@ -3021,12 +3036,16 @@ wherever they are:
   (`CliAsks.kinds`), marked by the agent, the question and when
   it was asked, so each is its own; one whose question is over is closed,
   answered by nobody.
-- **It points at the card.** Its body says who asks and what for, and
-  「カードを開く」 opens the member's conversation. An approval is given
-  there, and a value is typed there: an escalation's answer is stored, and a
-  leader may read it.
-- **It takes no words**, for the same reason (`KindCard.buttonsOnly`): the
-  board draws no field on it and says why, and words that come anyway are
+- **It draws the question itself.** Its body says who asks and what for, and
+  in the composer's place is the card's own form (`CredentialQuestionForm`):
+  approved or typed there, it is answered by the card's call
+  (`answerCredentialQuestion`) and not as the escalation's answer, which is
+  stored and which a leader may read. 「カードを開く」 opens the member's
+  conversation, where the same question stands; answered in one it is gone
+  from both. The phone cannot answer it.
+- **The escalation takes no words**, for the same reason
+  (`KindCard.buttonsOnly`): while its question is not there to draw, the
+  board says why, and words that come anyway are
   refused and kept nowhere.
 - **「断る」** answers that question (never a later one) with the person's
   no, and the member is told so and goes on. Pressed alone it is all of the
@@ -3096,7 +3115,7 @@ again.
   count as the ledger has it, and so does a main leader gone before it took a
   turn's words. A fork of a forgotten turn whose agent outlived DevHub
   is no leader turn any more: its commands are refused but those that read
-  (its `DEVHUB_CONTEXT` names a delivery no running turn is), so only the
+  (it was started for a delivery, and no running turn is its), so only the
   new turn acts on its rows. A row for a member is
   counted when the member took the delivery. A row is **born said** where
   the act is its own record: a card's comments first read, what DevHub's
@@ -3754,7 +3773,7 @@ everything climbs to the master). An agent's `trouble new` stands at once
 (a blocking one holds its task), but the master's desktop notification
 waits for the leader's check — the same check, record (`model/screening.ts`)
 and verdicts as an escalation's: DevHub gives the leader a turn
-(`[trouble_screening]`), which either settles it — a misunderstanding or
+(`trouble_screening`, `model/injectedTexts.ts`), which either settles it — a misunderstanding or
 misuse (the CLI, a notice misread, a rule mistaken), or something the
 leader decides — with `trouble screen N answer --text W --reason R` (closed,
 `resolved`, R kept on it; the task it is about is given W as the leader's
@@ -3978,7 +3997,7 @@ alert waits on the leader's check), nor are DevHub's own failures on the
   `READING_REPLY_CHARS`. Then the alert goes.
 - **A reading that does not work leaves the report as raised**: no usable
   `quick_text` profile, an empty answer, a step that failed, or none within
-  `TROUBLE_READING_MS` (from the raise, a little past the step's own bound:
+  `QUICK_STEP_LONGEST_MS` (from the raise, a little past the step's own bound:
   the alert never waits longer, even on a session's start that hangs) —
   each is logged (`[trouble] trouble N: …`) and the alert goes with the
   report unchanged. An answer after that is not added (logged). A report
@@ -4854,10 +4873,11 @@ what it found>"` (the note required). Unanswered, it stays due. A gate
   timer** is armed for the plan's next moment — the earliest of every
   deadline's crossing and passing, a node becoming stalled, a time gate
   opening, an external gate's check falling due (`planNextAt`) — together
-  with the plan review's. It is armed again
-  on every projection and every change to the store, so a change to the
-  graph re-arms it. (A moment beyond setTimeout's ~24 days is armed for
-  again from there.)
+  with every other moment a part of the Orchestrator waits for (`DuePart`:
+  the plan review, a failed act's next try, the next look at a wait, the
+  nightly switch, the reset that ends saving). No part holds a timer for
+  one. It is armed again on every projection and every change to the store,
+  so a change to the graph re-arms it, and never for longer than a sweep.
 - **A deadline that passes** with its task open is no event (nobody on
   the ladder may make it untrue): the task's risk reads `overdue`, the
   board flags it 期限超過, and the plan review re-plans; the deadline
@@ -5178,8 +5198,8 @@ turn is **at work** (`working`, not a maintenance turn, not waiting on the
 person), interrupts that turn before the words go:
 
 1. DevHub interrupts the turn through its CLI's own interrupt — Claude:
-   the Agent SDK's `interrupt()` (the stream-json `interrupt` control
-   request); Codex: app-server's `turn/interrupt` (`interruptTurn`). The
+   the stream-json `interrupt` control request (the Agent SDK's
+   `interrupt()`); Codex: app-server's `turn/interrupt` (`interruptTurn`). The
    CLI stops at its next checkpoint as it does for the composer's Stop: a
    call in flight ends as the CLI ends it on an interrupt, and the
    conversation shows the turn as 「ターンを中断」, as any interrupt.
@@ -5404,7 +5424,7 @@ compacted, and the person's to read and edit (Claude Code's `/memory`).
   read. The cap stays: nothing is dropped to make room.
 - **A reading that failed** (`TasksFile.lessonFailure`): a reply that does
   not read (an `ADD` to a full list among them), a failure, no reply
-  within `LESSON_READING_MS`, or no usable `quick_text` profile — logged,
+  in the step's time (`withinStep`), or no usable `quick_text` profile — logged,
   nothing learned, and recorded as the last failure: when, the escalation
   read, and why in Japanese. The person's view of the memory shows it as
   one line under its hint (「前回の教訓の読み取りに失敗しました (16:50、!42
@@ -5483,8 +5503,9 @@ waits from one that works). As for a member, DevHub never stops the work:
   a wait DevHub may misjudge. A fork, whose turn is over already, is then
   closed as any fork whose turn is over — its slot freed, since a slot held
   by a wait would hold every delivery. The main leader is left as it is.
-- One nudge per wait: a wait ends when the session goes `idle` or away. Each
-  step is logged.
+- Told once per wait, as a member is, by the same rule and kept in the same
+  row (`Ledger.waitFound`, `illegal_wait`): a restart tells nobody twice. A
+  wait ends when the session goes `idle` or away. Each step is logged.
 
 **Members: illegal waiting.** A member must not wait on background work —
 a dev server, a watcher, a long build, CI — neither by ending its turn with
@@ -5587,7 +5608,7 @@ is the picked profile's:
 
 - **On a bare profile: the CLI's own one-shot mode** (`main/orchestrator/oneShot.ts`,
   the argv and the reading of the output beside what a bare session is told,
-  `main/agent/conversation/bare.ts`'s `oneShotArgs` / `oneShotReply`). One
+  `main/agent/conversation/bareOneShot.ts`'s `oneShotArgs` / `oneShotReply`). One
   process per question, on this Mac (its CLI must be installed here, wherever
   the orchestrator's Workspace is), in DevHub's own folder for these runs
   (`<userData>/one-shot`): no pane, host, app-server handshake, row,
@@ -5614,7 +5635,8 @@ is the picked profile's:
   read by the launch script, never on the command line), and for a Claude
   profile of `[claude] accounts` on the account a new session of it would
   start on (`ClaudeAccounts.oneShotEnv`). Claude's API route (its key once
-  the plan is out) is the SDK backend's, which a one-shot run is not: a pick
+  the plan is out) is given to an Agent's own starts only, which a one-shot
+  run is not: a pick
   that only has that route fails, saying so — add a profile with room to the
   list. Every failure says why: it could not start, it did not answer within
   `QUICK_ASK_TIMEOUT_MS` (the whole run; it is stopped), it wrote more
@@ -5666,7 +5688,8 @@ is the picked profile's:
   that works never runs on one: `profile list` marks it `member: no`, a
   start naming it for a task or from the orchestrator's side is refused
   (`memberProfileProblem`, "Choosing a member's profile"), and the gate
-  checker leaves it out of its list (`workingPurposes`; a list of bare
+  checker leaves it out of its list, for a start and on the board alike
+  (`workingPurposes`; a list of bare
   ones is as unset). For text-only members, the leader names a profile
   that is not bare and whose description says it suits such work
   (`docs/agent-gui.md`, "Bare profiles").
@@ -5801,7 +5824,7 @@ usage readout as last read: `left: 5-hour 84% (resets 19:20), 7-day 61%`,
 why and until when: `not usable now: 5-hour 96% until 19:20`). Each row
 also says whether a member may run on it now — `member: yes`, or
 `member: no — <why>` — by one rule (`memberProfileProblem`,
-`main/cli/tell/words/profile.ts`): not bare (a member on it could never
+`model/startRules.ts`): not bare (a member on it could never
 report), has a GUI (the orchestrator's side starts GUI agents only), not
 at its limit now (`limited`: a window at `usage_limit_percent`, an agent
 of its CLI stopped at its limit or a CLI 「閉じて開き直す」 left at its
@@ -6326,11 +6349,11 @@ its mark and tooltip. An item is
 under the first that holds of the tasks its agents are bound to (for a
 Workspace, also the open tasks one of whose bound agents ran there):
 
-| place    | when                                                                                                                                                                        |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 回答待ち | one of those tasks is 回答待ち: an open escalation, or a trouble on it                                                                                                      |
-| moving   | one is 処理中, 直接会話中, 確認中 or 放置 (DevHub moves it on; the △ says it is left), or one of its agents is at work (working, background, on a prompt, still being read) |
-| held     | one is 待機 or 未読, or one of its agents needs action with no task (stopped, bound to nothing: the △ says so)                                                              |
+| place    | when                                                                                                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 回答待ち | one of those tasks is 回答待ち: an open escalation, or a trouble on it                                                                                                       |
+| moving   | one is 処理中, 直接会話中, 確認中 or 放置 (DevHub moves it on; the △ says it is left), or one of its agents is at work (working, background, on a prompt, still being read)  |
+| held     | one is 待機 or 未読, or one of its agents needs action with no task (stopped, bound to nothing: the △ says so), or nothing about it is open and it is not closed yet (below) |
 
 **Done is not a lane** (the person: 「完了タスクは消して … ずっとのこって
 いるので、消そう」). A managed Workspace that nothing about is open — its tasks done, or
@@ -7018,7 +7041,7 @@ arguments take the number as they did (`12`, `#12`, `T12`, `task=12`) and
 the sigil too (`%12` for a task, `!12` for an escalation; `agent resume
 %12`, `--by %7`); its examples keep the bare number, since `!12` is history
 expansion in an interactive shell. `DEVHUB_CONTEXT` stays `key=value`
-(`role=worker task=12`): it is read by programs, not people.
+(`role=worker task=12`): it is for programs, not people.
 
 **Links.** The explicit one is Markdown's: `[%12 題名](devhub:task/12)`,
 `[!34 題名](devhub:escalation/34)`, and an Issue's or a pull request's URL.
@@ -7192,7 +7215,7 @@ agent itself never is. The flag is set where the agent starts:
   start's lapse (`taskTaking`, `agentsTaken`): an agent going on with the
   session before a save takes the record to it is the task's already. A
   GUI agent the rule gives a record is put under management on every save
-  (`adoption`, `main/shell/workAgents.ts`), and the record takes it at the
+  (`adoption`, `model/workAgents.ts`), and the record takes it at the
   next.
 - `agent manage A` puts it under management later (it refuses the
   orchestrator). Nothing takes an agent out again (there is no

@@ -8,9 +8,10 @@
  *   (`PageHosts.documents`: read, not in the large-file mode); its version
  *   is the hosts' (`PageHosts.version`), the one `ui.active`, `read`,
  *   `onDidChange` tell and `edit` is checked against.
- * - **`edit`**: the file's buffer must be loaded and at the version, and
- *   modifiable (E21); then the edit applier checks the ranges and
- *   makes it one undo step, the reload path's.
+ * - **`edit`**: the file's buffer must be one the hosts have; the edit
+ *   applier (`workspaceEdit.ts`) refuses another version, a buffer that
+ *   cannot be changed and a wrong range, and makes it one undo step, the
+ *   reload path's.
  * - **`onDidChange`**: every change the hosts are sent (`documentChanged`),
  *   told to the broker, a whole text's with the old text's extent.
  * - **Decorations and diagnostics** replace an extension's under their
@@ -192,14 +193,7 @@ export class ExtensionEditor {
     version: number,
   ): Promise<void> {
     const { path, buffer } = this.#open(file);
-    const now = this.target.version(buffer);
-    if (now === undefined) throw notOpen(path);
-    if (this.target.session.buffers.get(buffer)?.readOnly === true)
-      throw new Refusal(`E21: 読み取り専用のため変更できません: ${path}`);
-    if (now !== version)
-      throw new Error(
-        `E: ${path} changed since the edit was made (version ${String(version)}, now ${String(now)}): nothing was changed`,
-      );
+    if (this.target.version(buffer) === undefined) throw notOpen(path);
     const refused = await this.target.applyEdit([
       { file: machineFile(path), version, edits },
     ]);

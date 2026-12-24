@@ -4,6 +4,7 @@
  * is in the state, though the model does not have it.
  */
 
+import { heldAgentIds } from "../../model/snapshotKeys.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +58,7 @@ it("counts an Agent the state holds among those it keeps the records of, and onl
 	const kept = new KeptRecords({
 		stateFolder,
 		stateWhole: true,
-		state: () => state,
+		heldAgents: () => heldAgentIds(state),
 		model: () => model,
 		sessionOf: () => undefined,
 		notices: quietNotices(),

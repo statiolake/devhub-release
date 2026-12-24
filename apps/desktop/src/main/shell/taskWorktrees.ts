@@ -28,6 +28,7 @@ import {
 	readChanges,
 } from "./gitReadings.js";
 import { type GitCommand } from "./git.js";
+import type { Leftover } from "../../model/tasks.js";
 import {
 	CLEAN,
 	countedWords,
@@ -64,11 +65,11 @@ export interface WorktreeLeftovers {
 	/** How many commits no branch has are in it. */
 	readonly loose: number;
 	/**
-	 * What is left, a line per thing, the worktree's root first; the commits no
+	 * What is left, one per thing; the commits no
 	 * branch has only when there are more than the person was told of
 	 * (`looseBeyondTold`). Empty: nothing holds it.
 	 */
-	readonly lines: readonly string[];
+	readonly left: readonly Leftover[];
 }
 
 /** A worktree to read. */
@@ -98,23 +99,25 @@ export async function readLeftovers({
 			changed: 1,
 			ahead: 0,
 			loose: 0,
-			lines: [`${root}: ${UNRECORDED}（フォルダだけが残っている）`],
+			left: [{ root, reason: `${UNRECORDED}（フォルダだけが残っている）` }],
 		};
 	const dirty = await readChanges(git, root);
 	const branch = await readBranch(git, root);
 	const ahead = await readAhead(git, root, branch);
 	const shown = dirty.slice(0, LEFTOVER_LINES);
-	const lines = shown.map((line) => `${root}: ${line.trimEnd()}`);
+	const left = shown.map((line) => ({ root, reason: line.trimEnd() }));
 	if (dirty.length > shown.length)
-		lines.push(
-			`${root}: ほか ${String(dirty.length - shown.length)} 件（${CHANGES}）`,
-		);
+		left.push({
+			root,
+			reason: `ほか ${String(dirty.length - shown.length)} 件（${CHANGES}）`,
+		});
 	if (ahead !== undefined && ahead > 0)
-		lines.push(
-			`${root}: ${countedWords(UNPUSHED, ahead)}${branch === undefined ? "" : `（ブランチ ${branch}。worktree を消してもブランチとコミットは残る）`}`,
-		);
+		left.push({
+			root,
+			reason: `${countedWords(UNPUSHED, ahead)}${branch === undefined ? "" : `（ブランチ ${branch}。worktree を消してもブランチとコミットは残る）`}`,
+		});
 	const loose = await commitsOnNoBranch(git, root);
-	lines.push(...looseLines(root, loose, told));
+	left.push(...looseLeft(root, loose, told));
 	return {
 		root,
 		dirty: dirty.length > 0,
@@ -122,20 +125,23 @@ export async function readLeftovers({
 		ahead: ahead ?? 0,
 		...(branch === undefined ? {} : { branch }),
 		loose,
-		lines,
+		left,
 	};
 }
 
 /** What is said of a worktree's commits no branch has: nothing of those told of. */
-function looseLines(
+function looseLeft(
 	root: string,
 	loose: number,
 	told: LooseTold,
-): readonly string[] {
+): readonly Leftover[] {
 	return looseBeyondTold(loose, told) === 0
 		? []
 		: [
-				`${root}: ${countedWords(LOOSE_COMMITS, loose)}（worktree と一緒に失われるので、捨てる指定でも削除しない。「${branchCommand(root)}」でブランチに残す）`,
+				{
+					root,
+					reason: `${countedWords(LOOSE_COMMITS, loose)}（worktree と一緒に失われるので、捨てる指定でも削除しない。「${branchCommand(root)}」でブランチに残す）`,
+				},
 			];
 }
 
@@ -160,7 +166,7 @@ export async function checkTaskWorktrees(
 	const read = await readTaskWorktrees(worktrees);
 	const leftovers = worktrees.flatMap(({ root, told = CLEAN }) => {
 		const one = read.get(root)!;
-		return discard ? looseLines(root, one.loose, told) : one.lines;
+		return discard ? looseLeft(root, one.loose, told) : one.left;
 	});
 	if (leftovers.length > 0) throw new LeftoverWork(leftovers);
 	return read;

@@ -20,6 +20,7 @@ import type {
 import { stripSlashes } from "../../model/pathNames.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
 import { possibleClonesOf, worktreeFolderOf } from "../../model/worktrees.js";
+import { folderKey, workspaceAt } from "../../model/location.js";
 import type { MachineId } from "../../model/machineId.js";
 
 /** A clone, and the worktree of it that is made again from it. */
@@ -50,14 +51,7 @@ export class ResumeFolders {
 
 	/** The open workspace whose folder is `folder` on `machine`, if one is. */
 	openAt(folder: string, machine: MachineId): TellWorkspace | undefined {
-		const root = stripSlashes(folder);
-		return this.#ports
-			.workspaces()
-			.find(
-				(workspace) =>
-					workspace.machine === machine &&
-					stripSlashes(workspace.root) === root,
-			);
+		return workspaceAt(this.#ports.workspaces(), machine, folder);
 	}
 
 	/**
@@ -143,7 +137,8 @@ export class ResumeFolders {
 		const gone = agent.folderGone;
 		if (
 			gone === undefined ||
-			stripSlashes(gone.folder) !== root ||
+			folderKey(agent.machine, gone.folder) !==
+				folderKey(agent.machine, root) ||
 			this.openAt(root, agent.machine) !== undefined
 		)
 			return undefined;

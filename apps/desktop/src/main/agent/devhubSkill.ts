@@ -38,10 +38,14 @@
  * machine it is on, so paths it sends are read there (`docs/remote-ssh.md`).
  */
 
+import { AGENT_DOWNLOADS } from "../../model/browserFiles.js";
 import { ownDirectory } from "../../model/profile.js";
+import { skillFileIn } from "../../model/skillFile.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProfile } from "../../model/agentProfile.js";
+import { ID_PREFIX_MIN } from "../../model/idNames.js";
+import { PAGE_ID_LETTERS } from "../../model/pageId.js";
 import { timeLength } from "../../model/amounts.js";
 import { LOGIN_CODE_MS } from "../../model/browserVerbCards.js";
 import { EXEC_TIMEOUT_MS } from "../../model/verbCards.js";
@@ -62,6 +66,7 @@ import {
 	TIME_AXIS,
 	VISUAL_RULE,
 } from "../../model/figureGuide.js";
+import { injected } from "../../model/injectedTexts.js";
 import {
 	TROUBLE_CHECKED,
 	TROUBLE_IS,
@@ -87,6 +92,13 @@ export interface DevhubSkill {
 	readonly cli: string;
 }
 
+/** The skills an Agent has by name. */
+export type DevhubSkillName =
+	| "devhub"
+	| "devhub-member"
+	| "devhub-terminal"
+	| "devhub-browser";
+
 /**
  * The on-demand skills beside `/devhub` in the same root, each its own
  * SKILL.md: a member's work, the terminal, the browser. Written on every
@@ -94,7 +106,7 @@ export interface DevhubSkill {
  */
 export const DEVHUB_SKILLS: Readonly<
 	Record<
-		string,
+		DevhubSkillName,
 		{ readonly text: (cli: string) => string; readonly when: string }
 	>
 > = {
@@ -116,23 +128,12 @@ export const DEVHUB_SKILLS: Readonly<
 	},
 };
 
-/** Where skill `name`'s SKILL.md is under a skill root (a POSIX path on a host). */
-export function skillFileIn(root: string, name: string): string {
-	return `${root}/.claude/skills/${name}/SKILL.md`;
-}
-
 export function devhubSkillPaths(userDataPath: string): Required<DevhubSkill> {
 	const root = join(ownDirectory(userDataPath), "agent-skill");
 	return {
 		root,
-		skillFile: join(root, ".claude", "skills", "devhub", "SKILL.md"),
-		configSkillFile: join(
-			root,
-			".claude",
-			"skills",
-			CONFIG_SKILL_NAME,
-			"SKILL.md",
-		),
+		skillFile: skillFileIn(root, "devhub"),
+		configSkillFile: skillFileIn(root, CONFIG_SKILL_NAME),
 		cli: join(root, "bin", "devhub"),
 	};
 }
@@ -142,14 +143,14 @@ export function writeDevhubSkill(
 	skill: Required<DevhubSkill>,
 	launcher: string,
 ): void {
-	mkdirSync(join(skill.root, ".claude", "skills", "devhub"), {
+	mkdirSync(dirname(skill.skillFile), {
 		recursive: true,
 		mode: 0o700,
 	});
 	mkdirSync(join(skill.root, "bin"), { recursive: true, mode: 0o700 });
 	writeFileSync(skill.cli, launcher, { mode: 0o700 });
 	for (const [name, one] of Object.entries(DEVHUB_SKILLS)) {
-		const file = join(skill.root, ".claude", "skills", name, "SKILL.md");
+		const file = skillFileIn(skill.root, name);
 		mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
 		writeFileSync(file, one.text(skill.cli), { mode: 0o600 });
 	}
@@ -180,15 +181,13 @@ export function configSkillAnswer(userDataPath: string): {
  */
 export function devhubSkillAnswer(
 	userDataPath: string,
-	name = "devhub",
+	name: DevhubSkillName = "devhub",
 ): {
 	readonly text: string;
 	readonly cli: string;
 } {
 	const skill = devhubSkillPaths(userDataPath);
-	const one = DEVHUB_SKILLS[name];
-	if (one === undefined) throw new Error(`there is no skill ${name}`);
-	return { text: one.text(skill.cli), cli: skill.cli };
+	return { text: DEVHUB_SKILLS[name].text(skill.cli), cli: skill.cli };
 }
 
 /**
@@ -210,7 +209,7 @@ export function codexDevhubInstructions(skill: DevhubSkill): string {
 	return [
 		...Object.entries(DEVHUB_SKILLS).map(
 			([name, one]) =>
-				`DevHub のスキル /${name}: ${one.when}は、${name === "devhub" ? skill.skillFile : skillFileIn(skill.root, name)} を読んで従う。`,
+				`DevHub のスキル /${name}: ${one.when}は、${skillFileIn(skill.root, name)} を読んで従う。`,
 		),
 		`どれも \`"${skill.cli}" --tell\` コマンドの使い方を書いている。`,
 		...(skill.configSkillFile === undefined
@@ -271,7 +270,7 @@ description: DevHub (このエージェントが動いているアプリ) を操
     devhub --tell issue actions             # Issue のアクション: id、ラベル、文言 (と none)
     devhub --tell board                     # 開いているタスクの一覧
 
-W はワークスペースの id、フォルダのパス、名前、または \`scratch\`。パスはあなたが動いているマシンのもの (SSH ホストならホストの)。どのワークスペースも開いていないパスも、\`agent new\`、\`sessions\`、\`agent resume\` にはそのフォルダとして通る: \`agent new\` はそれを (選ばずフォーカスもせず) 開いてそこで始める。クローンの本体に \`--branch\` と \`--worktree-name\` を付ければ、クローンは開かずにそのワークツリーを作って開く。ほかのコマンドには先に開いておく (\`workspace open PATH\`)。エージェントは id (4 文字以上の一意な先頭でよい) か名前で指す。状態は working、background、waiting (誰かを待っている)、idle、error のどれか。
+W はワークスペースの id、フォルダのパス、名前、または \`scratch\`。パスはあなたが動いているマシンのもの (SSH ホストならホストの)。どのワークスペースも開いていないパスも、\`agent new\`、\`sessions\`、\`agent resume\` にはそのフォルダとして通る: \`agent new\` はそれを (選ばずフォーカスもせず) 開いてそこで始める。クローンの本体に \`--branch\` と \`--worktree-name\` を付ければ、クローンは開かずにそのワークツリーを作って開く。ほかのコマンドには先に開いておく (\`workspace open PATH\`)。エージェントは id (${String(ID_PREFIX_MIN)} 文字以上の一意な先頭でよい) か名前で指す。状態は working、background、waiting (誰かを待っている)、idle、error のどれか。
 
 ## ワークスペースを開いてエージェントを始める
 
@@ -445,7 +444,7 @@ description: DevHub のメンバー (リーダーがタスクに付けたエー�
 
 ${devhubCommandIs(cli)}
 
-**チーム**: マスターは DevHub を使う本人。リーダーは Orchestrator 行のセッションとその fork で、タスクを計画し、エスカレーションにマスターの代わりに答える。メンバー (あなた) はタスクの作業をする。誰かの言葉は話し手から始まる (\`マスターより: \`、\`リーダーより: \`、DevHub が規則で出す通知は \`システム: \`)。マスターの言葉が優先する。誰のこともこの呼び名で書く。
+**チーム**: マスターは DevHub を使う本人。リーダーは Orchestrator 行のセッションとその fork で、タスクを計画し、エスカレーションにマスターの代わりに答える。メンバー (あなた) はタスクの作業をする。誰かの言葉は話し手から始まる (\`${injected("master_prefix")}\`、\`${injected("leader_prefix")}\`、DevHub が規則で出す通知は \`${injected("system_prefix")}\`)。マスターの言葉が優先する。誰のこともこの呼び名で書く。
 
 ## エスカレーション
 
@@ -463,7 +462,7 @@ ${NUMBER_NOTATION}
 ${memberSkillScreener()}
 差し戻されたら理由が届く: 理由を踏まえて書き直し \`escalation new\` で新しく上げるか、自分で進める。リーダーに回ったものは、リーダーが文面だけで (あなたのトランスクリプトは読めない) 決めるか、足りないものを書いて差し戻すか、マスターにしか決められなければボードに出す。
 
-**マスターの答えはリーダーを通して届く** (\`リーダーより: …\`)。CLI の権限の確認には、その場に答えが入る。**CLI の質問ツール (AskUserQuestion、requestUserInput) は使わない**: Orchestrator に管理されている間は、DevHub がその場で断る (マスターとの直接の会話の間を除く)。マスターに聞くことは \`escalation new\` で上げる。
+**マスターの答えはリーダーを通して届く** (\`${injected("leader_prefix")}…\`)。CLI の権限の確認には、その場に答えが入る。**CLI の質問ツール (AskUserQuestion、requestUserInput) は使わない**: Orchestrator に管理されている間は、DevHub がその場で断る (マスターとの直接の会話の間を除く)。マスターに聞くことは \`escalation new\` で上げる。
 
 **上げたもの (\`escalation new\`、\`task done\`、\`escalation reraise\`) はまずタスクの下書きで、あなたの番が終わると出る。** それまでは作業を続け、\`escalation edit 12 --title T --body - < escalation.md\` で直せる。もう 1 つ上げても断られない。タスクに出るのは 1 つずつで、強いもの (困りごと、メンバーの生きた依頼: CLI の確認・使用上限・ブラウザの依頼) が出ると下書きに戻って待つ (取り下げではない。上げ直さなくてよい)。
 
@@ -569,7 +568,7 @@ ${devhubCommandIs(cli)}
     devhub --tell term capture r1a2b3c4d --lines 50
     devhub --tell pane close r1a2b3c4d
 
-\`--detach\` はペーンの id (\`r\` と英数字 8 文字) をすぐ返す。\`term wait\` は \`--text REGEX\` (画面に出た)、\`--exit\` (プログラムが終わった。終了状態付き)、\`--idle SECONDS\` (その間何も変わらない) のどれかを待ち、\`--timeout\` を過ぎると失敗する。sleep でポーリングしない。隣に出すには \`devhub --tell pane show terminal\` (\`--focus\` を付けるとマスターのキーボードも移る。ふつうは触らない)。ペーンを閉じる (\`pane close\`) と止まる。
+\`--detach\` はペーンの id (\`r\` と英数字 ${String(PAGE_ID_LETTERS)} 文字) をすぐ返す。\`term wait\` は \`--text REGEX\` (画面に出た)、\`--exit\` (プログラムが終わった。終了状態付き)、\`--idle SECONDS\` (その間何も変わらない) のどれかを待ち、\`--timeout\` を過ぎると失敗する。sleep でポーリングしない。隣に出すには \`devhub --tell pane show terminal\` (\`--focus\` を付けるとマスターのキーボードも移る。ふつうは触らない)。ペーンを閉じる (\`pane close\`) と止まる。
 
 ## ペーン
 
@@ -662,7 +661,7 @@ ${devhubCommandIs(cli)}
 
 **ファイル。** あなたのためにダイアログが出ることはなく、ダイアログで止まることもない:
 
-- **ダウンロード** (クリックでダウンロードが始まったもの) はワークスペースの \`.devhub/downloads/\` に保存される (既存のファイルは上書きしない)。既定ではそのサイトからのダウンロードをマスターがブラウザのペーンで許可するまで止まって待つ (あなたは答えられない)。マスターがあなたに「ファイルを確かめずに受け取る」を許可していれば (\`browser status\` に出る)、聞かずにすぐ保存される (マスターがいつも拒否すると決めたサイトは除く)。次の答えの \`### Downloads\` に、保存先、許可待ち、ダウンロード中、失敗とその理由が出る。\`devhub --tell browser downloads\` で全部を並べる。
+- **ダウンロード** (クリックでダウンロードが始まったもの) はワークスペースの \`${AGENT_DOWNLOADS}/\` に保存される (既存のファイルは上書きしない)。既定ではそのサイトからのダウンロードをマスターがブラウザのペーンで許可するまで止まって待つ (あなたは答えられない)。マスターがあなたに「ファイルを確かめずに受け取る」を許可していれば (\`browser status\` に出る)、聞かずにすぐ保存される (マスターがいつも拒否すると決めたサイトは除く)。次の答えの \`### Downloads\` に、保存先、許可待ち、ダウンロード中、失敗とその理由が出る。\`devhub --tell browser downloads\` で全部を並べる。
 - **アップロード**: ページのアップロードの操作を押してもダイアログは出ず、答えの \`### Modal state\` にファイル選択が待っていると出る。ファイルを指す:
 
       devhub --tell browser file-upload --path ./report.pdf     # ファイルごとに --path。input 要素なら --ref eN

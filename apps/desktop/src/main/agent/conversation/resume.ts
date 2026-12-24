@@ -6,9 +6,9 @@
  * launch is told to go on with one is `sessionArgs.ts`.
  */
 
+import type { AgentId, SessionId } from "../../../model/ids.js";
 import { SESSIONS_READ } from "../../../model/verbCards.js";
 import { machineScript, whyFailed } from "../../runtime/machineScript.js";
-import type { SessionId } from "../../../model/ids.js";
 import { claudeSessionFile } from "./claude/sessionFiles.js";
 import {
 	type RepositoryWorktrees,
@@ -36,11 +36,8 @@ import {
 	opencodePreview,
 	opencodeCommand,
 } from "./opencode/sessions.js";
-import {
-	listCodexSessions,
-	codexRollout,
-	codexPreview,
-} from "./codex/sessions.js";
+import { listCodexSessions, codexRollout } from "./codex/sessions.js";
+import { codexPreview } from "./codex/rollout.js";
 import { isWithin } from "../../../model/pathWithin.js";
 import { stripSlashes } from "../../../model/pathNames.js";
 import { OperationDeadline } from "../../terminal/command.js";
@@ -65,7 +62,7 @@ export interface ListingContext {
 				readonly meta?: Readonly<Record<string, string>>;
 				readonly managed?: boolean;
 				readonly model?: string;
-				readonly liveAgentId?: string;
+				readonly liveAgentId?: AgentId;
 		  }
 		| undefined;
 }

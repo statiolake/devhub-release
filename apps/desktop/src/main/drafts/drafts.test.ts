@@ -87,11 +87,18 @@ describe("keeping drafts", () => {
 		const drafts = started();
 		drafts.set(to("agent-1"), "fix the build");
 		drafts.set(
-			{ kind: "request", agentId: "agent-2", request: "r", part: "answers" },
+			{ kind: "answer", agentId: "agent-2", request: "r", question: "q" },
 			"yes",
 		);
 		expect([...drafts.agentsWritten()]).toEqual(["agent-1"]);
-		drafts.set(to("agent-1"), "");
+		drafts.sending(to("agent-1"), pendingId("held:1"), "fix the build", [], {
+			words: "",
+		});
+		expect(drafts.agentsWritten().size).toBe(1);
+		const changed = vi.fn();
+		drafts.onChanged(changed);
+		drafts.kept(to("agent-1"), pendingId("held:1"));
+		expect(changed).toHaveBeenCalledTimes(1);
 		expect(drafts.agentsWritten().size).toBe(0);
 	});
 
@@ -348,8 +355,8 @@ describe("keeping drafts", () => {
 			to("agent-1"),
 			{ kind: "aside", agentId: "agent-1" },
 			{ kind: "subagent", agentId: "agent-1", call: "call-1" },
-			{ kind: "request", agentId: "agent-1", request: "r-1", part: "answers" },
-			{ kind: "request", agentId: "agent-1", request: "r-1", part: "choice" },
+			{ kind: "answer", agentId: "agent-1", request: "r-1", question: "q" },
+			{ kind: "reason", agentId: "agent-1", request: "r-1" },
 			{ kind: "group", workspaceId: "w-1" },
 			{ kind: "escalation", escalation: escalationId(4), task: taskId(2) },
 			{ kind: "instruction", task: taskId(2) },
@@ -423,19 +430,76 @@ describe("keeping drafts", () => {
 		});
 	});
 
-	it("ends what was written for a request once it is answered, and takes no late word of it", () => {
-		const drafts = started();
-		const answers = {
-			kind: "request",
-			agentId: "agent-1",
-			request: "r-1",
-			part: "answers",
-		} as const;
-		drafts.set(answers, "blue");
-		drafts.answered("agent-1", "r-1");
-		expect(drafts.get(answers)).toBe("");
-		drafts.set(answers, "blue, late");
-		expect(started().get(answers)).toBe("");
+	describe("what is written for a request", () => {
+		const its = { agentId: "agent-1", request: "r-1" } as const;
+		const colour = { kind: "answer", ...its, question: "colour" } as const;
+		const size = { kind: "answer", ...its, question: "size" } as const;
+		const reason = { kind: "reason", ...its } as const;
+
+		it("ends once the request is open no more, and takes no late word of it", async () => {
+			const drafts = started();
+			for (const of of [colour, size, reason]) drafts.set(of, "blue");
+			drafts.set({ ...reason, request: "r-2" }, "why");
+			drafts.set({ ...reason, agentId: "agent-2" }, "theirs");
+			drafts.asks("agent-1", ["r-1", "r-2"]);
+			expect(drafts.get(colour)).toBe("blue");
+			drafts.asks("agent-1", ["r-2"]);
+			for (const of of [colour, size, reason]) expect(drafts.get(of)).toBe("");
+			expect(drafts.set(colour, "blue, late", "blue")).toBe(true);
+			expect(await drafts.begin(colour, "f1", "later")).toBe("");
+			const again = started();
+			expect(again.get(colour)).toBe("");
+			expect(again.get({ ...reason, request: "r-2" })).toBe("why");
+			expect(again.get({ ...reason, agentId: "agent-2" })).toBe("theirs");
+		});
+
+		it("is kept while its conversation is not read, or is being read again", () => {
+			const drafts = started();
+			drafts.asks("agent-1", ["r-1"]);
+			drafts.set(colour, "blue");
+			drafts.asks("agent-1", undefined);
+			drafts.set(colour, "blue now");
+			drafts.follow();
+			expect(started().get(colour)).toBe("blue now");
+		});
+
+		it("is text, joined as any other's, when its field was typed into before it was told", async () => {
+			const drafts = started();
+			drafts.set(colour, "blue");
+			expect(await drafts.begin(colour, "f1", "or green")).toBe("blue");
+			expect(started().get(colour)).toBe("blue\n\nor green");
+		});
+
+		it("is read from the form it was in as one record of all its fields, every word of it", () => {
+			mkdirSync(dirname(path), { recursive: true });
+			const old = (part: string) =>
+				JSON.stringify({ kind: "request", ...its, part });
+			writeFileSync(
+				path,
+				JSON.stringify({
+					version: 1,
+					words: {
+						[JSON.stringify(to("agent-1"))]: "the composer's",
+						[old("answers")]: [
+							JSON.stringify({ colour: "blue\n\nsky", size: "big" }),
+							JSON.stringify({ colour: "or green" }),
+						].join("\n\n"),
+						[old("choice")]: [
+							JSON.stringify({ choice: null, text: "use make" }),
+							"no form's",
+						].join("\n\n"),
+					},
+				}),
+			);
+			const drafts = started();
+			expect(drafts.get(to("agent-1"))).toBe("the composer's");
+			expect(drafts.get(colour)).toBe("blue\n\nsky\n\nor green");
+			expect(drafts.get(size)).toBe("big");
+			expect(drafts.get(reason)).toBe("use make\n\nno form's");
+			drafts.set(size, "small");
+			expect(readFileSync(path, "utf8")).not.toContain("part");
+			expect(started().get(size)).toBe("small");
+		});
 	});
 
 	it("moves the words of the files that had them before, once", () => {

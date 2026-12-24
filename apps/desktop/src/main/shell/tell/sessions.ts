@@ -11,13 +11,11 @@ import { openWorkspace } from "../openNamed.js";
 import { requestedLocation } from "../../../model/intents.js";
 import { isFollowedKind } from "../../../model/agentProfile.js";
 import type { SessionId, AgentId } from "../../../model/ids.js";
-import { sessionNameOf } from "../../../model/sessionNames.js";
 import type { PastSession } from "../../agent/conversation/sessionReading.js";
 import type { StartModel } from "../../../model/agentModel.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import type { AppModel } from "../../../model/appModel.js";
 import { noSuchProfile, type AgentProfiles } from "../agentProfiles.js";
-import type { SavedState } from "../savedState.js";
 import type { SessionMetaKeeper } from "../sessionMetaKeeper.js";
 import type { WorktreeResume } from "../worktreeResume.js";
 import type { PastSessions } from "../pastSessions.js";
@@ -28,7 +26,6 @@ export interface TellSessionsParts {
 	/** What the CLIs keep of the sessions that ran in a folder. */
 	readonly past: Pick<PastSessions, "listed" | "kept">;
 	readonly meta: Pick<SessionMetaKeeper, "known" | "set">;
-	readonly saved: Pick<SavedState, "current">;
 	readonly folderOpens: Pick<FolderOpens, "ask">;
 	/** How a session is gone on with. */
 	readonly goOn: Pick<WorktreeResume, "resumeUnfocused">;
@@ -86,7 +83,7 @@ export interface TellSessions {
 		readonly meta?: Readonly<Record<string, string>>;
 		readonly managed?: boolean;
 		readonly model?: string;
-		readonly liveAgentId?: string;
+		readonly liveAgentId?: AgentId;
 	};
 	/**
 	 * Go on with one in `folder`, opened as a Workspace if it is not open —
@@ -167,15 +164,7 @@ export function tellSessions(parts: TellSessionsParts): TellSessions {
 		setSessionMeta: (profileId, session, key, value) => {
 			const kind = parts.profiles.configured(profileId)?.kind;
 			if (kind === undefined) throw noSuchProfile(profileId);
-			return parts.meta.set(
-				kind,
-				session,
-				key,
-				value,
-				isFollowedKind(kind)
-					? sessionNameOf(parts.saved.current.session_names, kind, session)
-					: undefined,
-			);
+			return parts.meta.set(kind, session, key, value);
 		},
 	};
 }

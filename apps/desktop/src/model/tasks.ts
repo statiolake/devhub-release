@@ -38,13 +38,18 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import { cutTo } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import type {
   OtherEscalation,
   PersonWords,
   Escalation,
 } from "./escalations.js";
-import type { EscalationId, TaskId } from "./orchestrationIds.js";
+import {
+  taskMark,
+  type EscalationId,
+  type TaskId,
+} from "./orchestrationIds.js";
 import type { FailedAct } from "./failedAct.js";
 import { gitHubItemUrl, parseGitHubItemUrl, gitHubUrlKey } from "./github.js";
 import {
@@ -64,6 +69,7 @@ import {
   UNIT_WORDS,
 } from "./plan.js";
 import type { TaskAgent } from "./taskAgents.js";
+import { workspaceAt } from "./location.js";
 import type { MachineId } from "./machineId.js";
 
 export interface Task {
@@ -337,13 +343,13 @@ export interface CleanupHold {
   /** The close's note, kept for the close (`Task.done.note`). */
   readonly note?: string;
   /**
-   * What was left, a line per worktree and per thing: `git status` lines,
+   * What was left, one per worktree and per thing: `git status` lines,
    * commits not pushed. What `task cleanup --discard` would discard, and
    * the commits no branch has, which it does not (`TaskWorktree.looseTold`:
    * those the person was told of are not left).
    * Empty: nothing held it (yet): the cleanup runs.
    */
-  readonly leftovers: readonly string[];
+  readonly leftovers: readonly Leftover[];
   /** When it was decided, or when the cleanup last stopped at its leftovers. */
   readonly at: number;
   /**
@@ -363,6 +369,47 @@ export interface CleanupHold {
   readonly worktrees?: readonly TaskWorktree[];
 }
 
+/**
+ * The close or drop `decided`, as a task holds it. `was`: the hold it goes on
+ * from, whose worktrees, and whether they are kept, are what they were; one
+ * that replaces what was decided before is made without.
+ */
+export function cleanupHoldOf(
+  decided: Pick<CleanupHold, "what" | "why" | "at"> & {
+    readonly note?: string | undefined;
+    readonly leftovers?: readonly Leftover[];
+    readonly keepWorktrees?: boolean;
+    readonly worktrees?: readonly TaskWorktree[] | undefined;
+  },
+  was?: CleanupHold,
+): CleanupHold {
+  const { what, why, at, note, leftovers = [] } = decided;
+  const worktrees = decided.worktrees ?? was?.worktrees;
+  const keep = decided.keepWorktrees ?? was?.keepWorktrees ?? false;
+  return {
+    what,
+    why,
+    ...(note === undefined ? {} : { note }),
+    leftovers,
+    at,
+    ...(keep ? { keepWorktrees: true as const } : {}),
+    ...(worktrees === undefined ? {} : { worktrees }),
+  };
+}
+
+/** One thing left in a task's worktree. */
+export interface Leftover {
+  /** The worktree's folder. */
+  readonly root: string;
+  /** What is left in it: a `git status` line, or commits in words. */
+  readonly reason: string;
+}
+
+/** A leftover as a line of a log or of words. */
+export function leftoverLine({ root, reason }: Leftover): string {
+  return `${root}: ${reason}`;
+}
+
 /** `a` and what of `b` it lacks: one per folder on a machine. */
 export function withWorktrees(
   a: readonly TaskWorktree[],
@@ -370,10 +417,7 @@ export function withWorktrees(
 ): readonly TaskWorktree[] {
   return [
     ...a,
-    ...b.filter(
-      (one) =>
-        !a.some((has) => has.machine === one.machine && has.root === one.root),
-    ),
+    ...b.filter((one) => workspaceAt(a, one.machine, one.root) === undefined),
   ];
 }
 
@@ -446,7 +490,7 @@ export function checkScopes(scopes: readonly string[]): readonly string[] {
 export function openOnly(task: Task): void {
   if (task.done !== undefined)
     refuse(
-      `%${String(task.id)} は完了しています。新しい作業は新しいタスクにしてください。`,
+      `${taskMark(task.id)} は完了しています。新しい作業は新しいタスクにしてください。`,
     );
 }
 
@@ -512,11 +556,8 @@ function sameCard(a: string, b: string): boolean {
  * (`Task.tracking`): 「… を追跡」, at most a title long.
  */
 export function trackingTitle(title: string): string {
-  const subject = title.trim();
   const tail = " を追跡";
-  const room = TITLE_LIMIT - [...tail].length;
-  const cut = [...subject];
-  return `${cut.length > room ? `${cut.slice(0, room - 1).join("")}…` : subject}${tail}`;
+  return `${cutTo(title.trim(), TITLE_LIMIT - [...tail].length)}${tail}`;
 }
 
 export function createTask(id: TaskId, request: NewTask, now: number): Task {
@@ -616,7 +657,7 @@ export function syncPulls(
 ): Task {
   if (task.issue === undefined && pulls.length > 0)
     refuse(
-      `%${String(task.id)} には Issue がありません。タスクの pull request はその Issue のものです。`,
+      `${taskMark(task.id)} には Issue がありません。タスクの pull request はその Issue のものです。`,
     );
   const next: string[] = [];
   for (const one of pulls.map(checkPullUrl))
@@ -638,7 +679,7 @@ export function linkPull(task: Task, pull: string, now: number): Task {
   const url = checkPullUrl(pull);
   if (task.issue === undefined)
     refuse(
-      `%${String(task.id)} には Issue がないので、pull request もありません。タスクの pull request はその Issue の作業のもので、Issue はタスクを作るときに渡します (task new --title "<題>" --issue <Issue の URL>)。この pull request の Issue のタスクを作るか、先に Issue を作ってください (gh issue create)。`,
+      `${taskMark(task.id)} には Issue がないので、pull request もありません。タスクの pull request はその Issue の作業のもので、Issue はタスクを作るときに渡します (task new --title "<題>" --issue <Issue の URL>)。この pull request の Issue のタスクを作るか、先に Issue を作ってください (gh issue create)。`,
     );
   if (task.pulls.some((one) => sameCard(one, url))) return task;
   return syncPulls(task, [...task.pulls, url], now);
@@ -650,7 +691,7 @@ export function unlinkPull(task: Task, pull: string, now: number): Task {
   const url = checkPullUrl(pull);
   if (!task.pulls.some((one) => sameCard(one, url)))
     refuse(
-      `${url} は %${String(task.id)} の pull request ではありません。何も変えていません。`,
+      `${url} は ${taskMark(task.id)} の pull request ではありません。何も変えていません。`,
     );
   return syncPulls(
     task,

@@ -64,13 +64,8 @@ export type GlyphName =
   | "checksFailing"
   | "checksPending"
   | "openIssue"
-  | "statusWorking"
-  | "statusBackground"
-  | "statusWaiting"
-  | "statusIdle"
-  | "statusError"
-  | "statusUnknown"
-  | "statusUnread"
+  | "warning"
+  | "copied"
   | "branch"
   | "project"
   | "copy"
@@ -260,25 +255,16 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
   ),
 
   /* A review conversation nobody has resolved: somebody said something in the
-     pull request and is waiting on an answer. The same silhouette as
-     `statusWaiting`, because it is the same fact about a different party — an
-     Agent that has stopped to ask you something, a reviewer who has — and a
-     second bubble drawn differently would only invite the question of how the
-     two differ. It is a name of its own so that the two can part if they ever
-     have to. Drawn outlined in a tooltip line; the pull request mark's badge
-     fills it (`.row-mark-badge` in `sidebarRow.css`), because an outline at the
-     badge's size is a smudge. */
+     pull request and is waiting on an answer. Drawn outlined in a tooltip line;
+     the pull request mark's badge fills it (`.row-mark-badge` in
+     `sidebarRow.css`), because an outline at the badge's size is a smudge. */
   conversation: (
     <path d="M4 3.5h8a1.75 1.75 0 0 1 1.75 1.75v3.5A1.75 1.75 0 0 1 12 10.5H7.2L4 13v-2.5A1.75 1.75 0 0 1 2.25 8.75v-3.5A1.75 1.75 0 0 1 4 3.5Z" />
   ),
 
   /* A pull request's CI, in the three verdicts GitHub's rollup comes to:
      GitHub's own three marks for them — a check, a cross, a dot — on the
-     shared grid. The check is `statusIdle`'s and the cross is `close`'s,
-     drawn again under names of their own for the reason `conversation` is:
-     the same shape saying a fact about something else. A check that is
-     passing and an Agent that is idle both mean nothing is wrong here, and a
-     second check would only ask how the two differ.
+     shared grid.
 
      Drawn outlined in a tooltip line. As the pull request mark's badge they
      are drawn heavier (`.row-mark-badge` in `sidebarRow.css`), because a stroke at
@@ -300,45 +286,15 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  /* ------------------------------------------------------------- statuses */
-
-  /* Working: three quarters of a ring, turned by the stylesheet. A spinner
-     needs mass to read as one — the codicon arc this replaces was a sixty-
-     degree hairline, which at 14 pixels in the Sidebar's orange was about a
-     dozen painted pixels, and it was the mark on the busiest status in the
-     app. */
-  statusWorking: <path d="M8 2.75A5.25 5.25 0 1 1 2.75 8" />,
-
-  /* Background: the working ring broken into four arcs. The turn is over,
-     so the ring is no longer whole; something it started is still going, so
-     it still turns, slower, and in a quieter ink. */
-  statusBackground: (
-    <path d="M9.62 3.01A5.25 5.25 0 0 1 12.99 6.38M12.99 9.62A5.25 5.25 0 0 1 9.62 12.99M6.38 12.99A5.25 5.25 0 0 1 3.01 9.62M3.01 6.38A5.25 5.25 0 0 1 6.38 3.01" />
-  ),
-
   /* A loop: what comes round again. */
   loop: (
     <path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.75 2.25 13 4.5l-2.25 2.25M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.25 13.75 3 11.5l2.25-2.25" />
   ),
 
-  /* Waiting: the Agent has stopped to ask you something, so it is a speech
-     bubble.
-
-     It was a filled blue disc, and the unread mark in the same row's rail is
-     also a filled blue disc — the same drawing at two sizes, sixteen pixels
-     apart, meaning two different things. One of them had to stop being a dot,
-     and it is this one: the rail's dot is the older convention and the one
-     Mail shares, and "it is talking to you" has a silhouette of its own that
-     no other status could be confused with. */
-  statusWaiting: (
-    <path d="M4 3.5h8a1.75 1.75 0 0 1 1.75 1.75v3.5A1.75 1.75 0 0 1 12 10.5H7.2L4 13v-2.5A1.75 1.75 0 0 1 2.25 8.75v-3.5A1.75 1.75 0 0 1 4 3.5Z" />
-  ),
-
-  statusIdle: <path d="M3.4 8.35 6.35 11.3 12.6 4.85" />,
-
-  /* Error: the one silhouette in the set that is not round or square, so a
-     status that came back wrong is never one more ring in a column of rings. */
-  statusError: (
+  /* Something about a row that went wrong and is no Agent's or task's state
+     (`StatusMark` has those): its repository cannot be read, its close failed.
+     Not a cross, which beside a row's own would be another close button. */
+  warning: (
     <>
       <path d="M8 2.9 14.1 13.1H1.9Z" />
       <path d="M8 6.6v2.7" />
@@ -346,32 +302,8 @@ const GLYPHS: Record<GlyphName, ReactNode> = {
     </>
   ),
 
-  /* Unknown: an empty ring with a dash through the middle — the mark for "no
-     reading", not a fifth verdict. It was a question mark inside a ring, which
-     is three strokes of interior detail at fourteen pixels in the dimmest ink
-     on the row, and it arrived as a grey smudge. */
-  statusUnknown: (
-    <>
-      <circle cx="8" cy="8" r="5.25" />
-      <path d="M5.6 8h4.8" />
-    </>
-  ),
-
-  /* Unread: the Agent asked for you and you have not been.
-   *
-   * It is a status mark and not a mark beside one. An Agent that is working,
-   * waiting or in error already has something to say and says it in its own
-   * colour; the only case where being unread adds anything is an Agent that is
-   * *idle* — it finished while nobody was watching — and a check mark does not
-   * say that. So this is the mark that idle-and-unread wears, in place of the
-   * check, and it is the filled disc the leading rail used to carry, at the
-   * glyph size, in the colour of the status that earned it
-   * (`.status-mark.is-unread`).
-   *
-   * Filled, because it is the one mark in the set that is not reporting a
-   * shape: it is a bullet, the same one Mail puts against a message nobody has
-   * opened. */
-  statusUnread: <circle className="glyph-fill" cx="8" cy="8" r="3.1" />,
+  /* A copy that landed, in the copy button's place. */
+  copied: <path d="M3.4 8.35 6.35 11.3 12.6 4.85" />,
 
   /* ----------------------------------------------- what a row is working on
    *

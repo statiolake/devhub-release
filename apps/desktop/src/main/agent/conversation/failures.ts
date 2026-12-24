@@ -104,3 +104,19 @@ export class SessionsUnreadable extends ConversationAppError {
 		this.name = "SessionsUnreadable";
 	}
 }
+
+/** Each kind's class, by the code it is drawn with: what makes one again on the far side of a wire. */
+export const CONVERSATION_FAILURES: Readonly<
+	Record<
+		ConversationAppErrorCode,
+		new (
+			reason: string | Reason,
+			options?: ConversationFailureOptions,
+		) => ConversationAppError
+	>
+> = {
+	conversation_refused: ConversationRefused,
+	conversation_stopped: ConversationStopped,
+	conversation_not_resumable: SessionNotResumable,
+	sessions_unreadable: SessionsUnreadable,
+};

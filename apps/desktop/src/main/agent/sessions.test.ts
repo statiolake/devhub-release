@@ -1,9 +1,10 @@
+import { anAgentId } from "../../model/ids.testKit.js";
 import { describe, expect, it } from "vitest";
 import { FakePtyServer } from "../pty/fakePtyServer.testKit.js";
 import { AgentSessions } from "./sessions.js";
 import { isThisMachine, THIS_MACHINE } from "../../model/machineId.js";
 
-const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const AGENT = anAgentId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
 const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 
 function sessions() {

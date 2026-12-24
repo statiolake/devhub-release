@@ -45,7 +45,11 @@ export type WorkspaceEditStep = FileTextEdit | FileOperation;
 /** Text edits to one file. */
 export interface FileTextEdit {
   readonly file: FileRef;
-  /** The version (the page's, `PageHosts.version`) the edits were made for; another refuses the whole edit. */
+  /**
+   * The version (the page's, `PageHosts.version`) the edits were made for;
+   * another refuses the whole edit. None: they were made from the file on the
+   * disk, so a buffer with unsaved changes refuses them.
+   */
   readonly version?: number;
   readonly edits: readonly TextEdit[];
 }
@@ -141,6 +145,11 @@ export interface Hover {
   readonly markdown: string;
   /** The text it is about. */
   readonly range?: Range;
+}
+
+/** Hover texts as one float's Markdown, a rule between them (`page/floatParts.ts` draws each apart). */
+export function hoverSections(texts: readonly string[]): string {
+  return texts.join("\n\n---\n\n");
 }
 
 export interface SignatureHelp {

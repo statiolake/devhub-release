@@ -5,7 +5,14 @@
  * (`eventsMessage`).
  */
 
-import type { GateId, EscalationId } from "../../model/orchestrationIds.js";
+import { lineTo } from "../../model/cutText.js";
+import { shortId } from "../../model/idNames.js";
+import {
+	taskMark,
+	gateMark,
+	type GateId,
+	type EscalationId,
+} from "../../model/orchestrationIds.js";
 import type { OtherEscalation, PersonWords } from "../../model/escalations.js";
 import { escalationRef } from "../../model/raised.js";
 import { injected } from "../../model/injectedTexts.js";
@@ -31,18 +38,12 @@ import { timeOfDay } from "../../model/clockTime.js";
 
 function priorityChangeWords(event: PriorityChange): string {
 	const changes = event.pairs
-		.map(([higher, lower]) => `%${String(higher)} > %${String(lower)}`)
+		.map(([higher, lower]) => `${taskMark(higher)} > ${taskMark(lower)}`)
 		.join("、");
 	return `マスターがグラフでタスクの優先度を変更しました。変更後の前後関係: ${changes}（左が優先）。現在の全体順は devhub --tell task plan で確認できます。`;
 }
 
 // --- the line ----------------------------------------------------------------
-
-/** The part of an id `--tell` takes as a unique prefix: a UUID's first block. */
-export function shortId(id: string): string {
-	const match = /^([0-9a-f]{8})-[0-9a-f-]+$/iu.exec(id);
-	return match === null ? id : match[1]!;
-}
 
 /**
  * A Workspace as `ws=` names it: its name, which `--tell` takes, unless the
@@ -54,9 +55,7 @@ export function workspaceToken(label: string, id: string): string {
 
 /** One line, whitespace folded, at most `max` characters. */
 export function excerpt(text: string | undefined, max = 120): string {
-	const line = (text ?? "").replace(/\s+/gu, " ").trim();
-	if (line.length <= max) return line;
-	return `${line.slice(0, max - 1)}…`;
+	return lineTo(text ?? "", max);
 }
 
 function agentToken(agent: EventAgent): string {
@@ -66,7 +65,7 @@ function agentToken(agent: EventAgent): string {
 
 /** `%12「…」`: a task as a line names it. */
 function taskToken(task: EventTask): string {
-	return `%${String(task.id)}${title(task.title)}`;
+	return `${taskMark(task.id)}${title(task.title)}`;
 }
 
 function title(text: string | undefined): string {
@@ -198,7 +197,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 			};
 		case "devhub.gate_overdue":
 			return {
-				head: [`gate=${String(event.gate)}`],
+				head: [gateMark(event.gate)],
 				summary: `${event.text}\n${injected("trouble_line", { WHAT: "通知" })}`,
 			};
 		case "person.changed_priority":
@@ -245,7 +244,7 @@ export function relatedMessage(
  */
 function othersWords(others: readonly OtherEscalation[] | undefined): string {
 	if (others === undefined || others.length === 0) return "";
-	return `関係しそうな開いているエスカレーション: ${others.map((one) => `${escalationRef(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}`;
+	return `関係しそうな開いているエスカレーション: ${others.map((one) => `${escalationRef(one.id)} ${taskMark(one.taskId)}「${one.title}」`).join("、")}`;
 }
 
 /**
@@ -258,7 +257,7 @@ export function answerAbout(
 	id: EscalationId,
 	question: string | undefined,
 ): string {
-	return `(%${String(task.id)} の質問 ${escalationRef(id)}${title(question)}への答え)`;
+	return `(${taskMark(task.id)} の質問 ${escalationRef(id)}${title(question)}への答え)`;
 }
 
 /**
@@ -384,7 +383,7 @@ export function personDeliveries(event: PersonInputEvent): WordsMessage[] {
 	if (event.type === "person.new_request")
 		return [
 			{
-				text: `%${String(event.task.id)} マスターからの依頼 (タスクを作成済み):\n${event.text}`,
+				text: `${taskMark(event.task.id)} マスターからの依頼 (タスクを作成済み):\n${event.text}`,
 				pictures: [],
 			},
 		];
@@ -488,5 +487,5 @@ export function reviewGatesWords(
 	}[],
 ): string {
 	if (gates.length === 0) return "";
-	return ` / ゲート: ${gates.map((one) => `gate=${String(one.id)} (${one.age}前から; ${one.words})`).join(" / ")}`;
+	return ` / ゲート: ${gates.map((one) => `${gateMark(one.id)} (${one.age}前から; ${one.words})`).join(" / ")}`;
 }

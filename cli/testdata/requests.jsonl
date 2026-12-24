@@ -12,11 +12,11 @@
 {"kind":"tell","cwd":"/srv/app","home":"/home/u","origin":"ssh:box\tw1\tA1","argv":["escalation","new","--task","1","--title","t","--body","b","--attach","shot.png"],"files":{"/srv/app/shot.png":"iVBORw0KGgo="}}
 {"kind":"tell","cwd":"/srv/app","home":"/home/u","origin":"ssh:box\tw1\tA1","argv":["agent","resume","%T","--profile","claude-fast"]}
 {"kind":"tell","cwd":"/srv/app","home":"/home/u","origin":"ssh:box\tw1\tA1","argv":["group","ask","codex-b","claude-a"]}
-{"kind":"tell","cwd":"/srv/app","home":"/home/u","origin":"ssh:box\tw1\tA1","context":"member 12","tty":"/dev/pts/7","argv":["term","capture","self"]}
+{"kind":"tell","cwd":"/srv/app","home":"/home/u","origin":"ssh:box\tw1\tA1","tty":"/dev/pts/7","argv":["term","capture","self"]}
 {"kind":"activate","tty":"/dev/pts/7","terminalMarkerPath":"/tmp/devhub-wait-0b/marker"}
 {"kind":"wait-ended","waitMarkerPath":"/tmp/devhub-wait-0a/marker"}
 {"kind":"ping"}
 {"kind":"clipboard-copy","text":"yanked\n"}
 {"kind":"clipboard-paste"}
 {"kind":"toolchain","cwd":"/srv/app","origin":"ssh:box\tw1\tA1","argv":["cargo","test","--","-q"]}
-{"kind":"add-agent","cwd":"/srv/app","origin":"ssh:box\tw1\tA1","context":"member 12","profileId":"claude","args":[]}
+{"kind":"add-agent","cwd":"/srv/app","origin":"ssh:box\tw1\tA1","profileId":"claude","args":[]}

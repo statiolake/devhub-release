@@ -19,7 +19,7 @@ import { type SessionId, agentProfileId } from "../../model/ids.js";
 import { join } from "node:path";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { SessionOwner } from "../../model/tokenReport.js";
-import type { TokenCli } from "../../model/tokenTranscripts.js";
+import { isTokenCli, type TokenCli } from "../../model/tokenTranscripts.js";
 import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 import { claudeConfigDirectory } from "../agent/conversation/claude/sessions.js";
 import { codexHome } from "../agent/conversation/codex/sessions.js";
@@ -118,15 +118,19 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			return file.written();
 		},
 		sources: async () => {
-			const kinds = ports
+			const counted = ports
 				.profiles()
-				.filter((one) => one.kind === "claude" || one.kind === "codex");
+				.flatMap((profile) =>
+					isTokenCli(profile.kind) ? [{ profile, cli: profile.kind }] : [],
+				);
 			const found = await Promise.all(
 				ports.machines().flatMap(({ id, runtime }) =>
-					kinds.map(
-						async (profile): Promise<TokenSource | LostSource | undefined> => {
+					counted.map(
+						async ({
+							profile,
+							cli,
+						}): Promise<TokenSource | LostSource | undefined> => {
 							try {
-								const cli = profile.kind as TokenCli;
 								const root =
 									cli === "claude"
 										? await claudeConfigDirectory(
@@ -143,7 +147,7 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 							} catch (error: unknown) {
 								// A host that cannot say its home now is read at a later reading.
 								return isThisMachine(id)
-									? { cli: profile.kind as TokenCli, lost: failureText(error) }
+									? { cli, lost: failureText(error) }
 									: undefined;
 							}
 						},

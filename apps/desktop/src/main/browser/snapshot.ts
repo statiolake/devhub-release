@@ -84,7 +84,7 @@ export function formatSnapshot(
 		const ref =
 			node.backendDOMNodeId === undefined
 				? ""
-				: ` [ref=e${String(node.backendDOMNodeId)}]`;
+				: ` [ref=${refOf(node.backendDOMNodeId)}]`;
 		const value =
 			node.value?.value !== undefined && String(node.value.value) !== ""
 				? String(node.value.value)
@@ -142,6 +142,11 @@ export function withoutValues(nodes: readonly AxNode[]): readonly AxNode[] {
 			? { ...held, childIds: [] }
 			: held;
 	});
+}
+
+/** A node as a snapshot names it to an Agent: `e123`. */
+export function refOf(node: number): string {
+	return `e${String(node)}`;
 }
 
 /** A ref's node id: `e123` is 123. */

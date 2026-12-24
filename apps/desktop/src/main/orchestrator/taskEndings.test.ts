@@ -15,7 +15,7 @@ import { disposeWorktreeFolder } from "../shell/worktreeFolder.js";
 import { checkTaskWorktrees } from "../shell/taskWorktrees.js";
 import { worktreeRemoval } from "../../model/worktrees.js";
 import { join } from "node:path";
-import type { Task, TaskWorktree } from "../../model/tasks.js";
+import type { Leftover, Task, TaskWorktree } from "../../model/tasks.js";
 import {
 	tasksFromJson,
 	tasksJson,
@@ -43,6 +43,7 @@ import {
 	world,
 	forkWorld,
 	issue,
+	issueAt,
 	REC,
 	BODY,
 	REVIEW_BODY,
@@ -50,6 +51,35 @@ import {
 import { THIS_MACHINE } from "../../model/machineId.js";
 
 describe("the person deletes a task (「タスクを削除」, 「タスクとワークツリーを削除」)", () => {
+	it("keeps the worktrees the person kept over a cleanup held at what is left", async () => {
+		const kept: boolean[] = [];
+		let held = true;
+		const run = world({
+			finishTaskWork: async (task) => {
+				kept.push(task.keepWorktrees === true);
+				if (held)
+					throw new LeftoverWork([{ root: "/w/x", reason: "?? REPORT.md" }]);
+				return [];
+			},
+		});
+		const task = run.service.tasks.newTask({ title: "調査" });
+		await expect(
+			run.service.endings.deleteTaskByPerson(task.id, {
+				keepWorktrees: true,
+				discard: false,
+			}),
+		).rejects.toThrow(/後片付けを止めた/u);
+		expect(run.store.task(task.id)?.cleanupHold).toMatchObject({
+			what: "外す",
+			keepWorktrees: true,
+			leftovers: [{ root: "/w/x", reason: "?? REPORT.md" }],
+		});
+		held = false;
+		await run.service.endings.cleanupTask(task.id, true);
+		expect(kept).toEqual([true, true]);
+		expect(run.store.task(task.id)).toBeUndefined();
+	});
+
 	it("deleting only the task keeps its worktrees, also when its cleanup is run again", async () => {
 		const asked: { keep: boolean; discard: boolean }[] = [];
 		let left = 1;
@@ -278,8 +308,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 		});
 		run.invariant.items = [
 			...theirs(),
-			issue({
-				...knownItem("https://github.com/acme/app/issues/124"),
+			issueAt("https://github.com/acme/app/issues/124", {
 				title: "自分の",
 			}),
 		];
@@ -345,7 +374,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 describe("completion: one evaluator, then the cleanup, always (docs/orchestrator.md, 「Completion」)", () => {
 	const URL = "https://github.com/acme/app/issues/5";
 	const card = (state: "open" | "closed") =>
-		issue({ ...knownItem(URL), title: "移行", state });
+		issueAt(URL, { title: "移行", state });
 	const setup = (
 		state: "open" | "closed",
 		finish?: (task: {
@@ -354,7 +383,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			readonly discard?: true;
 		}) => Promise<readonly string[]>,
 		/** What is left in its worktrees, read again (`readLeftovers`); absent: never read. */
-		read?: () => readonly string[],
+		read?: () => readonly Leftover[],
 	) => {
 		const finished: {
 			id: number;
@@ -604,7 +633,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 	});
 
 	it("work left in a worktree holds the close for the leader, never the person: nothing discarded, the task 待機 (後片付け待ち), the notice cleanup_leftovers lists what is left; task cleanup --discard closes it", async () => {
-		const leftovers = ["/w/x: ?? notes/investigation.md", "/w/x:  M src/a.ts"];
+		const leftovers = [
+			{ root: "/w/x", reason: "?? notes/investigation.md" },
+			{ root: "/w/x", reason: " M src/a.ts" },
+		];
 		const { run, task, report, finished } = setup(
 			"open",
 			async (one) => {
@@ -682,7 +714,8 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 	it("a held cleanup stays the leader's while it acts: its member committing, or its question to the person, holds the notice (observed, not told); work committed, task cleanup closes it without discarding", async () => {
 		let left = true;
 		const { run, task, report, finished } = setup("closed", async () => {
-			if (left) throw new LeftoverWork(["/w/x: ?? REPORT.md"]);
+			if (left)
+				throw new LeftoverWork([{ root: "/w/x", reason: "?? REPORT.md" }]);
 			return ["worktree を削除した"];
 		});
 		await tick();
@@ -770,7 +803,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 	});
 
 	it("a held cleanup's report is DevHub's, for the hold: 閉じる only closes it and it is raised again at once while work is left; 再試行 runs the cleanup again, discarding nothing; the work pushed, the worktrees read again withdraw it (over) and the next pass closes the task", async () => {
-		let left: readonly string[] = ["/w/x: ?? REPORT.md"];
+		let left: readonly Leftover[] = [{ root: "/w/x", reason: "?? REPORT.md" }];
 		const { run, task, report, finished } = setup(
 			"closed",
 			async (one) => {
@@ -944,8 +977,12 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			for (let wait = 0; wait < 500 && (hold()?.length ?? 0) === 0; wait += 1)
 				await new Promise((resolve) => setTimeout(resolve, 10));
 			expect(hold()).toEqual([
-				`${worktree}: ?? investigation.md`,
-				`${worktree}: push していないコミット 1 件（ブランチ fix。worktree を消してもブランチとコミットは残る）`,
+				{ root: worktree, reason: "?? investigation.md" },
+				{
+					root: worktree,
+					reason:
+						"push していないコミット 1 件（ブランチ fix。worktree を消してもブランチとコミットは残る）",
+				},
 			]);
 			expect(
 				run.service.troubles.all().filter((one) => troubleOpen(one)),
@@ -956,7 +993,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			await expect(
 				run.service.endings.cleanupTask(task.id, false),
 			).rejects.toThrow(/scratch\.log/u);
-			expect(hold()).toContain(`${worktree}: ?? scratch.log`);
+			expect(hold()).toContainEqual({
+				root: worktree,
+				reason: "?? scratch.log",
+			});
 			expect(existsSync(worktree)).toBe(true);
 			// --discard: the worktree gone, the branch and its commit kept.
 			await expect(
@@ -1180,8 +1220,12 @@ describe('done = "auto": DevHub closes the task by rule where the state says (do
 		]);
 		await pass("closed", "open");
 		expect(workflow()).toMatchObject({
-			status: "matched",
-			name: "閉じたが PR が開いている",
+			reading: {
+				kind: "matched",
+				state: {
+					name: "閉じたが PR が開いている",
+				},
+			},
 		});
 		expect(finished).toEqual([]);
 		expect(run.store.task(task.id)).toBeDefined();
@@ -1221,7 +1265,7 @@ describe('done = "auto": DevHub closes the task by rule where the state says (do
 			},
 		]);
 		await pass("closed", undefined);
-		expect(workflow()).toMatchObject({ status: "unread" });
+		expect(workflow()).toMatchObject({ reading: { kind: "notRead" } });
 		expect(finished).toEqual([]);
 		expect(run.store.task(task.id)).toBeDefined();
 	});

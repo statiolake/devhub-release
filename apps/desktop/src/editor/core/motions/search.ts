@@ -22,7 +22,7 @@
 import { vimError } from "../../../model/vimErrors";
 import type { MotionContext, MotionResult } from "../context";
 import { switchedOff } from "../actions/highlight";
-import { ignorecase, smartcase, wrapscan } from "../options/search";
+import { wrapscan } from "../options/search";
 import { defineMotion } from "../registry";
 import {
   checkedPattern,
@@ -33,7 +33,7 @@ import {
   type LastSearch,
   type Match,
   parseOffset,
-  searchMatchCase,
+  matchCaseFor,
   searchHistory,
   splitSearchOffset,
   takePattern,
@@ -82,11 +82,7 @@ function searchFrom(
   backwards: boolean,
 ): MotionResult | undefined {
   const { pattern, offset } = search;
-  const matchCase = searchMatchCase(
-    search,
-    ctx.option(ignorecase),
-    ctx.option(smartcase),
-  );
+  const matchCase = matchCaseFor(ctx, search);
   const wrap = ctx.option(wrapscan);
   const from = cursor.head;
   /** The match starting at the cursor or before it, when the offset lands past the cursor (`/foo/e` on `foo`). */

@@ -1,11 +1,11 @@
 /** What the Orchestrator's own sessions are started with, from `[orchestrator]`. */
 
 import type { OrchestratorConfig } from "./configTables/orchestrator.js";
-import { ORCHESTRATOR_LAUNCH_ID } from "./agentProfile.js";
+import { ORCHESTRATOR_LAUNCH_ID, programOf } from "./agentProfile.js";
 
 /**
  * What the orchestrator's sessions run: Claude Code — the command of the
- * first Claude profile (where the person's Claude is), else `claude` —
+ * first Claude profile (where the person's Claude is), else its kind's program —
  * with `--model` / `--effort` from `[orchestrator]` and its `env`, in
  * DevHub's conversation view. Nothing else of a profile is needed: what
  * `[orchestrator]` leaves out is filled in from `[agents.claude]` at the
@@ -31,7 +31,9 @@ export function orchestratorLaunchProfile(
     id: ORCHESTRATOR_LAUNCH_ID,
     display_name: "Orchestrator",
     kind: "claude",
-    command: profiles.find((one) => one.kind === "claude")?.command ?? "claude",
+    command:
+      profiles.find((one) => one.kind === "claude")?.command ??
+      programOf("claude"),
     args: [
       ...(config.model === undefined ? [] : ["--model", config.model]),
       ...(config.effort === undefined ? [] : ["--effort", config.effort]),

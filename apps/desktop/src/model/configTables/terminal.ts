@@ -1,12 +1,7 @@
 import { DEFAULT_TERMINAL_GRANTS, TERMINAL_GRANTS } from "../grants.js";
 import { agentAccess } from "./agentAccess.js";
 import { PROGRAM, programRefusal } from "./runtimes.js";
-import {
-  setting,
-  unreadableValueWords,
-  type ConfigTable,
-  type TableValues,
-} from "./declare.js";
+import { setting, type ConfigTable, type TableValues } from "./declare.js";
 
 /** `[terminal]`: DevHub's own terminals. */
 export const TERMINAL = {
@@ -62,8 +57,7 @@ export const TERMINAL = {
       {
         default: false,
         refused: "invalid_mac_option_is_meta",
-        means:
-          'ターミナルでの macOS の Option: false は配列どおりの文字を入力し、true は ESC+キーを送り、"left" は左の Option だけ。',
+        means: "ターミナルでの macOS の Option キー。Meta は ESC+キーを送る。",
         example: "left",
         row: {
           label: "Option キー",
@@ -88,7 +82,7 @@ export const TERMINAL = {
       {
         default: 10_000,
         means:
-          "ターミナルが、画面の上に残す行数（さかのぼって読める長さ）。開いているターミナルにもすぐ効き、減らすと古い行から消える。",
+          "ターミナルが画面の上に残す行数（さかのぼって読める長さ）。開いているターミナルにもすぐ効く。",
         example: 30_000,
         row: {
           label: "さかのぼれる行数",
@@ -108,7 +102,7 @@ export const TERMINAL = {
       { type: "boolean" },
       {
         default: true,
-        means: `SSH ホストのプログラムがこのマシンのクリップボードを読める（docs/clipboard.md）。${unreadableValueWords("false", "読ませない")}`,
+        means: "docs/clipboard.md を参照。",
         example: false,
         permission: {
           closed: () => false,
@@ -116,7 +110,7 @@ export const TERMINAL = {
         },
         row: {
           label: "ホストからのペースト",
-          help: "オン: ホスト上のあなたのプログラムがこのマシンのクリップボードを読める。",
+          help: "SSH ホスト上のあなたのプログラムが、このマシンのクリップボードを読める。",
         },
       },
     ),

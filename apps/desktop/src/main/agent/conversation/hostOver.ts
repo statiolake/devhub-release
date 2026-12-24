@@ -20,7 +20,7 @@
  */
 
 import { programSaid } from "../../../model/programSaid.js";
-import { OVER_LINE } from "./hostScript.js";
+import { devhubLine, lineTypeOf } from "./devhubLines.js";
 
 /** How a host that is no longer running ended. */
 export type HostEnding =
@@ -50,14 +50,11 @@ const LAST_WORDS = 1_000;
 /** The journal's line for a host that ended so. */
 export function overMark(ending: HostEnding): string {
 	const { stderrTail, ...how } = ending;
-	const line = JSON.stringify({
+	return devhubLine({
 		type: "devhub_over",
 		...how,
 		said: stderrTail.trim().slice(-LAST_WORDS),
 	});
-	if (!line.startsWith(OVER_LINE))
-		throw new Error(`the line of a host that is over begins ${line}`);
-	return line;
 }
 
 /**
@@ -65,7 +62,7 @@ export function overMark(ending: HostEnding): string {
  * says no more than that the host is over.
  */
 export function overOf(line: string): HostEnding | undefined {
-	if (!line.startsWith(OVER_LINE)) return undefined;
+	if (lineTypeOf("gone", line) !== "devhub_over") return undefined;
 	let value: {
 		readonly kind: HostEnding["kind"];
 		readonly code?: number;

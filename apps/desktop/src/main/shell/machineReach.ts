@@ -5,6 +5,7 @@
  * alone to say (`Runtime.silence`): here is only when that is told.
  */
 
+import { RETRY_LABEL } from "../../model/noticeWords.js";
 import {
 	type MachineId,
 	machineIdOf,
@@ -249,7 +250,7 @@ export class MachineReach {
 			await runtime.reach();
 			return true;
 		} catch (failure: unknown) {
-			this.#pressFailed(machine, failure, "再試行");
+			this.#pressFailed(machine, failure, RETRY_LABEL);
 			return false;
 		}
 	}

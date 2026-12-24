@@ -105,15 +105,6 @@ export class EventDispatcher {
 		return this.delivery.now();
 	}
 
-	/** Off: nothing goes but the person's acts and a pinned task's lines. */
-	get paused(): boolean {
-		return this.#mode === "off";
-	}
-
-	get mode(): OrchestratorMode {
-		return this.#mode;
-	}
-
 	/**
 	 * The mode `event` goes in: a pinned task's goes as in full whatever the
 	 * mode is (`docs/orchestrator.md`, "Pinned tasks"); the rest in the mode.

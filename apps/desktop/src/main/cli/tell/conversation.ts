@@ -3,6 +3,8 @@
  * over the one the window draws.
  */
 
+import type { Agent } from "../../../model/agent.js";
+import type { TellPorts } from "./ports.js";
 import { requestId } from "../../../model/conversation.js";
 import type { ConversationHandle } from "../../agent/conversation/handle.js";
 import type {
@@ -22,6 +24,22 @@ import type {
 	GoalControls,
 	GoalRequest,
 } from "../../../model/goal.js";
+
+/**
+ * `agent`'s conversation, for what goes without one: undefined for a
+ * terminal's, and for one that cannot be read now.
+ */
+export async function readableConversation(
+	ports: Pick<TellPorts, "conversation">,
+	agent: Agent,
+): Promise<TellConversation | undefined> {
+	if (agent.presentation !== "gui") return undefined;
+	try {
+		return await ports.conversation(agent.id);
+	} catch {
+		return undefined;
+	}
+}
 
 /** One GUI Agent's conversation, as far as a command line reaches into it. */
 export interface TellConversation {

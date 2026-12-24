@@ -120,7 +120,7 @@ describe("a line of which one form only reads", () => {
 					await answered(commandOf("orchestrator mode off"), caller),
 					name,
 				).toMatch(
-					/「orchestrator mode を実行できるのはマスターだけです|番 \(fork-9\)は終わっています/u,
+					/「orchestrator mode を実行できるのはマスターだけです|番は終わっています/u,
 				);
 		expect(VERB_CARDS["orchestrator-mode"].by).toEqual(["person"]);
 	});

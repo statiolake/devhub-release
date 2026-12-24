@@ -20,15 +20,15 @@
  * - **The work records**: an item's agents join the task linking that
  *   item (else a new task, linked to it, titled with its ref); an agent's
  *   (`issue=pending` work) join the task it is bound to, else a new one.
- * - **The memos** are not read (tasks have none any more).
- * - **The priorities** (`orchestrator-priorities.json`) are not read: the
- *   file is moved aside with the rest (`main/orchestrator/taskStore.ts`).
+ * - **The memos** and **the priorities** are not read (tasks have no memo,
+ *   and a priority of their own): their files are moved aside with the rest,
+ *   each said (`RETIRED_FILES`).
  *
  * An agent ends up bound to one open task at most: the newest of those it
  * was about. Done tasks keep theirs, as the work's history.
  *
- * Lenient where the files were: an entry that does not read is left out,
- * never the whole file. Pure: the files' JSON in, the new file out.
+ * Lenient where the files were: an entry that does not read is left out and
+ * said (`LeftOut`), never the whole file. Pure: the files' JSON in, the new file out.
  */
 
 import { type SetAside } from "../unnumbered.js";
@@ -42,9 +42,15 @@ import {
 } from "../../ids.js";
 import { escalationId, isNumbered, taskId } from "../../orchestrationIds.js";
 import { basename, join } from "node:path";
-import { checkLinks, checkOptions, isRecord } from "../../escalationChecks.js";
+import {
+  checkLinks,
+  checkOptions,
+  isRecord,
+  TITLE_LIMIT,
+} from "../../escalationChecks.js";
 import type { Escalation } from "../../escalations.js";
-import type { TaskAgent } from "../../taskAgents.js";
+import { TASK_AGENTS_MAX, type TaskAgent } from "../../taskAgents.js";
+import { REQUEST_LIMIT } from "../../tasks.js";
 import { failureText } from "../../failure.js";
 import { EMPTY_TASKS, type TasksFile } from "../../tasksFile.js";
 import { nextNumber } from "../current/file.js";
@@ -56,11 +62,17 @@ export interface OldFiles {
   readonly escalations?: unknown;
   /** `orchestrator-work.json`, version 1. */
   readonly work?: unknown;
-  /** `orchestrator-memos.json`, version 1 or 2. */
-  readonly memos?: unknown;
   /** `orchestrator-requests.json`, version 1. */
   readonly requests?: unknown;
 }
+
+/** A record of an old file no task or escalation was made of. */
+interface LeftOut extends SetAside {
+  readonly of: keyof OldFiles;
+}
+
+/** What a question nobody answered before the thread went on is withdrawn with. */
+const UNANSWERED = "移行: 回答なしで先に進んだ質問";
 
 interface OldEntry {
   readonly role: string;
@@ -175,8 +187,8 @@ export function migrateOldFiles(
   now: number,
 ): {
   readonly file: TasksFile;
-  /** The escalations no number names, set aside each by itself. */
-  readonly left: readonly SetAside[];
+  /** Each record that became nothing, set aside by itself. */
+  readonly left: readonly LeftOut[];
   /** A line for the log per thing converted or dropped (`migrateTasksV1`). */
   readonly said: readonly string[];
 } {
@@ -191,8 +203,16 @@ export function migrateOldFiles(
   let nextEscalation = isRecord(old.escalations)
     ? nextNumber(old.escalations["next"], 0)
     : 1;
-  /** The escalations no number names (`badNumber`). */
-  const left: SetAside[] = [];
+  const left: LeftOut[] = [];
+  const leave = (
+    of: keyof OldFiles,
+    value: unknown,
+    noun: string,
+    why: string,
+  ) => {
+    const id = isRecord(value) ? value["id"] : undefined;
+    left.push({ of, ...setAsideAs(value, noun, id, why) });
+  };
   // What the work records say of each agent: its name, sessions, folder.
   const recorded = new Map<string, TaskAgent>();
   const records = isRecord(old.work) ? list(old.work["work"]) : [];
@@ -214,14 +234,23 @@ export function migrateOldFiles(
   const earlier: Omit<V1Escalation, "id">[] = [];
   // 1. The escalations: a task each, under the same number.
   for (const value of oldEscalations) {
-    if (!isRecord(value)) continue;
+    const leaveIt = (why: string) => {
+      leave("escalations", value, "エスカレーション", why);
+    };
+    if (!isRecord(value)) {
+      leaveIt("it is no record");
+      continue;
+    }
     const id = value["id"];
     const title = str(value["title"])?.trim();
     const entries = oldEntries(value["entries"]);
-    if (!title || entries.length === 0) continue;
+    if (!title || entries.length === 0) {
+      leaveIt(title ? "it has no entry that reads" : "it has no title");
+      continue;
+    }
     const bad = badNumber(id, tasks);
     if (bad !== undefined || !isNumbered(id)) {
-      left.push(setAsideAs(value, "エスカレーション", id, String(bad)));
+      leaveIt(String(bad));
       continue;
     }
     const createdAt = num(value["createdAt"]) ?? entries[0]!.at;
@@ -243,10 +272,10 @@ export function migrateOldFiles(
       .map((agentId) => agentEntry(agentId, createdAt));
     tasks.set(id, {
       id: taskId(id),
-      title: title.slice(0, 200),
+      title: title.slice(0, TITLE_LIMIT),
       status: state === "waiting" ? "waiting" : "in_progress",
       ...(state === "waiting" && last.markdown.trim() !== ""
-        ? { waitNote: last.markdown.trim().slice(0, 500) }
+        ? { waitNote: last.markdown.trim() }
         : {}),
       ...(state === "waiting" && last.dueAt !== undefined
         ? { checkAt: last.dueAt }
@@ -289,7 +318,7 @@ export function migrateOldFiles(
       const chosen = choices?.find((pick) => pick === reply?.markdown.trim());
       earlier.push({
         taskId: taskId(id),
-        title: title.slice(0, 200),
+        title: title.slice(0, TITLE_LIMIT),
         question: {
           markdown: one.markdown,
           at: one.at,
@@ -311,7 +340,7 @@ export function migrateOldFiles(
           : {
               withdrawn: {
                 at: entries[next]!.at,
-                note: "移行: 回答なしで先に進んだ質問",
+                note: UNANSWERED,
               },
             }),
       });
@@ -319,7 +348,7 @@ export function migrateOldFiles(
     escalations.push({
       id: escalationId(id),
       taskId: taskId(id),
-      title: title.slice(0, 200),
+      title: title.slice(0, TITLE_LIMIT),
       question: {
         markdown: question.markdown.trim() === "" ? title : question.markdown,
         at: question.at,
@@ -345,7 +374,7 @@ export function migrateOldFiles(
                   closed === undefined
                     ? (entries.slice(asked + 1)[0]?.at ?? updatedAt)
                     : (num(closed["at"]) ?? updatedAt),
-                note: "移行: 回答なしで先に進んだ質問",
+                note: UNANSWERED,
               },
             }),
     });
@@ -363,24 +392,26 @@ export function migrateOldFiles(
   };
 
   // 2. The person's requests.
-  const requestTask = new Map<number, number>();
   const requests = isRecord(old.requests) ? list(old.requests["requests"]) : [];
   for (const value of requests) {
-    if (!isRecord(value)) continue;
-    const id = num(value["id"]);
-    const text = str(value["text"])?.trim();
-    const at = num(value["at"]);
-    if (id === undefined || !text || at === undefined) continue;
+    const request = isRecord(value) ? value : {};
+    const text = str(request["text"])?.trim();
+    const at = num(request["at"]);
+    if (!isRecord(value) || !text || at === undefined) {
+      leave("requests", value, "依頼", "it has no words or no time");
+      continue;
+    }
     const filed = isRecord(value["filed"]) ? value["filed"] : undefined;
     const sentAt = num(value["sentAt"]);
-    const firstLine = text.split("\n")[0]!.trim().slice(0, 200) || "依頼";
-    const task = made({
+    const firstLine =
+      text.split("\n")[0]!.trim().slice(0, TITLE_LIMIT) || "依頼";
+    made({
       title: firstLine,
       status: "waiting",
       links: [],
       agents: [],
       request: {
-        text: text.slice(0, 20_000),
+        text: text.slice(0, REQUEST_LIMIT),
         at,
         // One still held (sent while off) goes once an orchestrator is on.
         ...(value["state"] === "held" ? {} : { sentAt: sentAt ?? at }),
@@ -396,7 +427,6 @@ export function migrateOldFiles(
           }
         : {}),
     });
-    requestTask.set(id, task.id);
   }
 
   const openFirst = (all: V1Task[]) =>
@@ -427,19 +457,32 @@ export function migrateOldFiles(
       ...agents.filter(
         (agent) => !task.agents.some((one) => one.agentId === agent.agentId),
       ),
-    ].slice(-8),
+    ].slice(-TASK_AGENTS_MAX),
   });
 
   // 3. The work records.
   for (const record of records) {
-    if (!isRecord(record)) continue;
-    const subject = str(record["subject"]);
-    if (subject === undefined) continue;
-    const agents = list(record["agents"]).flatMap((one) => {
+    const work = isRecord(record) ? record : {};
+    const subject = str(work["subject"]) ?? "";
+    const agents = list(work["agents"]).flatMap((one) => {
       const agent = workAgent(one);
       return agent === undefined ? [] : [agent];
     });
-    if (agents.length === 0) continue;
+    if (
+      !isRecord(record) ||
+      !/^(item|agent) /u.test(subject) ||
+      agents.length === 0
+    ) {
+      leave(
+        "work",
+        record,
+        subject === "" ? "作業の記録" : `作業の記録「${subject}」`,
+        agents.length === 0
+          ? "it has no agent that reads"
+          : "what it is about does not read",
+      );
+      continue;
+    }
     const seen = Math.max(...agents.map((one) => one.seenAt ?? one.boundAt));
     const live = agents.some((one) => one.stoppedAt === undefined);
     if (subject.startsWith("item ")) {
@@ -469,7 +512,6 @@ export function migrateOldFiles(
       });
       continue;
     }
-    if (!subject.startsWith("agent ")) continue;
     const there = agents
       .map((agent) => taskBinding(agent.agentId))
       .find(Boolean);
@@ -523,15 +565,15 @@ export function migrateOldFiles(
 export const OLD_FILES: Readonly<Record<keyof OldFiles, string>> = {
   escalations: "escalations.json",
   work: "orchestrator-work.json",
-  memos: "orchestrator-memos.json",
   requests: "orchestrator-requests.json",
 };
 
 /**
- * `agent keep`'s file and the priorities': nothing reads them now; moved
- * aside with the rest, each said.
+ * `agent keep`'s file, the memos' and the priorities': nothing reads them
+ * now; moved aside with the rest, each said.
  */
 const RETIRED_FILES = [
+  "orchestrator-memos.json",
   "orchestrator-kept.json",
   "orchestrator-priorities.json",
 ];
@@ -561,13 +603,13 @@ export function convertOldFiles(
       readonly file: TasksFile;
       /** What could not be read, for the person. */
       readonly unread?: readonly string[];
-      /** What was read, but for these records, as the person is told them. */
-      readonly setAside?: {
+      /** The files read but for these records, as the person is told them. */
+      readonly setAside: readonly {
         readonly path: string;
         /** Where it was moved. */
         readonly copy: string;
         readonly records: readonly string[];
-      };
+      }[];
       /** A line for the log per thing converted or dropped. */
       readonly said: readonly string[];
     }
@@ -599,7 +641,6 @@ export function convertOldFiles(
       };
     }
   })();
-  const damaged = join(folder, OLD_FILES.escalations);
   write(file);
   const retired = RETIRED_FILES.map((name) => join(folder, name)).filter((at) =>
     io.exists(at),
@@ -608,6 +649,7 @@ export function convertOldFiles(
     [...found, ...retired].map((at) => [at, io.setAside(at, "migrated")]),
   );
   const copyOf = (at: string) => copies.get(at) ?? at;
+  const pathOf = (one: LeftOut) => join(folder, OLD_FILES[one.of]);
   const open = file.tasks.filter((one) => one.done === undefined).length;
   return {
     file,
@@ -616,22 +658,24 @@ export function convertOldFiles(
       : {
           unread,
         }),
-    ...(left.length === 0
-      ? {}
-      : {
-          setAside: {
-            path: damaged,
-            copy: copyOf(damaged),
-            records: left.map(({ shown }) => shown),
-          },
-        }),
+    setAside: found
+      .map((path) => ({
+        path,
+        copy: copyOf(path),
+        records: left
+          .filter((one) => pathOf(one) === path)
+          .map(({ shown }) => shown),
+      }))
+      .filter(({ records }) => records.length > 0),
     said: [
-      `the orchestrator's escalations, work records, memos and requests were converted to ${String(file.tasks.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
+      `the orchestrator's escalations, work records and requests were converted to ${String(file.tasks.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
       ...retired.map(
         (at) =>
           `${at} was not read (nothing reads it now) and was moved aside as ${copyOf(at)}.`,
       ),
-      ...left.map(({ why }) => `${why}; it is whole in ${copyOf(damaged)}.`),
+      ...left.map(
+        (one) => `${one.why}; it is whole in ${copyOf(pathOf(one))}.`,
+      ),
       ...said,
     ],
   };

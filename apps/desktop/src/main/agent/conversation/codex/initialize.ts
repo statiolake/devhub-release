@@ -12,3 +12,6 @@ export const codexInitialize = (clientVersion: string, profiles = false) =>
 		clientInfo: devhubClient(clientVersion),
 		capabilities: { experimentalApi: profiles, requestAttestation: false },
 	}) satisfies InitializeParams;
+
+/** What DevHub says once `initialize` is answered: from here the server takes requests. */
+export const INITIALIZED = { method: "initialized" } as const;

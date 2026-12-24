@@ -8,7 +8,7 @@
 import { wordsDue } from "../../model/taskMoment.js";
 import { judge } from "../../model/loop.js";
 import { conditionSaid } from "../../model/condition.js";
-import type { TroubleId } from "../../model/orchestrationIds.js";
+import { taskMark, type TroubleId } from "../../model/orchestrationIds.js";
 import { escalationRef } from "../../model/raised.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 import { agentStopped } from "../../model/memberState.js";
@@ -152,7 +152,7 @@ export class ShownEscalations {
 			store.withdraw(one.id, CONDITION_GONE_NOTE, now);
 			closed = true;
 			this.ports.host.log(
-				`[level] ${escalationRef(one.id)} (%${String(one.taskId)}, ${one.kind}) withdrawn: ${one.condition === undefined ? `the event it mutes (${one.suppress?.event ?? "?"}) stands no more` : `${conditionSaid(one.condition)} reads false`}`,
+				`[level] ${escalationRef(one.id)} (${taskMark(one.taskId)}, ${one.kind}) withdrawn: ${one.condition === undefined ? `the event it mutes (${one.suppress?.event ?? "?"}) stands no more` : `${conditionSaid(one.condition)} reads false`}`,
 			);
 		}
 		for (const one of store.troubles()) {
@@ -229,7 +229,7 @@ export class ShownEscalations {
 				this.ports.heads.shownHeads(task),
 			);
 			this.ports.host.log(
-				`[escalation] ${isHeld(one) ? "held" : "draft"} ${escalationRef(one.id)} (%${String(task.id)}, ${one.kind}) shown: ${escalationState(shown) === "screening" ? "to the leader's screening" : "on the board"}`,
+				`[escalation] ${isHeld(one) ? "held" : "draft"} ${escalationRef(one.id)} (${taskMark(task.id)}, ${one.kind}) shown: ${escalationState(shown) === "screening" ? "to the leader's screening" : "on the board"}`,
 			);
 		}
 	}

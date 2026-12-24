@@ -73,13 +73,23 @@ interface StoredList {
 }
 
 /** What a buffer of the Editor is (`BufferEntry.kind`, `editor/session/model.ts`). */
-export type BufferKind =
-  | "file"
-  | "untitled"
-  | "list"
-  | "preview"
-  | "lspTrace"
-  | "files";
+export type BufferKind = (typeof BUFFER_KINDS)[number];
+
+const BUFFER_KINDS = [
+  "file",
+  "untitled",
+  "list",
+  "preview",
+  "lspTrace",
+  "files",
+] as const;
+
+/** A buffer whose text is the person's: a list's is the session's own, and the preview, the LSP trace and the file tree have none. */
+export type WrittenKind = Extract<BufferKind, "file" | "untitled">;
+
+export function isWrittenKind(kind: BufferKind): kind is WrittenKind {
+  return kind === "file" || kind === "untitled";
+}
 
 export interface StoredBuffer {
   readonly number: number;
@@ -193,17 +203,8 @@ export function readStored(raw: string | undefined): StoredSession | undefined {
   const buffers = new Map<number, StoredBuffer>();
   for (const b of Array.isArray(parsed.buffers) ? parsed.buffers : []) {
     if (!isObject(b) || !isNumber(b.number) || buffers.has(b.number)) continue;
-    const kind = b.kind;
-    if (
-      kind !== "file" &&
-      kind !== "untitled" &&
-      kind !== "list" &&
-      kind !== "preview" &&
-      kind !== "lspTrace" &&
-      kind !== "files"
-    ) {
-      continue;
-    }
+    const kind = BUFFER_KINDS.find((one) => one === b.kind);
+    if (kind === undefined) continue;
     const list = kind === "list" ? asList(b.list) : undefined;
     if (kind === "list" && list === undefined) continue;
     const file = fileOfStored(b);

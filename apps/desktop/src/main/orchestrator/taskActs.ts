@@ -1,7 +1,7 @@
 import { type TaskStates } from "./taskStates.js";
 import { actStands } from "../../model/taskMoment.js";
 import type { Agent } from "../../model/agent.js";
-import { type TaskId } from "../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../model/orchestrationIds.js";
 import type { Task } from "../../model/tasks.js";
 import { NetworkWatch } from "./networkWatch.js";
 import {
@@ -82,7 +82,7 @@ export class TaskActs {
 		store.setFailures(id, () => failedActs);
 		const one = failedAct(failedActs, act)!;
 		this.ports.host.log(
-			`[retry] %${String(id)}: ${act} failed (${counted ? `${String(one.tries)} in a row` : "the network away or just back: not counted"}), tried again at ${new Date(one.next).toISOString()}: ${reason.message.replaceAll("\n", "; ")}`,
+			`[retry] ${taskMark(id)}: ${act} failed (${counted ? `${String(one.tries)} in a row` : "the network away or just back: not counted"}), tried again at ${new Date(one.next).toISOString()}: ${reason.message.replaceAll("\n", "; ")}`,
 		);
 		this.ports.schedule(now);
 		// The person is needed from now on: a pass right after this says so.
@@ -111,6 +111,14 @@ export class TaskActs {
 		);
 	}
 
+	/** When each act that failed is tried next (`DuePart`). */
+	moments(): readonly number[] {
+		return this.ports.store
+			.tasks()
+			.filter((task) => task.done === undefined)
+			.flatMap((task) => (task.failedActs ?? []).map((one) => one.next));
+	}
+
 	/** Act `act` for task `id` worked: its failure is over, and the report on it closes (`ShownEscalations.closeGone`). */
 	actWorked(id: TaskId, act: TaskAct): void {
 		this.endFailures(id, (one) => one.act === act, "worked");
@@ -127,7 +135,7 @@ export class TaskActs {
 		if (gone.length === 0) return;
 		store.setFailures(id, (failed) => withoutFailures(failed, over));
 		this.ports.host.log(
-			`[retry] %${String(id)}: ${gone.map((one) => one.act).join(", ")}: ${how}`,
+			`[retry] ${taskMark(id)}: ${gone.map((one) => one.act).join(", ")}: ${how}`,
 		);
 	}
 

@@ -331,9 +331,9 @@ export function displayKeys(
     (whole, mods: string | undefined, key: string | undefined) => {
       if (mods === undefined || key === undefined)
         return PC_KEY[whole] ?? whole;
-      const names = (["⌃", "⌥", "⇧", "⌘"] as const)
-        .filter((m) => mods.includes(m))
-        .map((m) => PC_MODIFIER[m]);
+      const names = ORDER.filter((m) => mods.includes(m)).map(
+        (m) => PC_MODIFIER[m],
+      );
       return [...names, PC_KEY[key] ?? key].join("+");
     },
   );

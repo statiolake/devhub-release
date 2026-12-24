@@ -10,21 +10,27 @@
  * same as from the window.
  */
 
+import {
+	taskMark,
+	taskTag,
+	type TaskId,
+} from "../../model/orchestrationIds.js";
+import { systemTimer } from "../orchestrator/heldTimers.js";
+import { workspaceAt } from "../../model/location.js";
 import type { MachineId } from "../../model/machineId.js";
 import { leftOpen, type AnsweredCloses } from "./answeredCloses.js";
-import type { TaskId } from "../../model/orchestrationIds.js";
 import type { Notices } from "./notices.js";
-import type { OrchestratorBoardWire } from "../../ipc/orchestratorBoard.js";
 import type { RepositoryStatusWire } from "../../ipc/repositoryStatus.js";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { agentId as parseAgentId, type WorkspaceId } from "../../model/ids.js";
+import type { Agent } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
 import { agentAtTurn } from "../../model/agentStatus.js";
 import { beingClosed, isClosing } from "../../model/close.js";
 import { countedWords, LOOSE_COMMITS } from "../../model/closeInspection.js";
 import { closingDeletesWorktree } from "../../model/worktrees.js";
 import { requestedLocation, whereRequested } from "../../model/intents.js";
-import { orchestratorItems } from "../../model/orchestratorLanes.js";
+import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
+import { drawnStatus } from "../../model/drawnAgent.js";
 import { AutoCloser, type DoneWorkspace } from "../orchestrator/autoClose.js";
 import { UnheldCloser, unheldWorkspaces } from "./unheldWorkspaces.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -39,8 +45,17 @@ import {
 } from "./taskWorktrees.js";
 import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
 import type { TaskStore } from "../orchestrator/taskStore.js";
-import { ranIn } from "../../model/taskAgents.js";
-import type { Task, TaskWorktree } from "../../model/tasks.js";
+import {
+	placeOfTask,
+	placesOfTask,
+	type PlacesNow,
+} from "../../model/worktreesOfTask.js";
+import {
+	leftoverLine,
+	type Leftover,
+	type Task,
+	type TaskWorktree,
+} from "../../model/tasks.js";
 import { runtimeById, runtimeFor } from "../runtime/registry.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { RemovedWorktreeRecord } from "../../model/removedWorktrees.js";
@@ -54,7 +69,6 @@ import {
 } from "./worktreeFolder.js";
 import { deletionConfirm } from "./taskDeletion.js";
 import { Refusal } from "../../model/refusal.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
 
 /** The sweep's closes of one moment are one notice: how long it waits for the rest. */
 const KEPT_SAID_AFTER_MS = 2_000;
@@ -62,10 +76,6 @@ const KEPT_SAID_AFTER_MS = 2_000;
 export interface FinishedWorkPorts {
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
-	/** What the pages draw, as it is when asked. */
-	readonly snapshot: () => AppSnapshotWire;
-	/** The board last published; none before the first. */
-	readonly board: () => OrchestratorBoardWire | undefined;
 	/** The repositories as the last poll read them. */
 	readonly repositories: () => RepositoryStatusWire;
 	readonly orchestrator: () => OrchestratorService | undefined;
@@ -155,10 +165,7 @@ export class FinishedWork {
 			this.#ports
 				.orchestrator()
 				?.modes.noteLine(String(event["type"]), line, event),
-		setTimer: (ms, run) => {
-			const timer = setTimeout(run, ms);
-			return { cancel: () => clearTimeout(timer) };
-		},
+		setTimer: systemTimer,
 	});
 
 	/**
@@ -167,8 +174,7 @@ export class FinishedWork {
 	 * orchestrator's is the done sweep's (`autoCloser`), closed its way: one
 	 * closer for each Workspace. What of the person's stands in it is waited
 	 * for (`personsStands`), as the done sweep does. One prepared for a start that waits is held
-	 * by that start: the board says so (`startsIn`), and by it neither is it
-	 * a done one (`laneOf`).
+	 * by that start, and is no done one either (`DoneWork`).
 	 */
 	private readonly unheldCloser = new UnheldCloser({
 		unheld: () => {
@@ -180,14 +186,16 @@ export class FinishedWork {
 					.filter((one) => isClosing(one) || one.state.kind === "under_way")
 					.map((one) => one.id),
 			);
-			const startsIn = this.#ports.board()?.startsIn ?? {};
-			return unheldWorkspaces(this.#ports.snapshot()).filter(
-				(workspace) =>
-					!done.has(workspace.id) &&
-					!busy.has(workspace.id) &&
-					!this.personsStands(workspace.id) &&
-					startsIn[workspace.id] === undefined,
-			);
+			const starting = this.#ports.orchestrator()?.doneWork.heldForStart();
+			return unheldWorkspaces(this.places())
+				.filter(
+					({ id }) =>
+						!done.has(id) &&
+						!busy.has(id) &&
+						!this.personsStands(id) &&
+						starting?.has(id) !== true,
+				)
+				.map(({ id }) => ({ id, label: model.workspaceLabel(id) }));
 		},
 		close: async (workspace) => {
 			// Its folder stays: nobody asked for a worktree to go.
@@ -213,10 +221,7 @@ export class FinishedWork {
 					new Refusal(failed.message, failed.shown),
 				);
 		},
-		setTimer: (ms, run) => {
-			const timer = setTimeout(run, ms);
-			return { cancel: () => clearTimeout(timer) };
-		},
+		setTimer: systemTimer,
 	});
 
 	/**
@@ -260,12 +265,12 @@ export class FinishedWork {
 			this.#ports.notices.report({
 				level: "info",
 				summary:
-					"オーケストレーターの作業が終わったワークスペースを閉じました。フォルダは残しています。",
+					"Orchestrator の作業が終わったワークスペースを閉じました。フォルダは残しています。",
 				detail: [
 					...kept.map((one) => one.path),
 					...(kept.some((one) => one.worktree)
 						? [
-								"オーケストレーターの作業のために作ったものと確かめられないワークツリーは、削除しません。不要なら、開いてから閉じると削除できます。",
+								"Orchestrator の作業のために作ったものと確かめられないワークツリーは、削除しません。不要なら、開いてから閉じると削除できます。",
 							]
 						: []),
 				].join("\n"),
@@ -322,7 +327,13 @@ export class FinishedWork {
 		readonly keepWorktrees?: true;
 	}): Promise<readonly string[]> {
 		const task = this.taskAgents(work.id);
-		const { live, worktrees: open, kept } = await this.taskWorktrees(task);
+		const {
+			live,
+			worktrees: open,
+			kept,
+		} = await this.taskWorktrees(task, {
+			closed: false,
+		});
 		// The person's 「タスクを削除」: every agent of it stopped, its
 		// worktrees neither read nor removed. Their Workspaces leave the
 		// orchestrator's side, and so close by themselves as ones nothing
@@ -337,20 +348,23 @@ export class FinishedWork {
 				steps.push(`エージェント ${agent.id} を止めた`);
 			}
 			const staying = [
-				...[...open].map(([id, { workspace }]) => ({
-					id,
-					said: `worktree ${workspace.root} は残した`,
+				...open.map(({ workspace, root }) => ({
+					workspace,
+					said: `worktree ${root} は残した`,
 				})),
-				...[...kept]
-					.filter(([, one]) => one.failure !== undefined)
-					.map(([id, { root, reason }]) => ({
-						id,
+				...kept
+					.filter((one) => one.failure !== undefined)
+					.map(({ workspace, root, reason }) => ({
+						workspace,
 						said: `ワークスペース ${root} は残した（${reason}）`,
 					})),
 			];
-			for (const { id, said } of staying) {
-				if (this.#ports.model().workspace(id) !== undefined)
-					this.#ports.releaseWorkspace(id);
+			for (const { workspace, said } of staying) {
+				if (
+					workspace !== undefined &&
+					this.#ports.model().workspace(workspace.id) !== undefined
+				)
+					this.#ports.releaseWorkspace(workspace.id);
 				steps.push(said);
 			}
 			if (staying.length > 0) await this.#ports.saveModel();
@@ -365,15 +379,17 @@ export class FinishedWork {
 			work.discard === true,
 		);
 		const leftovers = [...read].flatMap(([root, one]) => [
-			...one.lines,
+			...one.left,
 			// Only those the person was told of come this far.
 			...(one.loose > 0
-				? [`${root}: ${countedWords(LOOSE_COMMITS, one.loose)}`]
+				? [{ root, reason: countedWords(LOOSE_COMMITS, one.loose) }]
 				: []),
 		]);
 		const steps: string[] = [];
 		if (leftovers.length > 0)
-			steps.push(`残っていた作業を捨てる: ${leftovers.join("; ")}`);
+			steps.push(
+				`残っていた作業を捨てる: ${leftovers.map(leftoverLine).join("; ")}`,
+			);
 		// 2. Its agents elsewhere stopped (those in its worktrees go with them).
 		const inside = new Set(going.map((one) => one.workspace?.id));
 		for (const { agent, workspace } of live) {
@@ -426,7 +442,10 @@ export class FinishedWork {
 		}
 		// 4. What it left: said, never passed over.
 		const gone = new Set(going.map((one) => one.root));
-		for (const { root, reason } of [...kept.values(), ...held])
+		const stayed = new Map(
+			[...kept, ...held].map(({ root, reason }) => [root, reason]),
+		);
+		for (const [root, reason] of stayed)
 			if (!gone.has(root))
 				steps.push(`ワークスペース ${root} は残した（${reason}）`);
 		return steps;
@@ -449,56 +468,37 @@ export class FinishedWork {
 		machine: MachineId,
 		folder: string,
 	): Workspace | undefined {
-		return this.#ports
-			.model()
-			.workspaces.find((one) => one.root === folder && one.machine === machine);
+		return workspaceAt(this.#ports.model().workspaces, machine, folder);
 	}
 
-	/** The other open task one of whose agents ran in `folder` of `machine`. */
-	private otherTaskIn(
-		id: number,
-		machine: MachineId,
-		folder: string,
-	): Task | undefined {
-		return this.#ports
-			.tasks()
-			.tasks()
-			.find(
-				(one) =>
-					one.id !== id &&
-					one.done === undefined &&
-					one.agents.some((agent) => ranIn(agent, machine, folder)),
-			);
+	/** What says whose a folder is (`worktreesOfTask.ts`), as it is now. */
+	private placesNow(): PlacesNow {
+		const model = this.#ports.model();
+		return {
+			tasks: this.#ports.tasks().tasks(),
+			openOn: ({ machine, root }) => this.workspaceOnFolder(machine, root),
+			own: model,
+		};
 	}
 
 	/**
 	 * Of the worktrees task `task`'s cleanup is to remove, those it removes
 	 * now, each with the Workspace open on it (none: it closed since), and
-	 * those someone else came to use since it was decided, with who.
+	 * those that came to be another's since it was decided, with whose.
 	 */
 	private worktreesGoing(
 		task: Pick<Task, "id" | "agents">,
 		worktrees: readonly TaskWorktree[],
 	) {
-		const ours = new Set(task.agents.map((one) => one.agentId));
+		const now = this.placesNow();
 		const going: (TaskWorktree & {
 			readonly workspace: Workspace | undefined;
 		})[] = [];
 		const held: { readonly root: string; readonly reason: string }[] = [];
 		for (const one of worktrees) {
-			const workspace = this.workspaceOnFolder(one.machine, one.root);
-			const other =
-				workspace === undefined
-					? this.otherTaskIn(task.id, one.machine, one.root)
-					: undefined;
-			if (workspace?.agents.some((agent) => !ours.has(agent.id)) === true)
-				held.push({ root: one.root, reason: "ほかのエージェントもいる" });
-			else if (other !== undefined)
-				held.push({
-					root: one.root,
-					reason: `ほかのタスク %${String(other.id)} でも使っている`,
-				});
-			else going.push({ ...one, workspace });
+			const { workspace, stays } = placeOfTask(task, one, now);
+			if (stays === undefined) going.push({ ...one, workspace });
+			else held.push({ root: one.root, reason: stays });
 		}
 		return { going, held };
 	}
@@ -557,13 +557,13 @@ export class FinishedWork {
 	async readTaskLeftovers(work: {
 		readonly id: TaskId;
 		readonly worktrees: readonly TaskWorktree[];
-	}): Promise<readonly string[]> {
+	}): Promise<readonly Leftover[]> {
 		const { going } = this.worktreesGoing(
 			this.taskAgents(work.id),
 			work.worktrees,
 		);
 		const read = await readTaskWorktrees(await this.worktreesToRead(going));
-		return [...read.values()].flatMap((one) => one.lines);
+		return [...read.values()].flatMap((one) => one.left);
 	}
 
 	/**
@@ -573,26 +573,29 @@ export class FinishedWork {
 	 * it: a worktree is never left behind for not having been looked at.
 	 */
 	async cleanupWorktrees(id: TaskId): Promise<readonly TaskWorktree[]> {
-		const { worktrees, kept } = await this.taskWorktrees(this.taskAgents(id));
-		for (const one of kept.values())
-			if (one.failure !== undefined) throw one.failure;
-		return [...worktrees.values()].map(({ workspace, mainWorktree }) => ({
-			machine: workspace.machine,
-			root: workspace.root,
+		const { worktrees, kept } = await this.taskWorktrees(this.taskAgents(id), {
+			closed: false,
+		});
+		for (const one of kept) if (one.failure !== undefined) throw one.failure;
+		return worktrees.map(({ machine, root, mainWorktree }) => ({
+			machine,
+			root,
 			mainWorktree,
 		}));
 	}
 
 	/**
-	 * A task's agents as open now, and its worktrees: the managed
-	 * Workspaces that are a worktree and hold only the task's agents, never
-	 * the person's own folders — those its agents are in, and those they ran
-	 * in and have left, unless the person opened it or another open task's
-	 * agent ran there. `failure`: one kept for not having been read.
+	 * A task's agents as open now, and the folders they are or were in: its
+	 * worktrees, which are its to remove (`placesOfTask`), and those `kept`,
+	 * with why; `failure`: for not having been read. Those no Workspace is
+	 * open on are looked at only with `closed` (`taskDeletionWorktrees`), and
+	 * a folder that has gone is none of them.
 	 */
-	private async taskWorktrees(task: Pick<Task, "id" | "agents">) {
+	private async taskWorktrees(
+		task: Pick<Task, "id" | "agents">,
+		{ closed }: { readonly closed: boolean },
+	) {
 		const model = this.#ports.model();
-		const ours = new Set(task.agents.map((one) => one.agentId));
 		const live = task.agents.flatMap(({ agentId }) => {
 			const agent = model.agent(parseAgentId(agentId));
 			const workspace =
@@ -601,56 +604,43 @@ export class FinishedWork {
 				? []
 				: [{ agent, workspace }];
 		});
-		const places = new Map(
-			live.map(({ workspace }) => [workspace.id, workspace]),
-		);
-		for (const { folder, machine = THIS_MACHINE } of task.agents) {
-			if (folder === undefined) continue;
-			const workspace = this.workspaceOnFolder(machine, folder);
-			if (
-				workspace?.managed === true &&
-				!workspace.pinned &&
-				workspace.agents.every((one) => ours.has(one.id)) &&
-				this.otherTaskIn(task.id, machine, folder) === undefined
-			)
-				places.set(workspace.id, workspace);
-		}
-		const worktrees = new Map<
-			WorkspaceId,
-			{ readonly workspace: Workspace; readonly mainWorktree: string }
-		>();
-		// The Workspaces its agents are in that are not removed, and why: said
-		// in the cleanup's steps.
-		const kept = new Map<
-			WorkspaceId,
-			{
-				readonly root: string;
-				readonly reason: string;
-				readonly failure?: Error;
-			}
-		>();
-		for (const workspace of places.values()) {
-			const { root } = workspace;
-			const why = !workspace.managed
-				? "マスターのワークスペース"
-				: workspace.id === model.scratchWorkspaceId ||
-					  workspace.id === model.orchestratorWorkspaceId
-					? "DevHub のワークスペース"
-					: !workspace.agents.every((one) => ours.has(one.id))
-						? "ほかのエージェントもいる"
-						: undefined;
-			if (why !== undefined) {
-				kept.set(workspace.id, { root, reason: why });
+		const worktrees: (TaskWorktree & {
+			readonly workspace: Workspace | undefined;
+		})[] = [];
+		const kept: {
+			readonly root: string;
+			readonly workspace: Workspace | undefined;
+			readonly reason: string;
+			readonly failure?: Error;
+		}[] = [];
+		for (const { machine, root, workspace, stays } of placesOfTask(
+			task,
+			live.map((one) => one.workspace),
+			this.placesNow(),
+		)) {
+			if (workspace === undefined && !closed) continue;
+			if (stays !== undefined) {
+				kept.push({ root, workspace, reason: stays });
 				continue;
 			}
 			try {
-				const mainWorktree = await this.cloneOfWorktree(workspace);
+				if (
+					workspace === undefined &&
+					!(await folderIsDirectory(runtimeById(machine), root))
+				)
+					continue;
+				const mainWorktree =
+					workspace === undefined
+						? (await readWorktreeFolder(runtimeById(machine), root))
+								?.mainWorktree
+						: await this.cloneOfWorktree(workspace);
 				if (mainWorktree === undefined)
-					kept.set(workspace.id, { root, reason: "worktree ではない" });
-				else worktrees.set(workspace.id, { workspace, mainWorktree });
+					kept.push({ root, workspace, reason: "worktree ではない" });
+				else worktrees.push({ machine, root, mainWorktree, workspace });
 			} catch (error: unknown) {
-				kept.set(workspace.id, {
+				kept.push({
 					root,
+					workspace,
 					reason: `読めなかった: ${failureText(error)}`,
 					failure: error instanceof Error ? error : new Error(String(error)),
 				});
@@ -680,93 +670,19 @@ export class FinishedWork {
 
 	/**
 	 * A task's worktrees, as its deletion reads them (`taskDeletion.ts`):
-	 * those its cleanup removes (`taskWorktrees`: managed Workspaces open
-	 * now that are a worktree and hold only its agents), and the folders
-	 * its agents ran in whose Workspace has closed since (a stopped member's,
-	 * closed by the unheld sweep with the folder kept) — each only when the
-	 * folder says itself it is a linked worktree (`readWorktreeFolder`), no
-	 * Workspace is open on it, and no other open task's agent ran there.
-	 * Nothing is read from git here. Folders not removed, with why.
+	 * those its cleanup removes, and the folders its agents ran in whose
+	 * Workspace has closed since (a stopped member's, closed by the unheld
+	 * sweep with the folder kept), each only when the folder says itself it is
+	 * a linked worktree (`readWorktreeFolder`). Nothing is read from git here.
 	 */
-	private async taskDeletionWorktrees(taskId: TaskId): Promise<{
-		readonly task: Task;
-		readonly live: Awaited<ReturnType<FinishedWork["taskWorktrees"]>>["live"];
-		readonly worktrees: readonly (TaskWorktree & {
-			readonly runtime: Runtime;
-		})[];
-		readonly kept: readonly {
-			readonly root: string;
-			readonly reason: string;
-		}[];
-	}> {
+	private async taskDeletionWorktrees(taskId: TaskId) {
 		const task = this.#ports.tasks().task(taskId);
 		if (task === undefined || task.done !== undefined)
 			throw new Refusal(
-				`タスク %${String(taskId)} はありません（もう削除されたか、完了しています）。`,
+				`タスク ${taskMark(taskId)} はありません（もう削除されたか、完了しています）。`,
 				"このタスクはありません。もう削除されたか、完了しています。",
 			);
-		const { live, worktrees: open, kept } = await this.taskWorktrees(task);
-		const model = this.#ports.model();
-		const worktrees: (TaskWorktree & { readonly runtime: Runtime })[] = [
-			...open.values(),
-		].map(({ workspace, mainWorktree }) => ({
-			machine: workspace.machine,
-			root: workspace.root,
-			mainWorktree,
-			runtime: runtimeFor(workspace.location),
-		}));
-		const keptOut = [...kept.values()];
-		const seen = new Set<string>(
-			[
-				...[...open.values()].map((one) => one.workspace),
-				...[...kept.keys()].flatMap((id) => {
-					const one = model.workspaces.find((w) => w.id === id);
-					return one === undefined ? [] : [one];
-				}),
-			].map((workspace) => `${workspace.machine} ${workspace.root}`),
-		);
-		for (const agent of task.agents) {
-			const folder = agent.folder;
-			if (folder === undefined) continue;
-			const machine = agent.machine ?? THIS_MACHINE;
-			const key = `${machine} ${folder}`;
-			if (seen.has(key)) continue;
-			seen.add(key);
-			if (this.workspaceOnFolder(machine, folder) !== undefined) {
-				keptOut.push({ root: folder, reason: "ワークスペースが開いている" });
-				continue;
-			}
-			const other = this.otherTaskIn(task.id, machine, folder);
-			if (other !== undefined) {
-				keptOut.push({
-					root: folder,
-					reason: `ほかのタスク %${String(other.id)} でも使っている`,
-				});
-				continue;
-			}
-			let runtime: Runtime;
-			try {
-				runtime = runtimeById(machine);
-				if (!(await folderIsDirectory(runtime, folder))) continue;
-				const read = await readWorktreeFolder(runtime, folder);
-				if (read === undefined) {
-					keptOut.push({ root: folder, reason: "worktree ではない" });
-					continue;
-				}
-				worktrees.push({
-					machine,
-					root: folder,
-					mainWorktree: read.mainWorktree,
-					runtime,
-				});
-			} catch (error: unknown) {
-				keptOut.push({
-					root: folder,
-					reason: `読めなかった: ${failureText(error)}`,
-				});
-			}
-		}
-		return { task, live, worktrees, kept: keptOut };
+		return { task, ...(await this.taskWorktrees(task, { closed: true })) };
 	}
 
 	/**
@@ -798,17 +714,17 @@ export class FinishedWork {
 			await this.taskDeletionWorktrees(taskId);
 		if (removeWorktrees && worktrees.length === 0)
 			throw new Refusal(
-				`%${String(taskId)}「${task.title}」には削除できるワークツリーがありません。`,
+				`${taskTag(task)}には削除できるワークツリーがありません。`,
 				`「${task.title}」には削除できるワークツリーがありません。`,
 			);
 		/** Each of `worktrees`, in its place, where they go too. */
 		const read: WorktreeLeftovers[] = [];
 		if (removeWorktrees)
-			for (const { root, runtime } of worktrees)
+			for (const { machine, root } of worktrees)
 				read.push(
 					await readLeftovers({
 						root,
-						git: await this.#ports.gitCommand(runtime),
+						git: await this.#ports.gitCommand(runtimeById(machine)),
 					}),
 				);
 		const confirm = deletionConfirm({
@@ -848,7 +764,7 @@ export class FinishedWork {
 				: {}),
 		});
 		console.log(
-			`[devhub] task %${String(task.id)} deleted by the person: ${steps.join("; ")}`,
+			`[devhub] task ${taskMark(task.id)} deleted by the person: ${steps.join("; ")}`,
 		);
 	}
 
@@ -874,37 +790,45 @@ export class FinishedWork {
 			.map((one) => one.program);
 	}
 
-	/** The managed Workspaces nothing about is open (`laneOf`'s `closed`). */
+	/** Every Workspace on screen, with those that are rows of their own. */
+	private places() {
+		const { rows, scratchWorkspaceId, orchestratorWorkspaceId } =
+			this.#ports.model();
+		return { workspaces: rows, scratchWorkspaceId, orchestratorWorkspaceId };
+	}
+
+	/** The managed Workspaces the orchestrator's work is over in (`DoneWork`). */
 	private doneWorkspaces(): readonly DoneWorkspace[] {
-		const board = this.#ports.board();
+		const orchestrator = this.#ports.orchestrator();
 		// With the tasks lost, one that nothing about is open is not known to
 		// be done: it closes as one nothing holds, its folder kept.
-		if (board === undefined || this.#ports.tasksLost()) return [];
-		const snapshot = this.#ports.snapshot();
-		return orchestratorItems(snapshot, board).flatMap((item) => {
-			if (item.kind !== "workspace" || item.lane !== "closed") return [];
-			const workspace = item.workspace;
-			if (
-				workspace.id === snapshot.scratchWorkspaceId ||
-				workspace.state.kind === "under_way"
+		if (orchestrator === undefined || this.#ports.tasksLost()) return [];
+		const model = this.#ports.model();
+		const statusOf = (agent: Agent) =>
+			drawnStatus(agent, model.childrenOf(agent.id));
+		return orchestrator.doneWork
+			.doneOf(
+				sidebarWorkspaces(this.places()).managed.filter(
+					(one) => one.state.kind !== "under_way",
+				),
+				statusOf,
 			)
-				return [];
-			const agents = workspace.agents.filter(
-				(agent) => agent.id !== snapshot.orchestratorAgentId,
-			);
-			const managed = agents.filter((agent) => agent.managed === true);
-			const repository = this.#ports
-				.repositories()
-				.workspaces.find((entry) => entry.workspaceId === workspace.id);
-			return [
-				{
+			.map((workspace) => {
+				const agents = workspace.agents.filter(
+					(agent) => agent.id !== model.orchestratorAgentId,
+				);
+				const managed = agents.filter((agent) => agent.managed);
+				const repository = this.#ports
+					.repositories()
+					.workspaces.find((entry) => entry.workspaceId === workspace.id);
+				return {
 					id: workspace.id,
-					label: workspace.label,
-					pinned: workspace.pinned === true,
+					label: model.workspaceLabel(workspace.id),
+					pinned: workspace.pinned,
 					personAgents: agents.length - managed.length,
 					managedAgents: managed.length,
 					busy: agents.some(
-						(agent) => agentAtTurn(agent.drawn.status) || beingClosed(agent),
+						(agent) => agentAtTurn(statusOf(agent)) || beingClosed(agent),
 					),
 					unsaved: this.#ports.unsaved(workspace.id),
 					programs: this.personsPrograms(workspace.id),
@@ -920,8 +844,7 @@ export class FinishedWork {
 								},
 							}
 						: {}),
-				},
-			];
-		});
+				};
+			});
 	}
 }

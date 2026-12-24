@@ -50,6 +50,11 @@ describe("a secret value", () => {
 		expect(handedOut.masked(`got ${text}`)).toBe(`got ${maskOf(one.length)}`);
 	});
 
+	it("is compared with another without being read", () => {
+		expect(value.equals(new SecretValue(VALUE))).toBe(true);
+		expect(value.equals(new SecretValue(`${VALUE}-2`))).toBe(false);
+	});
+
 	it("is never empty", () => {
 		expect(() => new SecretValue("")).toThrow("never empty");
 	});
@@ -67,12 +72,12 @@ describe("the code that reveals a value", () => {
 		});
 	}
 
-	it("is the delivery to a program (a launch's file, secrets exec's stdin), an extension's secrets.get, the browser's fill and ssh's askpass and agent", () => {
+	it("is the delivery to a program (a launch's file, secrets exec's stdin), an extension's secrets.get, the browser's fill, ssh's askpass and agent, and DevHub's store", () => {
 		const root = fileURLToPath(new URL("../../", import.meta.url));
 		const revealing = sources(root)
 			// A call with a `SecretReader`: other `reveal`s (a tree's, a page's) are not this.
 			.filter((path) =>
-				/\.reveal\(\s*"(?:program|extension|fill|ssh)"/u.test(
+				/\.reveal\(\s*"(?:program|extension|fill|ssh|store)"/u.test(
 					readFileSync(path, "utf8"),
 				),
 			)
@@ -83,6 +88,8 @@ describe("the code that reveals a value", () => {
 			"main/extensions/secrets.ts",
 			"main/secrets/exec.ts",
 			"main/secrets/secretLaunch.ts",
+			"main/secrets/secretStore.ts",
+			"main/secrets/ssh/passphrases.ts",
 			"main/secrets/ssh/sshSecrets.ts",
 		]);
 	});

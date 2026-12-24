@@ -41,7 +41,11 @@ interface Stored {
 	workspaces: Record<string, Record<string, JsonValue>>;
 }
 
-/** A Workspace as its storage names it: the folder on its machine. */
+/**
+ * A Workspace as its storage names it: the folder on its machine. The spelling
+ * is the file's own (`folderKey` is what DevHub compares places by), known
+ * here and to `parseWorkspaceKey` alone.
+ */
 export function workspaceKey(
 	machine: WorkspaceInfo["machine"],
 	folder: string,

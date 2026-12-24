@@ -36,7 +36,8 @@ import { agentSurfaceKey, pageSurfaceKey } from "../../ipc/terminal";
 import { allPanes } from "../../model/layoutShape";
 import { lockedAt, receivesBroadcast } from "../../model/layoutTree";
 import { renderings } from "../../model/layoutRenderings";
-import { pageHeld } from "../../model/pageKinds";
+import type { WorkspaceId } from "../../model/ids";
+import { holdsPage, type PageKind } from "../../model/pageKinds";
 import { StatusPage, useStatusItems } from "../statusBar/registry";
 import { dropPageProps } from "../pageDrops/registry";
 import {
@@ -44,7 +45,6 @@ import {
   useTerminalGrantsItems,
 } from "../statusBar/agentAccess";
 import { BroadcastGlyph, PageKindGlyph } from "./PaneHandle";
-import type { PageKind } from "../../model/pageKinds";
 import { Failure } from "../components/shell/SurfaceState";
 import { MachineSilent } from "../components/shell/MachineSilent";
 import { AgentsProvider, useAgentsPart } from "../agents/AgentsContext";
@@ -67,7 +67,7 @@ export const PageApp = memo(function PageApp({
   visible,
   instance,
 }: {
-  readonly workspaceId: string;
+  readonly workspaceId: WorkspaceId;
   readonly of: PageKind;
   readonly page: string;
   readonly visible: boolean;
@@ -107,9 +107,7 @@ export const PageApp = memo(function PageApp({
       const rendered = renderings(layout);
       const pane = allPanes(layout).find(
         (one) =>
-          one.of === of &&
-          pageHeld(one) === page &&
-          rendered.get(one.id)?.kind === "live",
+          holdsPage(one, of, page) && rendered.get(one.id)?.kind === "live",
       );
       if (pane === undefined) return undefined;
       const tab = layout.tabs[layout.active];

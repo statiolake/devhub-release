@@ -6,8 +6,6 @@
 
 import { taskId } from "../../model/orchestrationIds.js";
 import { describe, expect, it, vi } from "vitest";
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
-import { scratchModel, wireOf } from "../../model/workspaces.testKit.js";
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
 import type { ExtensionCommand } from "../../model/keybindings.js";
 import { ExtensionCommands } from "./extensionCommands.js";
@@ -19,12 +17,6 @@ import { fakeOf } from "../../model/fake.testKit.js";
 
 const W = "550e8400-e29b-41d4-a716-446655440001";
 const REVIEW = "alice/review-relay";
-/** Scratch alone, and the Orchestrator's row selected: no Workspace in view. */
-const NOTHING_IN_VIEW: AppSnapshotWire = {
-	...wireOf(scratchModel()),
-	selection: { context: { kind: "orchestrator" } },
-};
-
 function world() {
 	const said: BoardNotice[] = [];
 	const runCommand = vi.fn(async () => undefined);
@@ -41,17 +33,13 @@ function world() {
 		},
 	] as unknown as readonly BrokerExtension[];
 	let keysDown = 0;
-	const keys: Pick<ChordHost, "snapshot"> = {
-		snapshot: () => NOTHING_IN_VIEW,
-	};
 	const commands = new ExtensionCommands({
 		extensions: { enabled },
 		hosts: () => ({ runCommand }),
 		pagesShown: { pageShown },
 		notices: noticesInto(said),
 		model: () => ({ selectedWorkspaceId: () => undefined }),
-		snapshot: () => NOTHING_IN_VIEW,
-		keys: () => keys as ChordHost,
+		keys: () => fakeOf<ChordHost>("ChordHost", {}),
 		tasks: () => ({ task: () => undefined }),
 		orchestrator: () =>
 			fakeOf<ReturnType<ExtensionCommandsPorts["orchestrator"]>>(

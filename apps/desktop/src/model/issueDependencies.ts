@@ -35,7 +35,7 @@
  */
 
 import type { TaskId } from "./orchestrationIds.js";
-import { taskRef, type PlanEdge } from "./plan.js";
+import { isTaskRef, refId, taskRef, type PlanEdge } from "./plan.js";
 
 /** `blocked` is blocked by `blocker`: Issue keys (`gitHubItemKey`). */
 export interface IssuePair {
@@ -77,7 +77,7 @@ export interface DependencySyncPlan {
   readonly untrackedBlockers: readonly {
     readonly issue: string;
     readonly title?: string;
-    readonly before: number;
+    readonly before: TaskId;
   }[];
   /** Pairs to put on GitHub (`addBlockedBy`), and to take off. */
   readonly writeAdd: readonly IssuePair[];
@@ -111,9 +111,9 @@ export function planDependencySync(
   // DevHub's side: blocked Issue → its blockers' Issues, from task edges.
   const devhub = new Map<string, Set<string>>();
   for (const edge of input.edges) {
-    if (!edge.from.startsWith("t") || !edge.to.startsWith("t")) continue;
-    const blocked = issueOf.get(Number(edge.to.slice(1)));
-    const blocker = issueOf.get(Number(edge.from.slice(1)));
+    if (!isTaskRef(edge.from) || !isTaskRef(edge.to)) continue;
+    const blocked = issueOf.get(refId(edge.to));
+    const blocker = issueOf.get(refId(edge.from));
     if (blocked === undefined || blocker === undefined) continue;
     const set = devhub.get(blocked) ?? new Set<string>();
     set.add(blocker);
@@ -121,7 +121,7 @@ export function planDependencySync(
   }
   const addEdges: PlanEdge[] = [];
   const removeEdges: PlanEdge[] = [];
-  const untrackedBlockers: { issue: string; title?: string; before: number }[] =
+  const untrackedBlockers: { issue: string; title?: string; before: TaskId }[] =
     [];
   const writeAdd: IssuePair[] = [];
   const writeRemove: IssuePair[] = [];

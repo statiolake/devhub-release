@@ -48,6 +48,8 @@
  * Pure.
  */
 
+import { parseSubject, taskSubject } from "./subject.js";
+import { cutTo } from "./cutText.js";
 import { type AgentId } from "./ids.js";
 import { limitOver } from "./conversationReadings.js";
 import {
@@ -57,14 +59,14 @@ import {
   type RowKind,
   sameCondition,
 } from "./condition.js";
-import type { TaskId } from "./orchestrationIds.js";
+import { taskMark, type TaskId } from "./orchestrationIds.js";
 import { table } from "./ruleCards.js";
 import { joined } from "./japaneseSpacing.js";
+import { TITLE_LIMIT } from "./escalationChecks.js";
 import { clockTime } from "./clockTime.js";
 import { DIRECT_TALK } from "./directTalk.js";
 import { formatDevhubLink } from "./devhubLink.js";
 import type { Reason } from "./refusal.js";
-import { taskSubject } from "./subject.js";
 import { TROUBLE_BUTTONS, type Trouble } from "./troubles.js";
 
 /** A rung of the ladder: whom an event is told to (the master's is a trouble). */
@@ -634,16 +636,18 @@ export function unsettledEvent(
   can?: readonly string[],
 ): Pick<Trouble, "title" | "markdown" | "record" | "reason"> {
   const rule = ROW_RULES[row.kind];
-  const about = row.subject.startsWith("task ")
-    ? `%${row.subject.slice("task ".length)} の`
-    : "";
+  const on = parseSubject(row.subject);
+  const about = on?.kind === "task" ? `${taskMark(on.id)} の` : "";
   const when = (at: number) => clockTime(at, shown.now);
   const told = [...new Set((row.rungs ?? []).map((one) => RUNG_WORDS[one.to]))];
   return {
     ...(row.shown === undefined
       ? {}
       : { reason: { message: row.text, shown: row.shown } }),
-    title: `誰も解消できなかった: ${joined(about, rule.title)}`.slice(0, 200),
+    title: cutTo(
+      `誰も解消できなかった: ${joined(about, rule.title)}`,
+      TITLE_LIMIT,
+    ),
     markdown: [
       "## 問題",
       `「${joined(about, rule.title)}」が、${told.length === 0 ? "" : `${told.join("と")}に伝えたあとも`}続いています。DevHub の読み違いのこともあります。`,

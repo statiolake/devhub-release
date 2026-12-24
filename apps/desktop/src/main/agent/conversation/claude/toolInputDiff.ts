@@ -15,7 +15,7 @@
 
 import { isJsonObject, type JsonValue } from "../../../../model/jsonValue.js";
 import type { FileDiff } from "../../../../model/conversation.js";
-import { diffHunks } from "../../../../model/lineDiff.js";
+import { diffHunks, type DiffHunk } from "../../../../model/lineDiff.js";
 
 /** The tools whose input is a change to a file. */
 export const FILE_TOOLS: ReadonlySet<string> = new Set([
@@ -27,7 +27,7 @@ export const FILE_TOOLS: ReadonlySet<string> = new Set([
 const text = (value: JsonValue | undefined): string =>
 	typeof value === "string" ? value : "";
 
-function replaced(edit: JsonValue): string[][] {
+function replaced(edit: JsonValue): DiffHunk[] {
 	if (!isJsonObject(edit)) return [];
 	const { old_string: before, new_string: after } = edit;
 	return diffHunks(text(before), text(after));
@@ -49,10 +49,11 @@ export function toolInputDiff(
 			: name === "MultiEdit"
 				? (Array.isArray(input.edits) ? input.edits : []).flatMap(replaced)
 				: replaced(input);
-	const written = hunks.filter((hunk) => hunk.length > 0);
-	if (written.length === 0) return undefined;
+	if (hunks.length === 0) return undefined;
 	return {
 		path,
-		unifiedDiff: written.map((hunk) => ["@@", ...hunk].join("\n")).join("\n"),
+		unifiedDiff: hunks
+			.map(({ lines }) => ["@@", ...lines].join("\n"))
+			.join("\n"),
 	};
 }

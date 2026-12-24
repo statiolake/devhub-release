@@ -260,6 +260,9 @@ export class TranscriptFold {
       case "unasked":
         this.#transcript = { ...transcript, unasked: event.unasked };
         return;
+      case "withheld":
+        this.#transcript = { ...transcript, withheld: event.withheld };
+        return;
       case "sending":
         this.#leaveSending(event.sending);
         this.#ledger().sending(event.sending.map((each) => each.id));
@@ -894,6 +897,7 @@ export function endedTranscript(transcript: Transcript): Transcript {
       })),
     ],
     unasked: false,
+    withheld: undefined,
     goal: undefined,
     loop: undefined,
     asides: transcript.asides.map(asideLeft),

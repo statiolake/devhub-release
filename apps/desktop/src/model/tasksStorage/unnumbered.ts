@@ -39,7 +39,7 @@ export function setAsideAs(
   const what = named(one, noun);
   return {
     why: `${what} was set aside: ${why}`,
-    shown: `${what}（番号 ${String(id)}）`,
+    shown: id === undefined ? what : `${what}（番号 ${String(id)}）`,
   };
 }
 

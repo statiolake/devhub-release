@@ -8,6 +8,7 @@
  * once, whatever the server answers, or with none that gives hovers.
  */
 
+import { hoverSections } from "../../../model/languageRequests";
 import { noLanguageServer } from "../languageFeatures";
 import { DEADLINE_MS } from "../pending";
 import { defineAction } from "../registry";
@@ -42,7 +43,7 @@ export const hover = defineAction({
           markdown:
             problems === ""
               ? answer.markdown
-              : `${problems}\n\n---\n\n${answer.markdown}`,
+              : hoverSections([problems, answer.markdown]),
         });
       },
       { deadlineMs: DEADLINE_MS.short },

@@ -108,9 +108,9 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 		TASKS_FILE,
 		(_path, directory) => {
 			const { store, refused } = TaskStore.load(directory);
-			expect(store.lost && store.off).toBe(true);
+			expect(store.lost && store.off !== undefined).toBe(true);
 			expect(() => store.createTask({ title: "new" }, 1)).toThrow(
-				"何も作っていません",
+				"何も変えていません",
 			);
 			store.setReviewedAt(5);
 			store.writeThrough();

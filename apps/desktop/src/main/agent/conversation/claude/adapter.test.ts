@@ -566,6 +566,13 @@ describe("a CLI that cannot work", () => {
 				{ error: "authentication_failed" },
 			),
 		);
+		// Its turn ends next, and the conversation stops with it.
+		adapter.received(
+			result({
+				is_error: true,
+				result: "Invalid API key · Please run /login",
+			}),
+		);
 		expect(adapter.transcript.state).toEqual({
 			phase: "broken",
 			failure: {
@@ -574,9 +581,6 @@ describe("a CLI that cannot work", () => {
 					"claude 2.1.0 の応答: “Invalid API key · Please run /login”。このエージェントのマシンのターミナルで `claude auth login` (claude の中なら `/login`) を実行してサインインし、もう一度試してください。",
 			},
 		});
-		// The turn still ends, and the conversation stays broken past it.
-		adapter.received(result({ is_error: true, result: "Invalid API key" }));
-		expect(adapter.transcript.state.phase).toBe("broken");
 		// What the CLI said is still in the transcript, in its own words.
 		expect(
 			adapter.transcript.entries.find((entry) => entry.kind === "assistant"),
@@ -598,6 +602,7 @@ describe("a CLI that cannot work", () => {
 					error: "unknown",
 				}),
 			);
+			adapter.received(result({ is_error: true, result: words }));
 			expect(adapter.transcript.state).toMatchObject({
 				phase: "broken",
 				failure: {

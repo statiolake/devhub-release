@@ -9,7 +9,7 @@
  */
 
 import { THIS_MACHINE, type MachineId } from "../../model/machineId.js";
-import { folderNotFile, fileNotFound } from "../../model/failure.js";
+import { folderNotFile } from "../../model/failure.js";
 import { homedir } from "node:os";
 import type { TellActs } from "./tell/acts.js";
 import { rootsOn } from "./openNamed.js";
@@ -19,7 +19,8 @@ import { type Notices } from "./notices.js";
 import type { AppSnapshotWire } from "../../ipc/appShell.js";
 import { boardAlone } from "../../model/snapshotReading.js";
 import type { ResolvedPath } from "../cli/canonical.js";
-import { notThereDetail } from "./fileGone.js";
+import { WorkspaceNotOpen } from "../../model/notOpen.js";
+import { requireThere } from "./fileGone.js";
 import type { FileRange } from "../../ipc/conversation.js";
 import { fileSelection } from "../agent/conversation/pathLinks.js";
 import {
@@ -100,7 +101,7 @@ export class OrchestratorHome {
 	}
 
 	/** Whether `agentId` is (or is being started as) the orchestrator agent. */
-	isOrchestratorAgent(agentId: string): boolean {
+	isOrchestratorAgent(agentId: AgentId): boolean {
 		return (
 			agentId === this.#ports.services.orchestrator.orchestratorAgentId ||
 			agentId === this.#starting
@@ -343,20 +344,16 @@ export class OrchestratorHome {
 	async openFile(path: string, range: FileRange | undefined): Promise<void> {
 		const machine = THIS_MACHINE;
 		const target = await this.#ports.checkLinked(machine, path);
-		if (!target.exists)
-			throw fileNotFound(
-				path,
-				await notThereDetail(runtimeById(machine), path, {
-					roots: rootsOn(this.#ports.model(), machine),
-				}),
-			);
+		await requireThere(target, runtimeById(machine), path, {
+			roots: rootsOn(this.#ports.model(), machine),
+		});
 		if (target.isDirectory) throw folderNotFile(target.path);
 		const workspaceId = await this.#openWorkspace();
 		const workspace = this.#ports
 			.model()
 			.workspaces.find((one) => one.id === workspaceId);
 		if (workspace === undefined)
-			throw new Refusal("リーダーのフォルダはもう開いていません");
+			throw new WorkspaceNotOpen(workspaceId, { of: "リーダー" });
 		await this.#ports.showInEditor(workspace, target, fileSelection(range), {
 			focus: true,
 			reason: "explicit",

@@ -6,14 +6,13 @@
  */
 
 import type { Role } from "../../../../../packages/extension-api/devhub.js";
-import { editorRoles } from "./editorRoles.js";
+import { editorRoles, scopeColour } from "./editorRoles.js";
 import type { Theme } from "./theme.js";
 
 export function extensionRoles(theme: Theme): Record<Role, string> {
-  const { colors, tokenColors } = editorRoles(theme);
-  const green =
-    tokenColors.find((rule) => rule.scope.includes("string"))?.foreground ??
-    colors["editor.foreground"];
+  const roles = editorRoles(theme);
+  const { colors } = roles;
+  const green = scopeColour(roles, "string");
   return {
     error: colors["editorError.foreground"],
     warning: colors["editorWarning.foreground"],

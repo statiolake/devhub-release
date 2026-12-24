@@ -1,6 +1,7 @@
 import type { JsonValue } from "../../model/jsonValue.js";
 import { describe, expect, it } from "vitest";
-import type { Caller, Service } from "./access.js";
+import type { Caller } from "../../ipc/extensionAccess.js";
+import type { Service } from "./access.js";
 import type { SubscriptionView } from "./subscriptions.js";
 import { BrokerFrames } from "./frames.js";
 

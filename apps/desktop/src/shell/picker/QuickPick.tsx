@@ -30,6 +30,7 @@
  */
 
 import { useMemo } from "react";
+import { agoWords } from "../../model/clockTime";
 import { searchText } from "../../model/fuzzy";
 import {
   NOTHING_LISTED,
@@ -42,7 +43,6 @@ import { Facts, Reach } from "../components/shell/Facts";
 import type { SessionRowWire } from "../../ipc/sessions";
 import { quickPickAsks, type QuickPickRequestWire } from "../../ipc/quickPick";
 import {
-  relativeTime,
   SessionPreview,
   useSessionPreview,
 } from "../components/shell/sessionRows";
@@ -95,7 +95,7 @@ function sessionAge(
   now: number,
 ): Pick<PickerItem, "accessory"> {
   if (session?.updatedAt === undefined) return {};
-  const age = relativeTime(session.updatedAt, now);
+  const age = agoWords(now - session.updatedAt);
   return { accessory: () => age };
 }
 

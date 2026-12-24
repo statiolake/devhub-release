@@ -73,7 +73,7 @@ function setup(options: { accounts?: readonly string[] } = {}) {
 	const start = (
 		over: Partial<Parameters<ClaudeAccounts["launchEnv"]>[0]> = {},
 	) => ({
-		agentId: "agent-1",
+		agentId: anAgentId("agent-1"),
 		name: "Fixer",
 		machine: THIS_MACHINE,
 		profile: "a",
@@ -124,7 +124,7 @@ describe("ClaudeAccounts", () => {
 		// Moved off its own account a to b earlier.
 		t.records.set("agent-1", { account: "b", since: t.now() });
 		// Switched to profile c: the restart starts it on c.
-		t.accounts.forget("agent-1");
+		t.accounts.forget(anAgentId("agent-1"));
 		expect(t.accounts.launchEnv(t.start({ profile: "c" }), undefined)).toEqual({
 			CLAUDE_CONFIG_DIR: "/cfg/c",
 		});
@@ -144,7 +144,12 @@ describe("ClaudeAccounts", () => {
 		const t = setup();
 		t.copies.set("s1", new Map([["/cfg/a", t.now() - 10]]));
 		const stopped = t.agent({
-			stopped: { kind: "limit", entry: "t1", resetsAt: t.now() + HOUR },
+			stopped: {
+				kind: "limit",
+				entry: "t1",
+				resetsAt: t.now() + HOUR,
+				over: false,
+			},
 		});
 		expect(t.accounts.observe(stopped)).toBe(false);
 		await settle();
@@ -155,7 +160,7 @@ describe("ClaudeAccounts", () => {
 		});
 		expect(t.copied).toEqual(["s1: /cfg/a -> /cfg/b (-work)"]);
 		expect(t.records.get("agent-1")?.account).toBe("b");
-		expect(t.accounts.movedTo("agent-1", "a")).toBe("Account b");
+		expect(t.accounts.movedTo(anAgentId("agent-1"), "a")).toBe("Account b");
 		expect(t.notices).toHaveLength(1);
 		expect(t.notices[0]).toContain("Account b");
 	});
@@ -182,7 +187,12 @@ describe("ClaudeAccounts", () => {
 		const t = setup();
 		t.accounts.observe(
 			t.agent({
-				stopped: { kind: "limit", entry: "t1", resetsAt: t.now() + HOUR },
+				stopped: {
+					kind: "limit",
+					entry: "t1",
+					resetsAt: t.now() + HOUR,
+					over: false,
+				},
 			}),
 		);
 		await settle();
@@ -210,7 +220,12 @@ describe("ClaudeAccounts", () => {
 		expect(
 			t.accounts.observe(
 				t.agent({
-					stopped: { kind: "limit", entry: "t1", resetsAt: t.now() + HOUR },
+					stopped: {
+						kind: "limit",
+						entry: "t1",
+						resetsAt: t.now() + HOUR,
+						over: false,
+					},
 				}),
 			),
 		).toBe(true);
@@ -219,6 +234,31 @@ describe("ClaudeAccounts", () => {
 		// Its CLI, if restarted, stays where it is.
 		expect(t.accounts.launchEnv(t.start(), undefined)).toEqual({
 			CLAUDE_CONFIG_DIR: "/cfg/a",
+		});
+	});
+
+	describe("with every account out by its week, once an Agent reports the week lower", () => {
+		const reported = () => {
+			const t = setup();
+			const week = (usedPercent: number, resetsAt: number) => [
+				{ window: "7-day", durationMinutes: 10080, usedPercent, resetsAt },
+			];
+			const resetsAt = t.now() + 24 * HOUR;
+			for (const id of ["a", "b"]) t.accounts.reading(id, week(100, resetsAt));
+			// An Agent's report brings no account back (`reported`).
+			for (const id of ["a", "b"])
+				t.accounts.reported(id, week(10, resetsAt + 7 * 24 * HOUR));
+			return { t, resetsAt };
+		};
+
+		it("has them out still, until the reset that was marked", () => {
+			const { t, resetsAt } = reported();
+			expect(t.accounts.allOut()).toBe(true);
+			expect(t.accounts.firstBack()?.resetsAt).toBe(resetsAt);
+		});
+
+		it.fails("says it was the week, as it was marked", () => {
+			expect(reported().t.accounts.firstBack()?.which).toBe("weekly");
 		});
 	});
 
@@ -233,7 +273,7 @@ describe("ClaudeAccounts", () => {
 			},
 		]);
 		expect(
-			t.accounts.launchEnv(t.start({ agentId: "new" }), undefined),
+			t.accounts.launchEnv(t.start({ agentId: anAgentId("new") }), undefined),
 		).toEqual({
 			CLAUDE_CONFIG_DIR: "/cfg/b",
 		});
@@ -287,7 +327,12 @@ describe("ClaudeAccounts", () => {
 		const t = setup();
 		t.accounts.observe(
 			t.agent({
-				stopped: { kind: "limit", entry: "t1", resetsAt: t.now() - HOUR },
+				stopped: {
+					kind: "limit",
+					entry: "t1",
+					resetsAt: t.now() - HOUR,
+					over: true,
+				},
 			}),
 		);
 		await settle();

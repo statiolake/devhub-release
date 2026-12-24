@@ -9,7 +9,7 @@ import { subjectKey } from "../../model/subject.js";
 import type { OrchestratorEvent, StateEvent } from "./events.js";
 
 export const AGENT = {
-	id: "a1b2c3d4-0000-4000-8000-000000000000",
+	id: anAgentId("a1b2c3d4-0000-4000-8000-000000000000"),
 	name: "API fix",
 };
 export const ORCH = anAgentId("0rc4e57r-0000");

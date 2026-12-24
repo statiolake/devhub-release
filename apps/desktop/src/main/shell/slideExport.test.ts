@@ -76,7 +76,11 @@ function fakeWindow() {
 	return { window: window as unknown as Electron.BrowserWindow, state };
 }
 
-function host(filePath: string | undefined) {
+function host(
+	filePath: string | undefined,
+	{ there = [], answers = [] }: { there?: string[]; answers?: number[] } = {},
+) {
+	const asked: string[] = [];
 	const { window, state } = fakeWindow();
 	const files = new Map<string, Uint8Array>();
 	const created: Electron.BrowserWindowConstructorOptions[] = [];
@@ -86,7 +90,13 @@ function host(filePath: string | undefined) {
 		files,
 		created,
 		dialogs,
+		asked,
 		host: {
+			exists: async (path: string) => there.includes(path),
+			ask: async ({ question }: { readonly question: string }) => {
+				asked.push(question);
+				return answers.shift() ?? -1;
+			},
 			showSaveDialog: vi.fn(async (options: Electron.SaveDialogOptions) => {
 				dialogs.push(options);
 				return { canceled: filePath === undefined, filePath: filePath ?? "" };
@@ -201,6 +211,32 @@ describe("saving slides as images", () => {
 		]);
 		expect(files.size).toBe(3);
 		expect(dialogs[0]?.defaultPath).toBe("Atlas pitch.png");
+	});
+
+	it("asks before it writes over files the save dialog was not asked about, saying how many", async () => {
+		const there = ["/tmp/out/deck-01.png", "/tmp/out/deck-02.png"];
+		const slides = { images: [PNG, PNG, PNG], name: "a" };
+		const yes = host("/tmp/out/deck.png", { there, answers: [0] });
+		expect(await saveSlideImages(yes.host, slides)).toHaveLength(3);
+		expect(yes.asked).toEqual([
+			"「deck-01.png」など 2 個のファイルがすでにあります。置き換えますか？",
+		]);
+		// Refused, the dialog comes again; given up, nothing is written.
+		const no = host("/tmp/out/deck.png", { there, answers: [1, -1] });
+		expect(await saveSlideImages(no.host, slides)).toEqual([]);
+		expect(no.dialogs).toHaveLength(2);
+		expect(no.files.size).toBe(0);
+	});
+
+	it("asks nothing again of the name the dialog itself asked about", async () => {
+		const own = host("/tmp/out/a.png", { there: ["/tmp/out/a.png"] });
+		await saveSlideImages(own.host, { images: [PNG], name: "a" });
+		expect(own.asked).toEqual([]);
+		const added = host("/tmp/out/a", { there: ["/tmp/out/a.pdf"] });
+		expect(await saveSlidesPdf(added.host, DECK)).toBeUndefined();
+		expect(added.asked).toEqual([
+			"「a.pdf」はすでにあります。置き換えますか？",
+		]);
 	});
 
 	it("refuses what is not a PNG, before asking anything", async () => {

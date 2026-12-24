@@ -113,7 +113,7 @@ describe("the usage limit's resume", () => {
 
   it("says that a task's member goes on when the Orchestrator says so", () => {
     expect(limitResumeLine({ kind: "told" }, 0)).toEqual([
-      "使用上限に到達 — リセット後、タスクの担当としてオーケストレーターが再開",
+      "使用上限に到達 — リセット後、タスクの担当として Orchestrator が再開",
       "info",
       "閉じる",
     ]);

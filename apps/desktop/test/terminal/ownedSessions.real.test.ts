@@ -143,7 +143,8 @@ describe(
         context: { home: test.home, environment: { ...process.env } },
         tmux: {
           kind: "resolved",
-          value: { path: TMUX as string, basename: "tmux" },
+          path: TMUX as string,
+          environment: {},
         },
         shell: () => "",
         tmuxArgs: [],
@@ -178,7 +179,8 @@ describe(
         context: { home: test.home, environment: { ...process.env } },
         tmux: {
           kind: "resolved",
-          value: { path: TMUX as string, basename: "tmux" },
+          path: TMUX as string,
+          environment: {},
         },
         shell: () => "",
         tmuxArgs: [],

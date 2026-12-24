@@ -21,8 +21,11 @@ const CLOSED_BY_DEVHUB =
   "Issue と PR が閉じたかマージされたタスクは、DevHub の完了判定が後片付けとともに閉じます (何も知らせません)";
 const MANAGED_STOPS =
   "管理下のエージェントが何も片付かないまま止まったときは DevHub が扱います: タスクがあれば `no_progress` か `start_member`、なければ `agent.untasked`";
-const WAITING_IS_THE_PLAN =
-  "待つのは計画の役目になりました: 前にあるものが満たされて空いたタスクは `task.runnable` です";
+const FREED_BY_THE_PLAN =
+  "計画で空いたタスクは DevHub が扱います: 誰も担当していなければ、リーダーにメンバーを求めます (`task.notice`)";
+const WAITING_IS_THE_PLAN = `待つのは計画の役目になりました。${FREED_BY_THE_PLAN}`;
+const DIRECT_TALK =
+  "マスターがタスクのメンバーと話すと、タスクにリーダー向けの規則の種類 `direct_talk` が立ちます: 会話に追いついてから答えます";
 const PREMISE_AT_ANSWER =
   "前提が変わった質問を DevHub が取り下げることはなくなりました: 質問は答えを待ち続け、マスターの答えはいつもそのまま `person.answered` で届きます";
 const UNTRACKED_GETS_A_TASK =
@@ -61,14 +64,12 @@ export const RETIRED_WORDS = {
     "task.maybe_done": CLOSED_BY_DEVHUB,
     "gate.stalled":
       "予定の時刻を過ぎたゲートは、そのゲートについての専用の番 (`devhub.gate_overdue`) で、止めているタスクを添えてリーダーに 1 度伝えます",
-    "task.human_direct":
-      "マスターがタスクのメンバーと話すと、タスクにリーダー向けの規則の種類 `direct_talk` が立ちます: 会話に追いついてから答えます",
+    "task.human_direct": DIRECT_TALK,
     "escalation.withdrawn":
       "DevHub は、メンバーが動き出したときやマスターが一括で確かめ直したとき (「一括再確認」) にエージェントのエスカレーションを取り下げ、上げた者に見直すよう伝えます",
     "task.unowned": THE_LOOP,
     "task.stalled": THE_LOOP,
-    "task.runnable":
-      "計画で空いたタスクは DevHub が扱います: 誰も担当していなければ、リーダーにメンバーを求めます (`task.notice`)",
+    "task.runnable": FREED_BY_THE_PLAN,
     "task.obsolete": CLOSED_BY_DEVHUB,
     "usage.threshold":
       "使用量で Orchestrator を起こすことはなくなりました: `saving_threshold` で節約にひとりでに切り替わり",
@@ -88,12 +89,10 @@ export const RETIRED_WORDS = {
       "変化ごとに 1 つの種類に分かれました (`agent.untasked`、`gate.check`): どの行も対象とすることを言います。タスクについてリーダーが決めることは規則の種類のエスカレーションです",
     "escalation.stalled": MANAGED_STOPS,
     "escalation.waiting_reminder": WAITING_IS_THE_PLAN,
-    "escalation.wait_due":
-      "時刻は計画のゲートになりました: それで空くものは `task.runnable` です",
+    "escalation.wait_due": `時刻は計画のゲートになりました: ${FREED_BY_THE_PLAN}`,
     "waiting.changed": WAITING_IS_THE_PLAN,
     "task.changed": WAITING_IS_THE_PLAN,
-    "escalation.human_direct":
-      "Orchestrator が動かすエージェントへのマスターの言葉は `task.human_direct` です",
+    "escalation.human_direct": DIRECT_TALK,
     "github.assigned": UNTRACKED_GETS_A_TASK,
     "github.unattended": UNTRACKED_GETS_A_TASK,
     "github.lane_changed": STATUS_GIVES("レーン"),

@@ -192,12 +192,14 @@ function issueSpans(word: string, start: number): readonly IssueSpan[] {
   }));
 }
 
+/** Where what follows a path in `text` begins (`POSITION`): the end where nothing does. */
+function positionAt(text: string): number {
+  const at = text.search(/:|#L\d/u);
+  return at === -1 ? text.length : at;
+}
+
 function pathSpanOf(word: string, start: number): PathSpan | undefined {
-  const colon = word.indexOf(":");
-  const hash = word.search(/#L\d/u);
-  const cut = [colon, hash]
-    .filter((at) => at >= 0)
-    .reduce((least, at) => Math.min(least, at), word.length);
+  const cut = positionAt(word);
   let path = word.slice(0, cut);
   let rest = word.slice(cut);
   if (CJK_LETTER.test(path) && !/\.[A-Za-z0-9]{1,12}$/u.test(path)) {
@@ -269,11 +271,7 @@ export function pathOfHref(href: string): PathCandidate | undefined {
     }
   }
   if (target === "" || target.startsWith("#")) return undefined;
-  const colon = target.indexOf(":");
-  const hash = target.search(/#L\d/u);
-  const cut = [colon, hash]
-    .filter((at) => at >= 0)
-    .reduce((least, at) => Math.min(least, at), target.length);
+  const cut = positionAt(target);
   const path = target.slice(0, cut).replace(/[?#].*$/u, "");
   if (path === "" || path.endsWith("/")) return undefined;
   const position = POSITION.exec(target.slice(cut));

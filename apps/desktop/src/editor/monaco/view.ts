@@ -196,7 +196,7 @@ export class MonacoView implements WindowView {
 
   /** Monaco's selections for a visual mode: the primary's first. */
   private visualSelections(set: CursorSet, mode: Mode): monaco.Selection[] {
-    if (mode !== "visual" && mode !== "visualLine" && mode !== "visualBlock") {
+    if (!isVisual(mode)) {
       throw new Error(`MonacoView: ${mode} is not a visual mode`);
     }
     const model = this.model;
@@ -211,14 +211,7 @@ export class MonacoView implements WindowView {
     ];
     return order.flatMap((c) => {
       const backward = comparePos(c.head, c.anchor) < 0;
-      const target = selectionTarget(
-        lines,
-        c.anchor,
-        c.head,
-        mode,
-        tabSize,
-        c.wantX === "eol",
-      );
+      const target = selectionTarget(lines, c, mode, tabSize);
       if (target.type === "char") {
         const r = target.range;
         return [

@@ -48,6 +48,7 @@ function goplsStream(): TraceStream {
       entry(1, 0, {
         source: "devhub",
         text: "started: /usr/bin/gopls (pid 42) in /w",
+        started: true,
       }),
       entry(2, 4, {
         kind: "request",
@@ -165,7 +166,7 @@ describe("the rows", () => {
     expect(state(9, 3020)).toEqual({ kind: "pending", waitedMs: 1000 });
     expect(state(9, 2020 + TRACE_ANSWER_MS + 1)).toEqual({
       kind: "unanswered",
-      reason: "no answer in 60 s",
+      why: "silent",
     });
   });
 
@@ -178,6 +179,7 @@ describe("the rows", () => {
         entry(10, 2100, {
           source: "devhub",
           text: "started: /usr/bin/gopls (pid 43) in /w",
+          started: true,
         }),
       ],
     };
@@ -187,7 +189,7 @@ describe("the rows", () => {
       requestState(rows.get(`${stream.key}#9`)!, rows, pairs, T0 + 2200),
     ).toEqual({
       kind: "unanswered",
-      reason: "never answered: the server started again",
+      why: "restarted",
     });
   });
 });
@@ -309,7 +311,7 @@ describe("the transcript", () => {
           kind: "notification",
           dir: "in",
           method: "window/logMessage",
-          summary: `info: ${long.slice(0, 160)}…`,
+          summary: `info: ${long.slice(0, 159)}…`,
           payload: { type: 3, message: long },
         }),
         entry(4, 300, {
@@ -339,7 +341,7 @@ describe("the transcript", () => {
         "# → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly (× N: said N times); time in seconds since the first line; | the line's words whole; secrets are [redacted]",
         "+0.000 ← window/logMessage warning: [relatedFiles] unknown language go",
         "+0.000 ! anomaly: the notification statusNotification, which nothing here hears × 6, last +1.364",
-        `+0.277 ← window/logMessage info: ${long.slice(0, 160)}…`,
+        `+0.277 ← window/logMessage info: ${long.slice(0, 159)}…`,
         `    | ${long}`,
         "+0.300 ← error checkQuota #3 -32603 internal error: Not signed in",
         "    | Not signed in",

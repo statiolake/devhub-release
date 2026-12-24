@@ -54,11 +54,13 @@ export interface RenderService {
 /** How many answers are kept, of each kind. */
 const KEPT = 2000;
 
-function markdownKey(source: string, mode: MarkdownMode): string {
+/** What the tree of `source` is kept, and waited for, by. */
+export function markdownKey(source: string, mode: MarkdownMode): string {
   return `${mode}\0${source}`;
 }
 
-function colourKey(code: string, grammar: GrammarId): string {
+/** The same of a colouring. */
+export function colourKey(code: string, grammar: GrammarId): string {
   return `${grammar}\0${code}`;
 }
 

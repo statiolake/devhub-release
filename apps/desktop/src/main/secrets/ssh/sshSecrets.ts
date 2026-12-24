@@ -55,6 +55,7 @@
  * and its passphrase never leave DevHub — the agent signs.
  */
 
+import { cutTo } from "../../../model/cutText.js";
 import { devhubLine } from "../../cli/devhubLine.js";
 import { sshOrigin } from "../../../model/sshLogin.js";
 import { createHash } from "node:crypto";
@@ -198,7 +199,7 @@ export interface SshSecretsPorts {
 		namespace: string,
 		origin: string,
 		user: string,
-		password: string,
+		password: SecretValue,
 	): Promise<string>;
 	/**
 	 * The passphrases the person had DevHub remember (`passphrases.ts`);
@@ -281,11 +282,7 @@ export function quoted(text: string, limit = 120): string {
 		.filter((char) => !/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\u2028\u2029]/u.test(char))
 		.join("")
 		.trim();
-	const cut =
-		[...plain].length > limit
-			? `${[...plain].slice(0, limit).join("")}…`
-			: plain;
-	return `「${cut.replaceAll("「", "『").replaceAll("」", "』")}」`;
+	return `「${cutTo(plain, limit).replaceAll("「", "『").replaceAll("」", "』")}」`;
 }
 
 /** Why the host of a signature cannot be told, as the person and the log read it. */
@@ -776,7 +773,7 @@ export class SshSecrets {
 			},
 		);
 		this.#log(owner, "prompt", item, read.host, "ok", "マスターが入力した");
-		return typed!.text;
+		return typed!.value.reveal("ssh");
 	}
 
 	/**
@@ -871,7 +868,7 @@ export class SshSecrets {
 		});
 		let held: HeldKey;
 		try {
-			held = openKeyFile(path, typed!.text);
+			held = openKeyFile(path, typed!.value);
 		} catch (failure: unknown) {
 			return refuse(
 				`マスターが入力したパスフレーズでは鍵 ${quoted(path)} を開けませんでした (${failureText(failure)})。パスフレーズが違うか、DevHub が読めない形の鍵です。鍵は開いていません。同じ ssh のコマンドをもう一度実行すると、もう一度マスターに尋ねます。`,
@@ -884,7 +881,7 @@ export class SshSecrets {
 		let remembers = false;
 		if (typed!.remember && passphrases !== undefined)
 			try {
-				await passphrases.keep(path, held, typed!.text);
+				await passphrases.keep(path, held, typed!.value);
 				kept = "パスフレーズを覚えた";
 				remembers = true;
 			} catch (failure: unknown) {
@@ -1037,7 +1034,7 @@ export class SshSecrets {
 					namespace,
 					origin,
 					user,
-					typed.text,
+					typed.value,
 				);
 				kept = `${ref} に覚えた`;
 			} catch (failure: unknown) {
@@ -1054,7 +1051,7 @@ export class SshSecrets {
 			"ok",
 			`マスターが入力した (${kept})`,
 		);
-		return typed.text;
+		return typed.value.reveal("ssh");
 	}
 
 	/**
@@ -1212,7 +1209,7 @@ export class SshSecrets {
 				.filter((one) => free(one.file))
 				.map((one) => ({
 					file: one.file,
-					passphrase: one.ref,
+					passphrase: one.ref.uri,
 					ref: one.file,
 					remembered: one.fingerprint,
 				})),
@@ -1574,12 +1571,7 @@ export class SshSecrets {
 		detail: string,
 	): void {
 		this.#ports.credentials.record({
-			agentId:
-				owner === "terminal"
-					? "(エージェントでないターミナル)"
-					: owner.kind === "devhub"
-						? "(DevHub の SSH ワークスペース)"
-						: owner.agentId,
+			by: owner === "terminal" ? { kind: "terminal" } : owner,
 			road: "ssh",
 			action: LOGGED_ACTION[use],
 			...(host === "" ? {} : { url: host }),

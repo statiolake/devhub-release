@@ -205,7 +205,8 @@ export function runsInOpencodeConfig(
 	const add = (what: string, runs: string, off?: NamedProgram): void => {
 		out.push({ what, file, runs, ...(off === undefined ? {} : { off }) });
 	};
-	if (typeof config["shell"] === "string") add("シェル", config["shell"]);
+	if (typeof config["shell"] === "string")
+		add("シェル", maskedCommandLine([config["shell"]]));
 	const plugins = config["plugin"];
 	for (const each of Array.isArray(plugins) ? (plugins as unknown[]) : []) {
 		const spec: unknown = Array.isArray(each) ? each[0] : each;

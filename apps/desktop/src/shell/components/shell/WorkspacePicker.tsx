@@ -387,7 +387,11 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
         ...(newBranch === undefined ? [] : [newBranch]),
         ...sshHostItems(sshHosts),
       ]}
-      pinned={ACTIONS}
+      pinned={
+        chooseWorkspaceFolder === undefined
+          ? ACTIONS.filter(({ id }) => id !== OTHER_FOLDER)
+          : ACTIONS
+      }
       waiting={pickerBusy ? "ワークスペースを検索中…" : undefined}
       emptyNoMatch={
         isHomeOrAbsolutePath(query.trim())
@@ -425,7 +429,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
           // The native chooser is a question of its own, asked by the machine
           // rather than by DevHub, so the sheet gets out of its way first.
           finish(async () => {
-            const path = await chooseWorkspaceFolder();
+            const path = await chooseWorkspaceFolder?.();
             // A folder the person picked in the native chooser is one that
             // exists; there is nothing to make.
             if (path) await selectWorkspacePicker(path, false);

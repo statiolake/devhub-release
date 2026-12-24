@@ -263,12 +263,8 @@ export function answerConversations(options: ConversationIpcOptions): void {
 			ask(agentId, (its) => its.command({ kind: "stop-task", task })),
 		runInBackground: (agentId, call) =>
 			ask(agentId, (its) => its.command({ kind: "background", call })),
-		answer: async (agentId, request, answer) => {
-			await ask(agentId, (its) =>
-				its.command({ kind: "answer", request, answer }),
-			);
-			options.drafts.answered(agentId, request);
-		},
+		answer: (agentId, request, answer) =>
+			ask(agentId, (its) => its.command({ kind: "answer", request, answer })),
 		cancelLimitResume: (agentId) =>
 			ask(agentId, (its) => its.cancelLimitResume()),
 		followAgain: (agentId) => ask(agentId, (its) => its.followAgain()),

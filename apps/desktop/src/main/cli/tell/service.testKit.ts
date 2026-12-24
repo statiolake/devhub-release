@@ -95,7 +95,7 @@ import { fakeOf, unasked } from "../../../model/fake.testKit.js";
 import {
 	landingTab,
 	tabOrder,
-	type TabOf,
+	type SidebarRow,
 } from "../../../model/sidebarOrder.js";
 import type { ExecRequest, Runtime } from "../../runtime/runtime.js";
 import { CHECKOUT_ARGUMENTS } from "../../shell/folderInGit.js";
@@ -132,7 +132,7 @@ export function agent(said: Partial<AgentSaid> = {}): AgentSaid {
 }
 
 /** Whether `row` of the Sidebar is this Workspace's: its own, or an Agent's of it. */
-function holds(space: SaidWorkspace, row: TabOf<string, string>): boolean {
+function holds(space: SaidWorkspace, row: SidebarRow): boolean {
 	return row.kind === "workspace"
 		? row.workspaceId === space.id
 		: space.agents.some((one) => one.id === row.agentId);
@@ -941,13 +941,15 @@ export class FakePorts implements TellPorts {
 		this.calls.push(`close ${workspaceId} ${JSON.stringify({ folder, ends })}`);
 		if (this.closed instanceof Error) return Promise.reject(this.closed);
 		if (this.closed.kind === "closed") {
-			const rows = tabOrder<string, string>(this.spaces);
+			const rows = tabOrder(this.spaces);
 			const gone = this.spaces.find((one) => one.id === workspaceId);
 			this.spaces = this.spaces.filter((one) => one !== gone);
 			const landed =
 				gone?.selected === true
-					? landingTab(rows, { kind: "workspace", workspaceId }, (row) =>
-							this.spaces.some((one) => holds(one, row)),
+					? landingTab(
+							rows,
+							{ kind: "workspace", workspaceId: gone.id },
+							(row) => this.spaces.some((one) => holds(one, row)),
 						)
 					: undefined;
 			if (landed !== undefined && landed.kind !== "orchestrator")
@@ -1223,12 +1225,16 @@ export function viaSocket(
 		JSON.stringify({ kind: "tell", argv, cwd: "/", home: "/home/d" }),
 	);
 	if (request.kind !== "tell") throw new Error("not a tell request");
-	const words = tellFromWords(
-		request.argv,
-		request.cwd,
-		request.home,
-		undefined,
-	);
+	const read = (files?: Readonly<Record<string, string>>) =>
+		tellFromWords(request.argv, request.cwd, request.home, undefined, files);
+	let words = read();
+	// The files it names are read by the command, and sent.
+	if (words.kind === "needs-files")
+		words = read(
+			Object.fromEntries(
+				words.paths.map((path) => [path, readFileSync(path, "base64")]),
+			),
+		);
 	if (words.kind !== "tell") throw new Error(JSON.stringify(words));
 	return service.run(words.command, caller);
 }

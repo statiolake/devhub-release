@@ -27,6 +27,7 @@ import {
 	type McpState,
 	type Transcript,
 } from "../../../model/conversation.js";
+import type { LimitResumer } from "./limitResume.js";
 import type { PromptCache } from "../../../model/usage.js";
 import type {
 	AgentFailure,
@@ -228,6 +229,16 @@ function goesOn(
 	return status === "idle" && reading.saying === true ? "working" : status;
 }
 
+/** A conversation nobody follows, and why: it is not read at all, whatever the last thing it said was. */
+export function unfollowed(reason: Reason): ConversationObservation {
+	return {
+		status: "unknown",
+		standing: { at: "unread" },
+		activity: undefined,
+		failure: { code: "conversation_host_lost", reason },
+	};
+}
+
 export function observeConversation(
 	reading: ConversationReading,
 ): ConversationObservation {
@@ -244,29 +255,21 @@ export function observeConversation(
 			},
 		};
 	}
-	// A conversation DevHub cannot follow is not read at all, whatever the last
-	// thing it said was: the status is the one for "nobody is reading it".
 	if (lost !== undefined) {
 		const next =
 			lost.code === "sign_in_failed"
 				? "マシンに再びサインインすれば、DevHub は止まったところから続けます。"
 				: "DevHub は毎回試し直し、できるようになれば止まったところから続けます。";
-		return {
-			status: "unknown",
-			standing: { at: "unread" },
-			activity: undefined,
-			failure: {
-				code: "conversation_host_lost",
-				// The same words every attempt: a new reason is a new failure on the pane.
-				reason: !followedAgainByItself(lost)
-					? { message: lost.message, shown: lost.shown }
-					: reasonIn(
-							lost,
-							(why) => `${why} ${next}`,
-							(why) => `${why}${next}`,
-						),
-			},
-		};
+		// The same words every attempt: a new reason is a new failure on the pane.
+		return unfollowed(
+			!followedAgainByItself(lost)
+				? { message: lost.message, shown: lost.shown }
+				: reasonIn(
+						lost,
+						(why) => `${why} ${next}`,
+						(why) => `${why}${next}`,
+					),
+		);
 	}
 	const { state } = transcript;
 	return {
@@ -294,10 +297,7 @@ export function observeConversation(
 						: {
 								stopped:
 									stopped.kind === "limit"
-										? {
-												...stopped,
-												resetsAt: stopped.resetsAt ?? reading.limitResetsAt,
-											}
+										? { ...stopped, over: false, ...reading.limit }
 										: stopped,
 							}),
 				},
@@ -459,8 +459,8 @@ export interface ConversationReading {
 	readonly saying?: boolean;
 	/** When DevHub will compact the idle conversation to beat its cache's expiry, if it will. */
 	readonly autoCompactAt?: number | undefined;
-	/** When the usage limit it stands stopped at resets, as its CLI reports it (`LimitResumer.reported`). */
-	readonly limitResetsAt?: number | undefined;
+	/** The usage limit it stands stopped at, by the one that knows when it is over (`LimitResumer.limit`). */
+	readonly limit?: LimitResumer["limit"];
 	/**
 	 * The journal an earlier DevHub read is being read again (attaching after a
 	 * restart of DevHub): what it shows is the past, not work happening now.

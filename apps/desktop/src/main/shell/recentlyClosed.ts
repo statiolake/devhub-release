@@ -24,6 +24,7 @@ import {
 	workspaceLocation,
 	type WorkspaceLocation,
 	type RequestedLocation,
+	workspaceAt,
 } from "../../model/location.js";
 import type { Agent, AgentSpot } from "../../model/agent.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -60,7 +61,6 @@ import {
 	type ClosedAgentRecord,
 	type ClosedEntryRecord,
 	type ClosedPageRecord,
-	type ClosedPlaceRecord,
 	type ClosedWorktreeRecord,
 } from "../../model/recentlyClosed.js";
 import type { WorktreeWanted } from "../../model/worktrees.js";
@@ -331,11 +331,11 @@ export class RecentlyClosed {
 		return closedEntryLabel(entry, this.#homeOf(entry.place));
 	}
 
-	#folderOf(place: ClosedPlaceRecord): string {
+	#folderOf(place: RequestedLocation): string {
 		return closedPlaceLabel(place, this.#homeOf(place));
 	}
 
-	#homeOf(place: ClosedPlaceRecord): string | undefined {
+	#homeOf(place: RequestedLocation): string | undefined {
 		return this.#ports.homeOf(workspaceLocation(place));
 	}
 
@@ -463,11 +463,12 @@ export class RecentlyClosed {
 	}
 
 	/** The open Workspace on this place, if there is one. */
-	#openWorkspaceAt(place: ClosedPlaceRecord): Workspace | undefined {
-		const key = locationKey(place);
-		return this.#ports
-			.model()
-			.workspaces.find((workspace) => locationKey(workspace.location) === key);
+	#openWorkspaceAt(place: RequestedLocation): Workspace | undefined {
+		return workspaceAt(
+			this.#ports.model().workspaces,
+			machineIdOf(place),
+			place.path,
+		);
 	}
 
 	/**
@@ -476,7 +477,7 @@ export class RecentlyClosed {
 	 * that may pass.
 	 */
 	async #openClosedPlace(
-		place: ClosedPlaceRecord,
+		place: RequestedLocation,
 		progress: { opened: boolean },
 		worktree?: ClosedWorktreeRecord,
 	): Promise<WorkspaceId> {
@@ -663,7 +664,7 @@ export class RecentlyClosed {
 	 */
 	async #resumeClosedAgent(
 		workspaceId: WorkspaceId,
-		place: ClosedPlaceRecord,
+		place: RequestedLocation,
 		agent: ClosedAgentRecord,
 		at?: AgentSpot,
 	): Promise<AgentId> {

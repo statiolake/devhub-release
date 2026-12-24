@@ -38,15 +38,14 @@
  *   of a script of a reachable world, and refused with every other place.
  * - What a command may carry is a list (`WORLD_COMMANDS`): a parameter
  *   nobody has read is refused.
- * - A world name that is Electron's, or another refused world's, is not the
+ * - A world name that is Electron's, DevHub's (`devhubWorlds.ts`), or another refused world's, is not the
  *   Agent's to create, to run scripts in, or to bind into.
  *
  * Pure: the mux asks it (`debuggerMux.ts`), and a test holds it.
  */
 
-import { PROMPT_WORLD_NAME } from "../../ipc/tabPage.js";
 import { joined } from "../../model/japaneseSpacing.js";
-import { DEVHUB_WORLD } from "./elementIdentity.js";
+import { DEVHUB_WORLDS } from "./devhubWorlds.js";
 
 /** The name Electron gives the isolated world its preload and sandbox bundle run in. */
 export const ELECTRON_WORLD = "Electron Isolated Context";
@@ -316,12 +315,7 @@ export class PageWorlds {
 	/** Names of worlds that are not the Agent's. */
 	private readonly refusedNames = new Set<string>([
 		ELECTRON_WORLD,
-		// DevHub's own, where the person's comments are named and found
-		// (`elementIdentity.ts`): not an Agent's to join by name.
-		DEVHUB_WORLD,
-		// The world the tab preload borrows Chromium's `prompt` from
-		// (`preload/tabPage.ts`): nothing of an Agent's.
-		PROMPT_WORLD_NAME,
+		...DEVHUB_WORLDS,
 	]);
 
 	private session(key: string): SessionWorlds {

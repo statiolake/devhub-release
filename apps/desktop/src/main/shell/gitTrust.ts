@@ -28,6 +28,11 @@ import type { Notices } from "./notices.js";
  */
 const KEPT_MS = 5 * 60_000;
 
+/**
+ * By the folder's text as git is run in it, not by `folderKey`: a `..` after a
+ * symlink is another folder than the text without it, and the answer kept here
+ * is whether that folder's programs may run.
+ */
 const keyOf = (machine: MachineId, folder: string): string =>
 	`${machine}\0${folder}`;
 

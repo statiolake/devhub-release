@@ -29,6 +29,7 @@ import { privateDirectory } from "../runtime/privateDirectory.js";
 import { failureAnswer, failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import { handedOut } from "../secrets/handedOut.js";
+import { TasksOff } from "../orchestrator/taskStore.js";
 import { injected } from "../../model/injectedTexts.js";
 import {
 	parseControlRequest,
@@ -130,7 +131,6 @@ export interface ControlHandlers {
 		origin: string | undefined,
 		machine: MachineId,
 		as?: string | undefined,
-		context?: string | undefined,
 		gone?: AbortSignal,
 		connection?: Socket,
 	): Promise<{ readonly message: string; readonly data: unknown }>;
@@ -588,7 +588,6 @@ async function answerTell(
 					request.origin,
 					machine,
 					words.as,
-					request.context,
 					waiter.gone,
 					connection,
 				);
@@ -601,7 +600,11 @@ async function answerTell(
 			} catch (error) {
 				return {
 					ok: false,
-					message: refusalWords(failureSaid(error)),
+					// A 困りごと is on the board too: with that off, none can be made.
+					message:
+						error instanceof TasksOff
+							? failureSaid(error)
+							: refusalWords(failureSaid(error)),
 					json: words.json,
 				};
 			}

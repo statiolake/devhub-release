@@ -25,9 +25,6 @@ import type {
 	Variant,
 } from "./ports.js";
 
-/** A page of a kind, as a key. */
-export const pageKindKey = (of: PageKind, page: string) => `${of}\u0000${page}`;
-
 /** A page that ends with the pane that owns it. */
 export interface EndingPage {
 	readonly of: PageKind;

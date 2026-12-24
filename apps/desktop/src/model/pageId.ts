@@ -4,9 +4,12 @@ import type { Brand } from "./brand.js";
 
 export type PageId = Brand<string, "PageId">;
 
-/** Whether `raw` is a page's id: `r` and eight of `a-z0-9`. */
+/** How many letters and digits follow the `r` of a page's id. */
+export const PAGE_ID_LETTERS = 8;
+
+/** Whether `raw` is a page's id: `r` and `PAGE_ID_LETTERS` of `a-z0-9`. */
 export function isPageId(raw: string): raw is PageId {
-  return /^r[a-z0-9]{8}$/u.test(raw);
+  return raw.length === 1 + PAGE_ID_LETTERS && /^r[a-z0-9]+$/u.test(raw);
 }
 
 export function pageId(raw: string): PageId {
@@ -19,7 +22,7 @@ export function pageId(raw: string): PageId {
 export function mintPageId(random: () => number = Math.random): PageId {
   const letters = "abcdefghijklmnopqrstuvwxyz0123456789";
   let id = "r";
-  for (let i = 0; i < 8; i++)
+  for (let i = 0; i < PAGE_ID_LETTERS; i++)
     id += letters[Math.floor(random() * letters.length)];
   return pageId(id);
 }

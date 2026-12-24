@@ -72,6 +72,11 @@ export class KeptDrawings<T> {
   }
 }
 
+/** What a drawing of `source` under `theme` is kept by. */
+export function drawingKey(source: string, theme: unknown): string {
+  return `${JSON.stringify(theme)}\n${source}`;
+}
+
 /** A library's drawings of a source, under a theme where it has one. */
 export interface Renderer<T, Theme> {
   readonly render: (source: string, theme: Theme) => Promise<T>;

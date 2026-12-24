@@ -5,6 +5,7 @@
  * whole status bar, with the file's language, indent and line ends.
  */
 
+import type { SearchCount } from "../core/search";
 import { GIT_STATE_WORDS, type GitFileState } from "../../model/gitChanges";
 import type { FileStatusMark } from "./bufferFiles";
 import { MODE_NAMES } from "../core/modeNames";
@@ -133,13 +134,6 @@ export function statusLine(
         ? {}
         : { position: `${String(state.line)}/${String(state.rows)}` }),
   };
-}
-
-/** A search's matches, as the status bar counts them: which one the cursor is at, of how many (`12/24`). */
-export interface SearchCount {
-  readonly pattern: string;
-  readonly index: number;
-  readonly total: number;
 }
 
 /** What is true of a text alone (`isText`). */

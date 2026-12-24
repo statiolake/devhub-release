@@ -8,6 +8,9 @@
  * open. Reads (a snapshot, a CDP `Runtime.evaluate`) are folded into one line
  * per burst, so a Playwright session's hundreds of calls are a readable log,
  * and so is one failure said again and again.
+ * What was done in a page nothing is kept of (`keeps`, `browserContainer.ts`)
+ * is a line of this run's only: never in the file, so a private tab leaves no
+ * address there. The Agent and the pane read it while DevHub runs.
  * Lines older than `KEEP_DAYS` are dropped when the log is opened. A line that
  * cannot be written stops nothing it is about: it waits in memory and is said
  * to be missing (`storage/appendedFile.ts`).
@@ -15,6 +18,7 @@
 
 import { DAY_MS } from "../../model/clock.js";
 import { existsSync, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { failureText } from "../../model/failure.js";
 import {
 	detailOf,
@@ -22,6 +26,7 @@ import {
 	number,
 	optional,
 	record,
+	tagged,
 	text,
 	type ReadBy,
 } from "../../model/stateReading.js";
@@ -38,10 +43,21 @@ const FOLD_MS = 2_000;
 /** The road an Agent acts in a browser by: a verb, the DevTools protocol, a `browser run`. */
 export type AgentRoad = Exclude<AuditEntry["road"], "page" | "ssh">;
 
+/** Who a line is of. */
+const callers = {
+	agent: { agentId: text },
+	/** Nobody's Agent: what a terminal ran. */
+	terminal: {},
+	/** DevHub's own ssh, for the host it was opening. */
+	devhub: { host: text },
+	/** A line that has who it is of as `agentId`, an Agent's id or words: what it says. */
+	said: { agentId: text },
+};
+
 /** A line of the log, as it is read back: what `AuditEntry` is declared by. */
 const auditEntry = record({
 	at: number,
-	agentId: text,
+	by: tagged("kind", callers),
 	/**
 	 * `cli`, `cdp` or `script` (a `browser run`'s own actions): which road it
 	 * came by; `page`, what the page the Agent had did by itself (a download
@@ -64,10 +80,35 @@ const auditEntry = record({
 	count: optional(number),
 });
 
+/** A line of the file. One with no `by` has its `agentId`, and is read by it. */
+function entryOf(line: string): AuditEntry {
+	const raw = JSON.parse(line) as Record<string, unknown> | null;
+	return auditEntry(
+		"",
+		typeof raw?.["agentId"] === "string" && raw["by"] === undefined
+			? { ...raw, by: { kind: "said", agentId: raw["agentId"] } }
+			: raw,
+	);
+}
+
 /** What a line's age is read by. */
 const dated = record({ at: number });
 
 export type AuditEntry = Readonly<ReadBy<typeof auditEntry>>;
+
+/** Who DevHub writes a line of. */
+export type AuditCaller = Exclude<AuditEntry["by"], { readonly kind: "said" }>;
+
+/** What came of an act, for its line, and by whose rule the line is kept. */
+export interface AuditedAct extends Omit<AuditEntry, "at" | "by"> {
+	readonly by: AuditCaller;
+	/**
+	 * Whether the line outlives this run: as the page it was on does (`keeps`);
+	 * that of an act on no page does, and of a secret's use, which is the
+	 * person's record of it.
+	 */
+	readonly kept: boolean;
+}
 
 /** The log's latest lines, and what of them could not be read, for whoever asked for it. */
 export interface AuditHistory {
@@ -97,7 +138,8 @@ export function isRead(action: string): boolean {
  * page. A refusal is always a line of its own.
  */
 function sameLine(one: AuditEntry, other: AuditEntry): boolean {
-	if (one.agentId !== other.agentId || one.road !== other.road) return false;
+	if (!isDeepStrictEqual(one.by, other.by) || one.road !== other.road)
+		return false;
 	if (one.outcome === "ok" && other.outcome === "ok")
 		return isRead(one.action) && isRead(other.action);
 	return (
@@ -132,7 +174,9 @@ export function typedLength(
 export class AuditLog {
 	private readonly file: AppendedFile | undefined;
 	private readonly now: () => number;
-	private pending: { entry: AuditEntry; count: number } | undefined;
+	private pending:
+		| { entry: AuditEntry; count: number; kept: boolean }
+		| undefined;
 	/** The line being folded, for the last write as DevHub quits; nothing to do once it is written. */
 	private readonly unfolded: FileBehind | undefined;
 	private flushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -159,11 +203,12 @@ export class AuditLog {
 	 * One action. One that says no more than the last did (`sameLine`) and is
 	 * close to it is folded into it.
 	 */
-	record(entry: Omit<AuditEntry, "at">): void {
+	record({ kept, ...entry }: AuditedAct): void {
 		const full = handedOut.masked<AuditEntry>({ at: this.now(), ...entry });
 		const { pending } = this;
 		if (
 			pending !== undefined &&
+			pending.kept === kept &&
 			sameLine(pending.entry, full) &&
 			full.at - pending.entry.at <= FOLD_MS
 		) {
@@ -172,12 +217,12 @@ export class AuditLog {
 		}
 		this.flush();
 		if (!sameLine(full, full)) {
-			this.write(full);
+			this.write(full, kept);
 			return;
 		}
-		this.pending = { entry: full, count: 1 };
+		this.pending = { entry: full, count: 1, kept };
 		// DevHub may quit before the line is written.
-		if (this.unfolded !== undefined) isBehind(this.unfolded);
+		if (kept && this.unfolded !== undefined) isBehind(this.unfolded);
 		this.flushTimer = setTimeout(() => this.flush(), FOLD_MS);
 		this.flushTimer.unref?.();
 	}
@@ -189,7 +234,7 @@ export class AuditLog {
 		const pending = this.pending;
 		this.pending = undefined;
 		if (pending === undefined) return;
-		const { entry, count } = pending;
+		const { entry, count, kept } = pending;
 		this.write(
 			count === 1
 				? entry
@@ -199,13 +244,16 @@ export class AuditLog {
 						...(entry.outcome === "ok" ? { action: "reads" } : {}),
 						count,
 					},
+			kept,
 		);
 	}
 
 	/** The latest lines of one Agent, oldest first. */
 	lines(agentId: string, last = 50): readonly AuditEntry[] {
 		this.flush();
-		return this.recent.filter((one) => one.agentId === agentId).slice(-last);
+		return this.recent
+			.filter(({ by }) => by.kind === "agent" && by.agentId === agentId)
+			.slice(-last);
 	}
 
 	/**
@@ -233,7 +281,7 @@ export class AuditLog {
 		const whys: string[] = [];
 		for (const line of [...lines, ...this.file.waiting].slice(-last))
 			try {
-				entries.push(auditEntry("", JSON.parse(line)));
+				entries.push(entryOf(line));
 			} catch (error: unknown) {
 				whys.push(detailOf(error));
 			}
@@ -245,10 +293,10 @@ export class AuditLog {
 				};
 	}
 
-	private write(entry: AuditEntry): void {
+	private write(entry: AuditEntry, kept: boolean): void {
 		this.recent.push(entry);
 		if (this.recent.length > 1_000) this.recent.splice(0, 200);
-		this.file?.append(JSON.stringify(entry));
+		if (kept) this.file?.append(JSON.stringify(entry));
 	}
 
 	/** Drop the lines older than `KEEP_DAYS`. */

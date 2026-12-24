@@ -27,28 +27,23 @@ export function treeMenuItems(
         label: entry.title,
       })),
   );
-  const groups: readonly (readonly FileTreeCommandId[])[] = [
-    ["newFile", "newFolder"],
-    ["cut", "copy", "paste", "duplicate"],
-    ["rename", "trash"],
-    ["copyPath", "copyRelativePath"],
-    ["setRoot", "revealInFinder", "openInTerminal"],
-  ];
   const bindings = placeBindings("files");
-  const items: ContextMenuItem[] = groups.flatMap((group, g) =>
-    group.map((id, i): ContextMenuItem => {
-      const command = FILE_TREE_COMMANDS.find((one) => one.id === id);
+  const items = FILE_TREE_COMMANDS.map(
+    ({ id, title, group }, i): ContextMenuItem => {
       const name = pageCommandName("files", id);
+      const before = FILE_TREE_COMMANDS[i - 1];
       return {
         id,
         ...menuLabel(
-          command?.title ?? id,
+          title,
           bindings.filter((one) => one.command === name).map((one) => one.keys),
         ),
-        ...(g > 0 && i === 0 ? { separatorBefore: true as const } : {}),
+        ...(before !== undefined && before.group !== group
+          ? { separatorBefore: true as const }
+          : {}),
         ...(applies(id) ? {} : { enabled: false as const }),
       };
-    }),
+    },
   );
   extensions.forEach((item, i) => {
     items.push(i === 0 ? { ...item, separatorBefore: true } : item);

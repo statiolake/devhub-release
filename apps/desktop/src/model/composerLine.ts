@@ -1,17 +1,24 @@
 /**
- * The one reading of a line DevHub answers itself with words after its
- * command (`/goal <目標>`), typed in a GUI Agent's composer. The composer does
- * what it says and reads nothing of its own.
+ * The one reading of a line DevHub answers itself, typed in a GUI Agent's
+ * composer: a command alone (`/model`), or with words after it (`/goal <目標>`).
+ * The composer does what it says and reads nothing of its own.
  */
 
+import { slashArgs } from "./slashLine.js";
 import {
   LOOP_SLASH,
   loopArgsOf,
   loopRequestOf,
   type PersonsLoopRequest,
 } from "./agentLoop.js";
-import type { SessionFacts, SlashCommand } from "./conversation.js";
+import {
+  routeTakesWords,
+  type SessionFacts,
+  type SlashCommand,
+} from "./conversation.js";
 import { goalArgsOf, goalRequestOf, type GoalRequest } from "./goal.js";
+
+const ASIDE_COMMAND = "btw";
 
 /**
  * The commands that are DevHub's own whatever the Agent is: offered in every
@@ -20,7 +27,7 @@ import { goalArgsOf, goalRequestOf, type GoalRequest } from "./goal.js";
 export const OWN_COMMANDS: readonly SlashCommand[] = [
   {
     trigger: "/",
-    name: "btw",
+    name: ASIDE_COMMAND,
     description: "横の質問: 作業を止めず、会話に残さずに、この会話について聞く",
     argumentHint: "[質問]",
     route: "aside",
@@ -44,6 +51,8 @@ export function composerCommands(
 }
 
 export type ComposerLine =
+  /** One of the session's that takes no words, typed out whole: that command chosen. */
+  | { readonly kind: "command"; readonly command: SlashCommand }
   /** Asked on the side (`model/aside.ts`); no question: only its pane is opened. */
   | { readonly kind: "aside"; readonly question: string | undefined }
   /** Asked of the Agent's goal at once, never sent as words. */
@@ -56,15 +65,21 @@ export type ComposerLine =
 /** What `text` asks of DevHub in this session; undefined for words to the Agent. */
 export function composerLineOf(
   text: string,
-  session: Pick<SessionFacts, "goals">,
+  session: SessionFacts,
   /** Images are attached to it. */
   withImages: boolean,
 ): ComposerLine | undefined {
-  const aside = /^\s*\/btw(?:\s+([\s\S]*))?$/u.exec(text);
-  if (aside !== null) {
+  const command = session.commands.find(
+    (one) =>
+      !routeTakesWords(one.route) &&
+      text.trim() === `${one.trigger}${one.name}`,
+  );
+  if (command !== undefined) return { kind: "command", command };
+  const aside = slashArgs(text, ASIDE_COMMAND);
+  if (aside !== undefined) {
     if (withImages)
       return { kind: "refused", reason: "横の質問には画像を付けられません。" };
-    const question = aside[1]?.trim() ?? "";
+    const question = aside.trim();
     return { kind: "aside", question: question === "" ? undefined : question };
   }
   const goal = session.goals === undefined ? undefined : goalArgsOf(text);

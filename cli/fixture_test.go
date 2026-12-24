@@ -95,7 +95,7 @@ func TestKnownFixture(t *testing.T) {
 		Frames            frames
 	}
 	type variables struct {
-		ControlSocket, Machine, Origin, Context, LaunchCommand string
+		ControlSocket, Machine, Origin, LaunchCommand string
 	}
 	type known struct {
 		Variables                                         variables
@@ -116,7 +116,7 @@ func TestKnownFixture(t *testing.T) {
 	command := known{
 		Variables: variables{
 			ControlSocket: ControlSocketVariable, Machine: MachineVariable, Origin: OriginVariable,
-			Context: ContextVariable, LaunchCommand: LaunchCommandVariable,
+			LaunchCommand: LaunchCommandVariable,
 		},
 		InstallHint:    InstallCommandHint,
 		ClipboardBytes: MaxClipboardBytes, AttachmentBytes: MaxAttachment, AttachmentsBytes: MaxAttachmentTotal,
@@ -181,7 +181,6 @@ func TestRequestFixture(t *testing.T) {
 	caller := Caller{Origin: "ssh:box\tw1\tA1"}
 	inPane := caller
 	inPane.Tty = func() string { return "/dev/pts/7" }
-	inPane.Context = "member 12"
 	var lines [][]byte
 	add := func(request Request) {
 		line, err := encodeLine(request)

@@ -12,6 +12,19 @@
 
 import type { Wording } from "./notice.js";
 
+/**
+ * Why nothing of a folder is taken: `place`, its repository or folder in
+ * words, is not trusted; or (`unknown`) whether it is could not be told,
+ * which counts as not. To go before what is not done for it, or 「です」.
+ */
+export function forWantOfTrust(
+  trust: { readonly place: string } | { readonly unknown: string },
+): string {
+  return "unknown" in trust
+    ? "フォルダを信頼しているか判断できなかったため"
+    : `${trust.place} を信頼していないため`;
+}
+
 export type SettingsProblemKind =
   /** The file was not read: it could not be opened, or is not its format. */
   | "unread"
@@ -110,11 +123,7 @@ export function untrustedCondition(
         ? ""
         : `${idle === "" ? "、" : ""}フォルダの ${files.join("、")} を読んでいません。`
     }`,
-    detail: `${
-      "unknown" in trust
-        ? "フォルダを信頼しているかどうかを判断できなかったためです。"
-        : `${trust.place} を信頼していないためです。`
-    }${
+    detail: `${forWantOfTrust(trust)}です。${
       servers.length === 0
         ? ""
         : "信頼するまで、補完や診断、定義へのジャンプは使えません。"

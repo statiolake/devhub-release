@@ -4,7 +4,7 @@
  * (`ipc/picker.ts`).
  */
 
-import type { SessionId } from "../model/ids.js";
+import type { AgentId, SessionId } from "../model/ids.js";
 import type { RequestedLocation } from "../model/location.js";
 import {
 	flag,
@@ -49,7 +49,7 @@ export interface PastSessionWire {
 	/** What the open Agent on it is called, or what a person named the one that ran it. */
 	readonly agentName?: string;
 	/** The open Agent on it: choosing the row goes there. */
-	readonly liveAgentId?: string;
+	readonly liveAgentId?: AgentId;
 }
 
 /** The worktree an earlier session ran in, when it is not the Workspace's own. */

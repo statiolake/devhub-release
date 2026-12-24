@@ -12,6 +12,7 @@ import { usePromptCache } from "../../sidebar/SidebarContext";
 import { Glyph, type GlyphName } from "./icons";
 import { DIRECT_TALK_STATE } from "../../../model/directTalk";
 import { StatusMark, unreadShows } from "../StatusMark";
+import { treeItemId } from "./treeItem";
 import { agentMark } from "./status";
 import {
   agentAsleep,
@@ -165,7 +166,7 @@ export const AgentRowItem = memo(function AgentRowItem({
             <StatusMark {...mark} />
           </span>
           <RowSelect
-            treeItemId={`agent:${agent.id}`}
+            treeItemId={treeItemId("agent", agent.id)}
             context={{ kind: "agent", agentId: agent.id }}
             selected={agentSelected}
             label={`${agentDescription}${model === undefined ? "" : `、モデル ${model}`}`}

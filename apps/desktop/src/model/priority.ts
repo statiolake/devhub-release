@@ -6,7 +6,7 @@
  * descending priority (`priorityOrder`). Nothing else orders them.
  */
 
-import type { TaskId } from "./orchestrationIds.js";
+import { taskMark, type TaskId } from "./orchestrationIds.js";
 import { Refusal } from "./refusal.js";
 
 /** A task as priority reads it. */
@@ -19,8 +19,8 @@ export interface Prioritized {
 /** Where a priority goes: a value, or just ahead of / behind an open task. */
 export type PriorityPlace =
   | { readonly value: number }
-  | { readonly before: number }
-  | { readonly after: number };
+  | { readonly before: TaskId }
+  | { readonly after: TaskId };
 
 /** A refusal about priority, said to the caller as it is. */
 export class PriorityError extends Refusal {}
@@ -105,7 +105,7 @@ export function resolvePriority(
       const above = between(value, others[at + 1]);
       const below = between(others[at - 1], value);
       throw new PriorityError(
-        `priority ${priorityWords(value)} is %${String(holder.id)}'s: priorities are unique among open tasks. Free next to it: ${priorityWords(above)} (just above %${String(holder.id)}) or ${priorityWords(below)} (just below), or 'task new … --priority-before ${String(holder.id)}' / 'task new … --priority-after ${String(holder.id)}'.`,
+        `priority ${priorityWords(value)} is ${taskMark(holder.id)}'s: priorities are unique among open tasks. Free next to it: ${priorityWords(above)} (just above ${taskMark(holder.id)}) or ${priorityWords(below)} (just below), or 'task new … --priority-before ${String(holder.id)}' / 'task new … --priority-after ${String(holder.id)}'.`,
       );
     }
     return value;
@@ -113,7 +113,7 @@ export function resolvePriority(
   const anchorId = "before" in place ? place.before : place.after;
   if (anchorId === id)
     throw new PriorityError(
-      `%${String(anchorId)} cannot be placed next to itself.`,
+      `${taskMark(anchorId)} cannot be placed next to itself.`,
     );
   const anchor = tasks.find((one) => one.id === anchorId);
   if (
@@ -122,7 +122,7 @@ export function resolvePriority(
     anchor.priority === undefined
   )
     throw new PriorityError(
-      `%${String(anchorId)} is not an open task: there is no place next to it.`,
+      `${taskMark(anchorId)} is not an open task: there is no place next to it.`,
     );
   const value = anchor.priority;
   const at = others.indexOf(value);

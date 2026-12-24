@@ -40,6 +40,8 @@ import {
   oklchOf,
   withContrast,
   type Oklch,
+  HUE_SLOTS,
+  TEXT_CONTRAST,
 } from "./color.js";
 import type { Theme } from "./theme.js";
 
@@ -105,8 +107,6 @@ export interface EditorRoles {
   readonly tokenColors: readonly TokenColor[];
 }
 
-/** WCAG's AA for body text: every syntax role reads at least this well. */
-const TEXT_CONTRAST = 4.5;
 /** Comments are meant to recede, not to vanish: AA for large text. */
 const COMMENT_CONTRAST = 3;
 /** Line numbers and fold markers: present, below comments. */
@@ -121,8 +121,6 @@ const CANONICAL_HUE: Readonly<Record<number, number>> = {
   5: 330, // magenta
   6: 200, // cyan
 };
-
-const SLOTS = [1, 2, 3, 4, 5, 6] as const;
 
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -155,7 +153,7 @@ function hueSlots(theme: Theme): {
   readonly colors: Readonly<Record<number, string>>;
   readonly monochrome: boolean;
 } {
-  const raw = SLOTS.map((slot) =>
+  const raw = HUE_SLOTS.map((slot) =>
     readable(
       theme.palette[slot] ?? theme.foreground,
       theme.palette[slot + 8] ?? theme.foreground,
@@ -171,11 +169,11 @@ function hueSlots(theme: Theme): {
   };
   const monochrome = chromas.filter((c) => c < 0.03).length >= 4;
   const colors: Record<number, string> = {};
-  SLOTS.forEach((slot, index) => {
+  HUE_SLOTS.forEach((slot, index) => {
     let color = raw[index] ?? theme.foreground;
     if (!monochrome) {
       const greyed = (lch[index]?.c ?? 0) < 0.03;
-      const duplicate = SLOTS.slice(0, index).some(
+      const duplicate = HUE_SLOTS.slice(0, index).some(
         (earlier) => distance(colors[earlier] ?? "", color) < 0.04,
       );
       if (greyed || duplicate) {
@@ -320,4 +318,39 @@ export function editorRoles(theme: Theme): EditorRoles {
       rule(["markup.heading"], keyword, "bold"),
     ],
   };
+}
+
+/**
+ * The token colour a scope takes, as VS Code picks it: the rule whose
+ * scope is the longest prefix of it (`constant.numeric` before
+ * `constant`).
+ */
+export function tokenColorFor(
+  rules: readonly TokenColor[],
+  scope: string,
+): TokenColor | undefined {
+  let best: TokenColor | undefined;
+  let length = -1;
+  for (const rule of rules) {
+    for (const prefix of rule.scope) {
+      if (
+        (scope === prefix || scope.startsWith(`${prefix}.`)) &&
+        prefix.length > length
+      ) {
+        best = rule;
+        length = prefix.length;
+      }
+    }
+  }
+  return best;
+}
+
+/** What is drawn as code of `scope` is, in one colour. */
+export function scopeColour(
+  { colors, tokenColors }: EditorRoles,
+  scope: string,
+): string {
+  return (
+    tokenColorFor(tokenColors, scope)?.foreground ?? colors["editor.foreground"]
+  );
 }

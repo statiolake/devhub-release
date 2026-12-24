@@ -34,7 +34,7 @@ import type {
   Range,
   StateRef,
 } from "../context";
-import { ignorecase, smartcase, wrapscan } from "../options/search";
+import { wrapscan } from "../options/search";
 import { hlsearch, incsearch } from "../options/hlsearch";
 import { defineAction, defineEx, defineHook, defineState } from "../registry";
 import { comparePos, range } from "../types";
@@ -42,10 +42,11 @@ import {
   findMatch,
   lastSearch,
   matchesIn,
-  patternMatchCase,
   regexError,
-  searchMatchCase,
+  matchCaseFor,
   splitSearchOffset,
+  type SearchCount,
+  type TypedCount,
   type LastSearch,
   type Match,
 } from "../search";
@@ -126,17 +127,6 @@ export function shownLines(view: HighlightHost["view"]): LineSpan {
   };
 }
 
-function matchCaseOf(
-  host: Pick<HighlightHost, "option">,
-  pattern: string,
-): boolean {
-  return patternMatchCase(
-    pattern,
-    host.option(ignorecase),
-    host.option(smartcase),
-  );
-}
-
 function rangeOf(match: Match): Range {
   return range(match.start, match.end);
 }
@@ -158,7 +148,7 @@ export function searchHighlights(
   return matchesIn(
     host.buffer,
     last.pattern,
-    searchMatchCase(last, host.option(ignorecase), host.option(smartcase)),
+    matchCaseFor(host, last),
     lines.start,
     lines.end,
   ).map(rangeOf);
@@ -185,7 +175,7 @@ function drawnFor(host: HighlightHost): string {
     host.buffer.id,
     host.buffer.getVersionId(),
     last.pattern,
-    searchMatchCase(last, host.option(ignorecase), host.option(smartcase)),
+    matchCaseFor(host, last),
   ]);
 }
 
@@ -241,7 +231,7 @@ export function incsearchPreview(
 ): { current: Range; all: Range[] } | undefined {
   const { pattern } = splitSearchOffset(text, delimiter);
   if (pattern === "" || regexError(pattern) !== undefined) return undefined;
-  const matchCase = matchCaseOf(host, pattern);
+  const matchCase = matchCaseFor(host, { pattern });
   const found = findMatch(
     host.buffer,
     pattern,
@@ -286,16 +276,13 @@ export function typedSearchCount(
   text: string,
   delimiter: "/" | "?",
   from: Pos,
-):
-  | { readonly kind: "count"; readonly index: number; readonly total: number }
-  | { readonly kind: "invalid"; readonly reason: string }
-  | undefined {
+): TypedCount | undefined {
   const { pattern } = splitSearchOffset(text, delimiter);
   if (pattern === "") return undefined;
   const why = regexError(pattern);
   if (why !== undefined) return { kind: "invalid", reason: why };
   if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
-  const matchCase = matchCaseOf(host, pattern);
+  const matchCase = matchCaseFor(host, { pattern });
   const all = allMatches(host.buffer, pattern, matchCase);
   if (all.length === 0) return { kind: "count", index: 0, total: 0 };
   const found = findMatch(
@@ -334,23 +321,13 @@ const counted = new WeakMap<
 export function activeSearchCount(
   host: Pick<HighlightHost, "buffer" | "option" | "get">,
   head: Pos,
-):
-  | {
-      readonly pattern: string;
-      readonly index: number;
-      readonly total: number;
-    }
-  | undefined {
+): SearchCount | undefined {
   const last = host.get(lastSearch);
   if (last === undefined || host.get(switchedOff) === last) return undefined;
   if (last.pattern === "" || regexError(last.pattern) !== undefined)
     return undefined;
   if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
-  const matchCase = searchMatchCase(
-    last,
-    host.option(ignorecase),
-    host.option(smartcase),
-  );
+  const matchCase = matchCaseFor(host, last);
   const key = JSON.stringify([
     host.buffer.getVersionId(),
     last.pattern,

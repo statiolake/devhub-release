@@ -30,8 +30,9 @@
  */
 
 import { escalationRef } from "../../model/raised";
-import type { TaskId } from "../../model/orchestrationIds";
+import { taskMark, type TaskId } from "../../model/orchestrationIds";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import type { CredentialQuestionWire } from "../../ipc/appShell";
 import type { EscalationWire, TaskWire } from "../../ipc/orchestratorBoard";
 import type { PictureUpload } from "../../ipc/orchestrator";
 import { draftKey, draftOf, type BoardDraftFor } from "../../model/draft";
@@ -46,6 +47,8 @@ import type { VoiceApi } from "../../ipc/voice";
 import { MessageBox } from "../conversation/MessageBox";
 import { pressFocusesField } from "../conversation/fieldClick";
 import { failureWords } from "../failure";
+import { useModel } from "../model/documentModel";
+import { CredentialQuestionForm } from "../conversation/CredentialQuestionCard";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
 import { useBoardDraft, useBoardDrafts } from "./boardDrafts";
@@ -92,7 +95,53 @@ function goneWords(question: EscalationWire, gone: AnswerGone): string {
  * whoever draws it keys it by which it is.
  */
 export function TaskComposer(props: TaskComposerProps) {
-  return useBoardDrafts() ? <ComposerOfTask {...props} /> : null;
+  const drafts = useBoardDrafts();
+  const credential = useCredentialQuestion(props.question);
+  if (credential !== undefined)
+    return <CredentialAnswer question={credential} />;
+  return drafts ? <ComposerOfTask {...props} /> : null;
+}
+
+/** The question about a secret an escalation was raised on, while it stands. */
+function useCredentialQuestion(
+  escalation: EscalationWire | undefined,
+): CredentialQuestionWire | undefined {
+  const agent = escalation?.agentId;
+  const id = escalation?.credentialQuestion;
+  return useModel(["snapshot"], ({ snapshot }) =>
+    id === undefined
+      ? undefined
+      : snapshot?.workspaces
+          .flatMap((workspace) => workspace.agents)
+          .find((one) => one.id === agent)
+          ?.credentialQuestions?.find((one) => one.id === id),
+  );
+}
+
+/**
+ * A question of DevHub's about a secret, answered on its task as on the card
+ * in the member's conversation: the same question by the same call, so what
+ * is typed goes to main with the answer and never into the escalation, whose
+ * answer is kept and read by the leader. Answered, both are gone.
+ */
+function CredentialAnswer({
+  question,
+}: {
+  readonly question: CredentialQuestionWire;
+}) {
+  const reportFailure = useAgentsPart("reportFailure");
+  return (
+    <div className="orchestrator-composer" ref={keptClear}>
+      <CredentialQuestionForm
+        key={question.id}
+        question={question}
+        answer={(id, answer) =>
+          shellBridge().answerCredentialQuestion(id, answer)
+        }
+        reportFailure={reportFailure}
+      />
+    </div>
+  );
 }
 
 type TaskComposerProps = {
@@ -271,7 +320,7 @@ function ComposerOfTask(props: TaskComposerProps) {
   };
   const name =
     props.question === undefined
-      ? `%${String(props.task.id)}`
+      ? taskMark(props.task.id)
       : escalationRef(props.question.id);
   const choices = quickReplyCount(question, actions);
   return (

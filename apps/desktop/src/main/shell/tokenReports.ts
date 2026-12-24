@@ -4,8 +4,6 @@
  * of this DevHub (its Agents, Workspaces, tasks and plan windows) is here.
  */
 
-import { THIS_MACHINE } from "../../model/machineId.js";
-import { basename } from "node:path";
 import {
 	agentId as parseAgentId,
 	type AgentId,
@@ -27,7 +25,9 @@ import {
 	type TokenUsage,
 } from "../tokenUsage/tokenUsageWiring.js";
 import type { TokenReportContext } from "../tokenUsage/tokenUsageService.js";
-import type { SessionOwner } from "../../model/tokenReport.js";
+import { ownerRole, type SessionOwner } from "../../model/tokenReport.js";
+import { machineRanOn } from "../../model/taskAgents.js";
+import { isTokenCli } from "../../model/tokenTranscripts.js";
 import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 
 import type { Notices } from "./notices.js";
@@ -42,8 +42,6 @@ export interface TokenReportsPorts {
 	readonly services: LateServices;
 	/** The plans' windows, and what the API key spent. */
 	readonly usage: Pick<UsageReadout, "limits" | "spend">;
-	/** Each open Workspace's name, by its id. */
-	readonly labels: () => ReadonlyMap<string, string>;
 	/** The CLI session an Agent runs; undefined: not yet. */
 	readonly sessionNow: (agentId: AgentId) => Promise<SessionId | undefined>;
 	readonly notices: Pick<Notices, "fileSaid">;
@@ -60,13 +58,6 @@ export class TokenReports {
 
 	/** Start reading who used how many tokens, and give what a report is asked of (`Services.tokenUsage`). */
 	start(): TokenUsage {
-		const labels = () => this.#ports.labels();
-		const roleOf = (agentId: string, managed: boolean): SessionOwner["role"] =>
-			agentId === this.#ports.services.orchestrator.orchestratorAgentId
-				? "orchestrator"
-				: managed
-					? "worker"
-					: "unmanaged";
 		return startTokenUsage({
 			fileSaid: (said) => {
 				this.#ports.notices.fileSaid(said);
@@ -79,11 +70,13 @@ export class TokenReports {
 					runtime,
 				})),
 			agents: () => {
-				const named = labels();
-				return this.#ports.model().workspaces.flatMap((workspace) =>
+				const model = this.#ports.model();
+				const orchestrator =
+					this.#ports.services.orchestrator.orchestratorAgentId;
+				return model.workspaces.flatMap((workspace) =>
 					workspace.agents.flatMap((agent) => {
 						const cli = agent.profile.kind;
-						if (cli !== "claude" && cli !== "codex") return [];
+						if (!isTokenCli(cli)) return [];
 						return [
 							{
 								id: agent.id,
@@ -94,9 +87,8 @@ export class TokenReports {
 									profile: agent.profile.displayName,
 									machine: workspace.machine,
 									workspaceId: workspace.id,
-									workspaceLabel:
-										named.get(workspace.id) ?? basename(workspace.root),
-									role: roleOf(agent.id, agent.managed),
+									workspaceLabel: model.workspaceLabel(workspace.id),
+									role: ownerRole(agent, orchestrator),
 								} satisfies SessionOwner,
 							},
 						];
@@ -125,7 +117,7 @@ export class TokenReports {
 		const tasks = this.#ports.services.tasks.tasks();
 		const orchestratorId =
 			this.#ports.services.orchestrator.orchestratorAgentId;
-		const named = this.#ports.labels();
+		const model = this.#ports.model();
 		const claude = this.#ports.usage.limits
 			.report()
 			.clis.find((one) => one.cli === "claude");
@@ -157,9 +149,9 @@ export class TokenReports {
 				...(task.done === undefined ? {} : { done: true }),
 				agents: task.agents,
 			})),
-			workspaces: this.#ports.model().workspaces.map((workspace) => ({
+			workspaces: model.workspaces.map((workspace) => ({
 				id: workspace.id,
-				label: named.get(workspace.id) ?? basename(workspace.root),
+				label: model.workspaceLabel(workspace.id),
 				machine: workspace.machine,
 				root: workspace.root,
 			})),
@@ -174,22 +166,24 @@ export class TokenReports {
 					for (const entry of task.agents)
 						if (
 							entry.sessions.includes(session) &&
-							(entry.machine ?? THIS_MACHINE) === machine
+							machineRanOn(entry) === machine
 						)
 							return {
 								agentId: entry.agentId,
 								name: entry.name,
 								machine,
-								role:
-									entry.agentId === orchestratorId ? "orchestrator" : "worker",
+								role: ownerRole(
+									{ id: entry.agentId, managed: true },
+									orchestratorId,
+								),
 							};
-				if (cli !== "claude" && cli !== "codex") return undefined;
+				if (!isTokenCli(cli)) return undefined;
 				const record = this.#ports.recordOf(cli, session);
 				if (record?.name === undefined) return undefined;
 				return {
 					name: record.name,
 					machine,
-					role: record.managed === true ? "worker" : "unmanaged",
+					role: ownerRole({ managed: record.managed === true }, orchestratorId),
 				};
 			},
 		};

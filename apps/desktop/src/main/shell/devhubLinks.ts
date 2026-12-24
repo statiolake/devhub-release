@@ -29,7 +29,6 @@ import {
 	resolveDevhubLink,
 	linkTargetName,
 	type DevhubLink,
-	type DevhubLinkKind,
 	type LinkPlaces,
 } from "../../model/devhubLink.js";
 import {
@@ -51,6 +50,7 @@ import {
 	type LinkTarget,
 } from "../../ipc/links.js";
 import { COPIED_SHOWN_MS } from "../../model/noticeWords.js";
+import { onlyNamed } from "../../model/idNames.js";
 import { aliasedAgent, closedAgentLink } from "../../model/recentlyClosed.js";
 import { credentialsMissing, readGitHubToken } from "./ghCli.js";
 import { readItemKinds } from "./github.js";
@@ -58,7 +58,7 @@ import { readItemKinds } from "./github.js";
 import type { AppModel } from "../../model/appModel.js";
 import type { UserIntent } from "../../model/intents.js";
 import { type AppSnapshotWire, pageIntent } from "../../ipc/appShell.js";
-import type { PersistedAppState } from "../../model/stateRecord.js";
+import type { BesidesModel } from "../../model/stateRecord.js";
 import { answerCalls, type PageIpc } from "../pageIpc.js";
 import type { BoardWire } from "../orchestrator/boardWire.js";
 import type { OrchestratorService } from "../orchestrator/orchestratorService.js";
@@ -72,17 +72,6 @@ import type { RecentlyClosed } from "./recentlyClosed.js";
  * slot — copying again replaces it — taken down after `COPIED_SHOWN_MS`.
  */
 const LINK_COPIED_CONDITION = "link_copied";
-
-/** Why a link from outside names nothing open, by what it names. */
-const LINK_NOT_FOUND: Readonly<Record<DevhubLinkKind, string>> = {
-	agent: "このエージェントは開いていません。",
-	workspace: "このワークスペースは開いていません。",
-	file: "このファイルを含むワークスペースが開いていません。",
-	task: "このタスクはありません。",
-	escalation: "このエスカレーションはありません。",
-	orchestrator: "Orchestrator がありません。",
-	session: "このセッションを実行しているエージェントはありません。",
-};
 
 /** A link from outside that leads nowhere: one notice, and why. */
 function linkUnavailable(detail: string): NamedFailure {
@@ -101,7 +90,7 @@ export interface DevhubLinksPorts {
 	readonly notices: Pick<Notices, "report" | "resolve">;
 	/** What is kept over a restart: the ids an Agent had, and what was closed. */
 	readonly state: () => Pick<
-		Readonly<PersistedAppState>,
+		Readonly<BesidesModel>,
 		"agent_aliases" | "recently_closed"
 	>;
 	/** An intent, answered once everything it started has ended. */
@@ -230,7 +219,7 @@ export class DevhubLinks {
 		throw linkUnavailable(
 			closed !== undefined
 				? `${formatDevhubLink(link)}: ${closedLine(closed)} — 閉じたものは読むだけです`
-				: `${formatDevhubLink(link)}: ${LINK_NOT_FOUND[link.kind]}`,
+				: `${formatDevhubLink(link)}: ${found.reason}`,
 		);
 	}
 
@@ -307,8 +296,8 @@ export class DevhubLinks {
 	}
 
 	/**
-	 * The open Agent whose CLI is running `session` (its id, or a unique
-	 * prefix of 4+ characters), if one is: what a `devhub:session` link shows.
+	 * The open Agent whose CLI is running `session` (named by its id,
+	 * `onlyNamed`), if one is: what a `devhub:session` link shows.
 	 */
 	async agentRunningSession(session: string): Promise<string | undefined> {
 		const agents = this.#ports
@@ -320,11 +309,7 @@ export class DevhubLinks {
 				session: await this.#ports.sessionNow(agent.id),
 			})),
 		);
-		const exact = running.find((one) => one.session === session);
-		if (exact !== undefined) return exact.id;
-		if (session.length < 4) return undefined;
-		const prefixed = running.filter((one) => one.session?.startsWith(session));
-		return prefixed.length === 1 ? prefixed[0]!.id : undefined;
+		return onlyNamed(running, session, (one) => one.session)?.id;
 	}
 }
 

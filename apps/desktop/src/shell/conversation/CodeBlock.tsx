@@ -1,8 +1,10 @@
-import { memo, type CSSProperties, type ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton";
 import { HeaderName } from "./PreviewFigure";
 import { grammarFor } from "./highlight";
+import { fenceName } from "../../model/markdownCode";
 import { useColouring } from "./render/useRendered";
+import { Tokens } from "./Tokens";
 
 /**
  * One fenced code block of an answer.
@@ -31,7 +33,7 @@ export const CodeBlock = memo(function CodeBlock({
   const grammar = settled ? grammarFor(info) : undefined;
   const lines = useColouring(code, grammar);
 
-  const language = info?.trim().split(/\s+/, 1)[0];
+  const language = fenceName(info);
 
   return (
     <div className="conversation-code" data-language={language || undefined}>
@@ -48,23 +50,7 @@ export const CodeBlock = memo(function CodeBlock({
             ? code
             : lines.map((line, index) => (
                 <span className="conversation-code-line" key={index}>
-                  {line.map((token, at) =>
-                    token.light === undefined && token.dark === undefined ? (
-                      token.text
-                    ) : (
-                      <span
-                        key={at}
-                        style={
-                          {
-                            "--code-light": token.light ?? "currentColor",
-                            "--code-dark": token.dark ?? "currentColor",
-                          } as CSSProperties
-                        }
-                      >
-                        {token.text}
-                      </span>
-                    ),
-                  )}
+                  <Tokens tokens={line} />
                   {index < lines.length - 1 ? "\n" : null}
                 </span>
               ))}

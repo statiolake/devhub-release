@@ -1,0 +1,17 @@
+/**
+ * A text cut where what was found in it stands: the words between as they
+ * are, and each find in its place. `spans` in order, none over another.
+ */
+export function textParts<
+  Span extends { readonly start: number; readonly end: number },
+>(text: string, spans: readonly Span[]): readonly (string | Span)[] {
+  const parts: (string | Span)[] = [];
+  let at = 0;
+  for (const span of spans) {
+    if (span.start > at) parts.push(text.slice(at, span.start));
+    parts.push(span);
+    at = span.end;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return parts;
+}

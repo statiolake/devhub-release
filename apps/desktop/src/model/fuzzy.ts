@@ -30,6 +30,7 @@
  * Positions are UTF-16 indices into the candidate, ascending.
  */
 
+import { foldCase } from "./find.js";
 import { baseName } from "./pathNames.js";
 
 export interface FuzzyMatch {
@@ -167,11 +168,6 @@ function bonusAt(text: string, i: number, start: number): number {
   return 0;
 }
 
-const fold = (c: string): string => {
-  const lower = c.toLowerCase();
-  return lower.length === 1 ? lower : c;
-};
-
 /**
  * The best match of `term` in `text` from `start` on: a dynamic programme
  * over (term character, text position), each cell the best score with that
@@ -189,9 +185,9 @@ function matchTerm(
   if (m > n) return undefined;
   const t: string[] = [];
   for (let i = start; i < text.length; i++) {
-    t.push(exact ? text[i] : fold(text[i]));
+    t.push(exact ? text[i] : foldCase(text[i]));
   }
-  const p = exact ? [...term] : [...term].map(fold);
+  const p = exact ? [...term] : [...term].map(foldCase);
   if (p.length !== m) return undefined;
   // A quick subsequence check first: most candidates fail here.
   {

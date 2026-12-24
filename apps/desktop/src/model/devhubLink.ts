@@ -22,27 +22,24 @@
  */
 
 import { isSessionId } from "./ids.js";
+import { ID_PREFIX_MIN, isIdOrPrefix, onlyNamed, shortId } from "./idNames.js";
 import { readRaised, escalationRef } from "./raised.js";
 import type { Sent } from "../ipc/sent.js";
 import type { AgentSnapshot, WorkspaceSnapshot } from "./appModel.js";
 import type { DrawnAgent } from "./drawnAgent.js";
 import type { Escalation } from "./escalations.js";
 import type { Task } from "./tasks.js";
-import { type TaskId, taskId, type EscalationId } from "./orchestrationIds.js";
+import {
+  parseTaskId,
+  taskMark,
+  type TaskId,
+  type EscalationId,
+} from "./orchestrationIds.js";
 import { Refusal } from "./refusal.js";
 import { nearestHolding } from "./pathWithin.js";
 import { baseName, stripSlashes } from "./pathNames.js";
 
 export const DEVHUB_SCHEME = "devhub:";
-
-export type DevhubLinkKind =
-  | "agent"
-  | "workspace"
-  | "file"
-  | "task"
-  | "escalation"
-  | "orchestrator"
-  | "session";
 
 export type DevhubLink =
   | { readonly kind: "agent"; readonly agent: string }
@@ -59,24 +56,42 @@ export type DevhubLink =
   | { readonly kind: "orchestrator" }
   | { readonly kind: "session"; readonly session: string };
 
+export type DevhubLinkKind = DevhubLink["kind"];
+
 export type DevhubLinkParse =
   | { readonly ok: true; readonly link: DevhubLink }
   | { readonly ok: false; readonly problem: string };
 
-/** What is valid, one form a line: for a refusal to list. */
-export const DEVHUB_LINK_FORMS: readonly string[] = [
-  "devhub:agent/<エージェントの id か、4 文字以上の一意な先頭>",
-  "devhub:workspace/<ワークスペースの id か名前>",
-  "devhub:file/<先頭の / を除いた絶対パス>[:行[:列]]",
-  "devhub:task/<id>",
-  "devhub:escalation/<id>",
-  "devhub:orchestrator",
-  "devhub:session/<セッション id>",
-];
+/** How each kind is written. */
+const FORMS: Readonly<Record<DevhubLinkKind, string>> = {
+  agent: `devhub:agent/<エージェントの id か、${String(ID_PREFIX_MIN)} 文字以上の一意な先頭>`,
+  workspace: "devhub:workspace/<ワークスペースの id か名前>",
+  file: "devhub:file/<先頭の / を除いた絶対パス>[:行[:列]]",
+  task: "devhub:task/<id>",
+  escalation: "devhub:escalation/<id>",
+  orchestrator: "devhub:orchestrator",
+  session: "devhub:session/<セッション id>",
+};
 
-const AGENT = /^[A-Za-z0-9-]{4,64}$/u;
-const POSITION = /^(.*?):(\d{1,7})(?::(\d{1,7}))?$/su;
+/** What is valid, one form a line: for a refusal to list. */
+export const DEVHUB_LINK_FORMS: readonly string[] = Object.values(FORMS);
+
+const DEVHUB_LINK_KINDS = Object.keys(FORMS) as readonly DevhubLinkKind[];
+
 const MAX_LINK = 4096;
+
+/**
+ * The `devhub:` links a Markdown body makes: `[text](devhub:…)`,
+ * `[text](<devhub:…>)` and `<devhub:…>`.
+ */
+export function devhubLinksIn(markdown: string): readonly string[] {
+  const found: string[] = [];
+  for (const match of markdown.matchAll(
+    /\]\(\s*<?(devhub:[^\s)>]+)>?|<(devhub:[^\s>]+)>/giu,
+  ))
+    found.push((match[1] ?? match[2])!);
+  return found;
+}
 
 /** Whether `text` is written as a `devhub:` link at all (valid or not). */
 export function isDevhubLink(text: string): boolean {
@@ -98,21 +113,23 @@ function hasControl(text: string): boolean {
   return /[\u0000-\u001f\u007f]/u.test(text);
 }
 
-function positive(
-  digits: string | undefined,
-  what: string,
-): number | undefined {
-  if (digits === undefined) return undefined;
-  const value = Number(digits);
-  if (value < 1) throw new LinkProblem(`${what}は 1 から数えます。`);
-  return value;
+/** A file as it is typed with the place in it, `path[:line[:column]]`; refused with a line or a column 0. */
+export function readFilePosition(typed: string): {
+  readonly path: string;
+  readonly line?: number;
+  readonly column?: number;
+} {
+  const at = /^(.*?):(\d{1,7})(?::(\d{1,7}))?$/su.exec(typed);
+  if (at === null) return { path: typed };
+  const line = Number(at[2]);
+  const column = at[3] === undefined ? undefined : Number(at[3]);
+  if (line === 0 || column === 0)
+    throw new LinkProblem("行と列は 1 から数えます。");
+  return { path: at[1]!, line, ...(column === undefined ? {} : { column }) };
 }
 
 function parseFile(rest: string): DevhubLink {
-  const position = POSITION.exec(rest);
-  const rawPath = position === null ? rest : position[1]!;
-  const line = positive(position?.[2], "行");
-  const column = positive(position?.[3], "列");
+  const { path: rawPath, ...at } = readFilePosition(rest);
   if (rawPath.startsWith("/"))
     throw new LinkProblem(
       "ファイルのパスは先頭の / を除いて書いてください (devhub:file/Users/…)。",
@@ -128,8 +145,7 @@ function parseFile(rest: string): DevhubLink {
   return {
     kind: "file",
     path,
-    ...(line === undefined ? {} : { line }),
-    ...(column === undefined ? {} : { column }),
+    ...at,
   };
 }
 
@@ -157,11 +173,7 @@ function parseOrThrow(text: string): DevhubLink {
     return { kind: "orchestrator" };
   }
   if (rest === undefined || rest === "") {
-    if (
-      ["agent", "workspace", "file", "task", "escalation", "session"].includes(
-        kind,
-      )
-    )
+    if (DEVHUB_LINK_KINDS.some((one) => one === kind))
       throw new LinkProblem(
         `devhub:${kind}/ の / の後に指すものを付けてください。`,
       );
@@ -172,9 +184,9 @@ function parseOrThrow(text: string): DevhubLink {
   switch (kind) {
     case "agent": {
       const agent = decode(rest, "エージェント");
-      if (!AGENT.test(agent))
+      if (!isIdOrPrefix(agent))
         throw new LinkProblem(
-          "devhub:agent/ にはエージェントの id か、その 4 文字以上を付けてください。",
+          `devhub:agent/ にはエージェントの id か、その ${String(ID_PREFIX_MIN)} 文字以上を付けてください。`,
         );
       return { kind: "agent", agent: agent.toLowerCase() };
     }
@@ -191,13 +203,12 @@ function parseOrThrow(text: string): DevhubLink {
     case "file":
       return parseFile(rest);
     case "task": {
-      const match = /^(?:%23|#|%25|t|T)?(\d{1,9})$/u.exec(rest);
-      const id = match === null ? 0 : Number(match[1]);
-      if (id < 1)
+      const id = parseTaskId(rest.replace(/^%23/u, "#").replace(/^%25/u, "%"));
+      if (id === undefined)
         throw new LinkProblem(
           "devhub:task/ にはタスクの id (12) を付けてください。",
         );
-      return { kind: "task", id: taskId(id) };
+      return { kind: "task", id };
     }
     case "escalation": {
       const named = readRaised(rest.replace(/^%23/u, "#"), "escalation");
@@ -298,11 +309,7 @@ export function formatDevhubLink(link: DevhubLink): string {
         .split("/")
         .map(encodeSegment)
         .join("/");
-      const at =
-        link.line === undefined
-          ? ""
-          : `:${String(link.line)}${link.column === undefined ? "" : `:${String(link.column)}`}`;
-      return `${DEVHUB_SCHEME}file/${path}${at}`;
+      return `${DEVHUB_SCHEME}file/${path}${positionSuffix(link.line, link.column)}`;
     }
     case "task":
       return `${DEVHUB_SCHEME}task/${String(link.id)}`;
@@ -388,6 +395,7 @@ export type ResolvedLink =
 
 export type LinkResolution =
   | { readonly found: true; readonly target: ResolvedLink }
+  /** `reason`: a whole sentence. */
   | { readonly found: false; readonly reason: string };
 
 /**
@@ -409,35 +417,6 @@ export function owningWorkspace<W extends { readonly root: string }>(
   );
 }
 
-/** One agent named by an id or a unique prefix of one (≥ 4 characters). */
-export function agentByIdOrPrefix<A extends { readonly id: string }>(
-  name: string,
-  agents: readonly A[],
-): A | undefined {
-  const lower = name.toLowerCase();
-  const exact = agents.find((agent) => agent.id.toLowerCase() === lower);
-  if (exact !== undefined) return exact;
-  if (lower.length < 4) return undefined;
-  const prefixed = agents.filter((agent) =>
-    agent.id.toLowerCase().startsWith(lower),
-  );
-  return prefixed.length === 1 ? prefixed[0] : undefined;
-}
-
-/** One workspace named by its id, its unique name, or a unique id prefix. */
-export function workspaceByIdOrName<W extends LinkableWorkspace>(
-  name: string,
-  workspaces: readonly W[],
-): W | undefined {
-  const byId = workspaces.find((one) => one.id === name);
-  if (byId !== undefined) return byId;
-  const named = workspaces.filter((one) => one.label === name);
-  if (named.length === 1) return named[0];
-  if (named.length > 1 || name.length < 4) return undefined;
-  const prefixed = workspaces.filter((one) => one.id.startsWith(name));
-  return prefixed.length === 1 ? prefixed[0] : undefined;
-}
-
 /** Where a link leads in what is open now, or why it leads nowhere. */
 export function resolveDevhubLink(
   link: DevhubLink,
@@ -449,9 +428,9 @@ export function resolveDevhubLink(
       const all = places.workspaces.flatMap((workspace) =>
         workspace.agents.map((agent) => ({ id: agent.id, agent, workspace })),
       );
-      const one = agentByIdOrPrefix(link.agent, all);
+      const one = onlyNamed(all, link.agent, (each) => each.id);
       return one === undefined
-        ? { found: false, reason: "そのエージェントは開いていません" }
+        ? { found: false, reason: "このエージェントは開いていません。" }
         : {
             found: true,
             target: {
@@ -462,9 +441,14 @@ export function resolveDevhubLink(
           };
     }
     case "workspace": {
-      const workspace = workspaceByIdOrName(link.workspace, places.workspaces);
+      const workspace = onlyNamed(
+        places.workspaces,
+        link.workspace,
+        (one) => one.id,
+        (one) => one.label === link.workspace,
+      );
       return workspace === undefined
-        ? { found: false, reason: "そのワークスペースは開いていません" }
+        ? { found: false, reason: "このワークスペースは開いていません。" }
         : { found: true, target: { kind: "workspace", workspace } };
     }
     case "file": {
@@ -476,14 +460,14 @@ export function resolveDevhubLink(
       return workspace === undefined
         ? {
             found: false,
-            reason: "このファイルを含むワークスペースは開いていません",
+            reason: "このファイルを含むワークスペースが開いていません。",
           }
         : { found: true, target: { ...link, workspace } };
     }
     case "task": {
       const task = places.tasks.find((one) => one.id === link.id);
       return task === undefined
-        ? { found: false, reason: "そのタスクはありません" }
+        ? { found: false, reason: "このタスクはありません。" }
         : { found: true, target: { kind: "task", task } };
     }
     case "escalation": {
@@ -493,13 +477,13 @@ export function resolveDevhubLink(
           ? undefined
           : places.tasks.find((one) => one.id === escalation.taskId);
       return escalation === undefined || task === undefined
-        ? { found: false, reason: "そのエスカレーションはありません" }
+        ? { found: false, reason: "このエスカレーションはありません。" }
         : { found: true, target: { kind: "escalation", escalation, task } };
     }
     case "orchestrator":
       return places.orchestrator
         ? { found: true, target: { kind: "orchestrator" } }
-        : { found: false, reason: "Orchestrator の行がありません" };
+        : { found: false, reason: "Orchestrator がありません。" };
     case "session":
       return { found: true, target: link };
   }
@@ -544,12 +528,12 @@ export function linkTargetName(target: ResolvedLink): string {
     case "file":
       return `${baseName(target.path)}${positionSuffix(target.line, target.column)}`;
     case "task":
-      return `%${String(target.task.id)} ${target.task.title}`;
+      return `${taskMark(target.task.id)} ${target.task.title}`;
     case "escalation":
       return `${escalationRef(target.escalation.id)} ${target.escalation.title}`;
     case "orchestrator":
       return "Orchestrator";
     case "session":
-      return target.session.slice(0, 8);
+      return shortId(target.session);
   }
 }

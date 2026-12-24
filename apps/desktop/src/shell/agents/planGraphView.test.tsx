@@ -379,13 +379,19 @@ describe("the グラフ tab", () => {
       return screen.getByRole("dialog", { name: /%3 リリース/u });
     };
     for (const workflow of [
-      { project: "acme/1", status: "matched", name: "Review" },
-      { project: "acme/1", status: "unmatched" },
+      {
+        project: "acme/1",
+        reading: { kind: "matched", state: { name: "Review", when: [] } },
+      },
+      { project: "acme/1", reading: { kind: "unmatched" } },
       undefined,
     ] as const) {
       const popover = open(plan(workflow));
       const node = screen.getByRole("button", { name: /%3 リリース/u });
-      const step = workflow?.status === "matched" ? workflow.name : undefined;
+      const step =
+        workflow?.reading.kind === "matched"
+          ? workflow.reading.state.name
+          : undefined;
       expect(popover).not.toHaveTextContent(/acme\/1/u);
       if (step === undefined) {
         expect(popover.querySelector(".orchestrator-task-step")).toBeNull();

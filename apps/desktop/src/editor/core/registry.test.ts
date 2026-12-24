@@ -496,6 +496,9 @@ describe("the samples", () => {
     vim("|a\n|b\nc\nd").keys("2dd").is("|d");
     // the column is kept ('nostartofline')
     vim("ab|c\ndef").keys("dd").is("de|f");
+    const on = { options: { "editor.start_of_line": true } };
+    vim("ab|c\n  def", on).keys("dd").is("  |def");
+    vim("  abc\nde|f", on).keys("dd").is("  |abc");
   });
 
   it(":{n} goes to the line, keeping the column, with one cursor", () => {

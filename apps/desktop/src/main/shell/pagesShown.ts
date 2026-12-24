@@ -24,6 +24,7 @@ import type { BrowserOpener } from "../../model/fileOpeners.js";
 import type { IntentOutcome, UserIntent } from "../../model/intents.js";
 import { focusedOf, allPanes, paneIdsOf } from "../../model/layoutShape.js";
 import { pageHeld, type PageKind } from "../../model/pageKinds.js";
+import { AgentNotOpen, WorkspaceNotOpen } from "../../model/notOpen.js";
 import { Refusal } from "../../model/refusal.js";
 import type { FolderTrust } from "../trust/folderTrust.js";
 import type { BrowserHost } from "../browser/browserHost.js";
@@ -426,7 +427,11 @@ export class PagesShown {
 			(target.workspaceId !== undefined || asker !== undefined) &&
 			workspace === undefined
 		)
-			throw new Refusal("このファイルのワークスペースはもう開いていません。");
+			throw target.workspaceId === undefined && asker !== undefined
+				? new AgentNotOpen(asker)
+				: new WorkspaceNotOpen(target.workspaceId ?? "?", {
+						of: "このファイル",
+					});
 		const workspaceId =
 			workspace?.id ??
 			model.orchestratorWorkspaceId ??

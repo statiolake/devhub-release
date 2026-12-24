@@ -2,7 +2,7 @@
  * A task's own page, pushed over the diagram.
  */
 
-import type { TaskId } from "../../model/orchestrationIds";
+import { taskMark, type TaskId } from "../../model/orchestrationIds";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { TaskWire } from "../../ipc/orchestratorBoard";
 import { pendingBefore } from "../../model/boardReading";
@@ -199,7 +199,7 @@ export const TaskView = memo(function TaskView({
             entries: count,
           });
         }}
-        aria-label={`%${String(task.id)} ${task.title}`}
+        aria-label={`${taskMark(task.id)} ${task.title}`}
       >
         {/* What before it is still open, whatever its state: one started all
             the same is at work, and only its head says its state. */}

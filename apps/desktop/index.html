@@ -32,7 +32,18 @@
     <!-- What floats out of a pane's frame (src/shell/window/floats.ts). -->
     <div id="floats"></div>
     <!-- What the window says while DevHub starts (src/shell/styles/start.css). -->
-    <p id="starting" role="status">DevHub を起動中…</p>
+    <div id="starting">
+      <!-- The mark of assets/icon-master.svg, on the theme's own ground. -->
+      <svg viewBox="184 184 656 656" aria-hidden="true">
+        <path
+          class="starting-shell"
+          fill-rule="evenodd"
+          d="M291 208 H485 A304 304 0 0 1 485 816 H291 A56 56 0 0 1 235 760 V264 A56 56 0 0 1 291 208 Z M347 320 H485 A192 192 0 0 1 485 704 H347 Z"
+        />
+        <circle class="starting-core" cx="512" cy="512" r="100" />
+      </svg>
+      <p role="status">DevHub を起動中…</p>
+    </div>
     <script type="module" src="/src/shell/start.ts"></script>
   </body>
 </html>

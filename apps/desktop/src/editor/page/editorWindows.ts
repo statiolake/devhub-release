@@ -18,6 +18,7 @@
  * How an engine is wired to the page is the controller's (`engine`).
  */
 
+import { invisibleMode } from "../monaco/invisibles";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { EditorThemeWire } from "../../ipc/editor";
 import { hasKeys } from "../../shell/window/paneKeys";
@@ -326,24 +327,13 @@ export class EditorWindows {
   applyOptions(m: Mounted): void {
     const get = (name: EditorSettingKey) =>
       this.editor.options.get(name, m.lines, m.window);
-    const values = {
-      wrap: get("editor.wrap") === true,
-      number: get("editor.line_numbers") === true,
-      relativenumber: get("editor.relative_line_numbers") === true,
-      list: get("editor.show_whitespace") === true,
-      cursorline: get("editor.cursor_line") === true,
-      scrolloff: Number(get("editor.scroll_off")),
-      invisibles: get("editor.mark_invisibles") === true,
-      scrollanimation:
-        get("editor.scroll_animation") === true && !this.reducedMotion,
-    };
-    const key = JSON.stringify(values);
+    const options = windowOptions(get, this.reducedMotion);
+    const marks = invisibleMode(get);
+    const key = JSON.stringify([options, marks]);
     if (this.optionsGiven.get(m) === key) return;
     this.optionsGiven.set(m, key);
-    m.editor.updateOptions(windowOptions(values));
-    m.view.setInvisibles(
-      !values.invisibles && !values.list ? "off" : values.list ? "list" : "on",
-    );
+    m.editor.updateOptions(options);
+    m.view.setInvisibles(marks);
   }
 
   /** Each window's frame in its place, and its editor as large as its room there. */

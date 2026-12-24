@@ -3,16 +3,18 @@
  * says.
  */
 
+import { isWhere } from "../../../../model/agentStatus.js";
+import { type AgentWaitUntil } from "../../../../model/verbCards.js";
 import type { Agent } from "../../../../model/agent.js";
 import type { AgentStatus } from "../../../../model/agentStatus.js";
 import { clockTime } from "../../../../model/clockTime.js";
 import type { TellPorts, TellClock, TellAnswer } from "../ports.js";
-import { type TellConversation } from "../conversation.js";
+import { readableConversation } from "../conversation.js";
 import type { TellMemory } from "../memory.js";
 import type { VerbTable, TellCall } from "../call.js";
 import { turnReadable } from "../../../../model/turns.js";
 import { Refusal } from "../../../../model/refusal.js";
-import type { AgentWaitUntil, TellCommand } from "../command.js";
+import type { TellCommand } from "../command.js";
 import { callerKey } from "../caller.js";
 import {
 	entriesAfter,
@@ -21,7 +23,7 @@ import {
 } from "../words/conversation.js";
 import { requestView } from "../words/request.js";
 import { newsLine, unfollowedTold } from "../words/agent.js";
-import { liveAgents } from "../agents.js";
+import { openAgent, openAgents } from "../agents.js";
 
 type Ports = Pick<TellPorts, "workspaces" | "drawn" | "conversation" | "moves">;
 
@@ -47,32 +49,15 @@ export function agentWaitVerbs(
 	};
 }
 
-async function requestCount(
-	ports: Ports,
-	agent: Agent,
-): Promise<number | undefined> {
-	if (agent.presentation !== "gui") return undefined;
-	try {
-		return (await ports.conversation(agent.id))?.requests().length;
-	} catch {
-		return undefined;
-	}
-}
-
 /** When `agent`'s loop comes next: idle now is not done. */
 async function loopOf(ports: Ports, agent: Agent): Promise<number | undefined> {
-	if (agent.presentation !== "gui") return undefined;
-	try {
-		const loop = (await ports.conversation(agent.id))?.loopNow();
-		return loop === undefined ||
-			loop.paused !== undefined ||
-			loop.ended !== undefined
-			? undefined
-			: loop.next;
-	} catch {
-		// Not read now: the state it is waited for is the Agent's own.
-		return undefined;
-	}
+	// Not read now: the state it is waited for is the Agent's own.
+	const loop = (await readableConversation(ports, agent))?.loopNow();
+	return loop === undefined ||
+		loop.paused !== undefined ||
+		loop.ended !== undefined
+		? undefined
+		: loop.next;
 }
 
 async function wait(
@@ -80,17 +65,14 @@ async function wait(
 	clock: TellClock,
 	call: TellCall,
 	name: string,
-	until: "idle" | "waiting" | "any",
+	until: AgentWaitUntil,
 	timeoutSeconds: number,
 ): Promise<TellAnswer> {
 	const { id } = awaitable(call.agent(name));
 	const deadline = clock.now() + timeoutSeconds * 1000;
 	for (;;) {
 		const mark = ports.moves.mark();
-		const agent = ports
-			.workspaces()
-			.flatMap((workspace) => workspace.agents)
-			.find((each) => each.id === id);
+		const agent = openAgent(ports, id);
 		if (!agent)
 			return {
 				message: `エージェント ${id} はいなくなりました。`,
@@ -140,13 +122,11 @@ async function whereReached(
 	readonly requests: number;
 }> {
 	const { status } = ports.drawn(agent);
-	const requests = (await requestCount(ports, agent)) ?? 0;
-	const waiting = status === "waiting" || requests > 0;
-	const idle = status === "idle" || status === "error";
+	const requests =
+		(await readableConversation(ports, agent))?.requests().length ?? 0;
 	return {
 		status,
-		reached:
-			until === "idle" ? idle : until === "waiting" ? waiting : idle || waiting,
+		reached: isWhere(until, status, requests),
 		requests,
 	};
 }
@@ -170,15 +150,14 @@ function waitTargets(
 		const named = new Map<string, Agent>();
 		for (const name of command.agents) {
 			const agent = call.agent(name);
-			if (agent.id === self)
-				throw new Refusal("エージェントは自分自身を待てません。");
+			call.notSelf(agent, "エージェントは自分自身を待てません。");
 			named.set(agent.id, awaitable(agent));
 		}
 		return [...named.values()];
 	}
 	const pool =
 		command.workspace === undefined
-			? ports.workspaces().flatMap((workspace) => workspace.agents)
+			? openAgents(ports)
 			: call.workspace(command.workspace).agents;
 	const targets = pool.filter(
 		(agent) => agent.id !== self && turnReadable(agent),
@@ -207,12 +186,7 @@ async function newsOf(
 	agent: Agent,
 	until: AgentWaitUntil,
 ) {
-	let conversation: TellConversation | undefined;
-	try {
-		conversation = await ports.conversation(agent.id);
-	} catch {
-		conversation = undefined;
-	}
+	const conversation = await readableConversation(ports, agent);
 	if (conversation === undefined) return undefined;
 	const seen = memory.seen(callerKey(call.caller), agent.id);
 	const entries = conversation.entries();
@@ -261,11 +235,10 @@ async function waitAny(
 	const deadline = clock.now() + command.timeoutSeconds * 1000;
 	for (;;) {
 		const mark = ports.moves.mark();
-		const live = liveAgents(ports);
 		const ready: NonNullable<Awaited<ReturnType<typeof newsOf>>>[] = [];
 		const gone: { agentId: string; name: string }[] = [];
 		for (const target of targets) {
-			const agent = live.get(target.id);
+			const agent = openAgent(ports, target.id);
 			if (agent === undefined) {
 				gone.push({ agentId: target.id, name: target.name });
 				continue;
@@ -313,10 +286,9 @@ async function waitAll(
 	const deadline = clock.now() + command.timeoutSeconds * 1000;
 	for (;;) {
 		const mark = ports.moves.mark();
-		const live = liveAgents(ports);
 		const states = await Promise.all(
 			targets.map(async (target) => {
-				const agent = live.get(target.id);
+				const agent = openAgent(ports, target.id);
 				if (agent === undefined)
 					return {
 						agentId: target.id,

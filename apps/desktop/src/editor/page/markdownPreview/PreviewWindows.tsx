@@ -21,16 +21,9 @@
  * drawn again.
  */
 
+import { OverWindows } from "../OverWindows";
 import { markdownActions } from "../markdownActions";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileRange } from "../../../ipc/conversation";
 import type { EmbedFileWire } from "../../../ipc/embeds";
 import {
@@ -90,7 +83,7 @@ function previewActions(
   shown: BufferNumber,
 ): ConversationActions {
   return {
-    ...markdownActions(ports, "the preview"),
+    ...markdownActions(ports, "プレビュー"),
     openLink: ports.openLink,
     // A relative path with no folder (a container file's) names nothing.
     resolvePaths: async (cwd, paths) => {
@@ -326,41 +319,27 @@ export function PreviewWindows({
   readonly preview: PreviewWindowsModel;
   readonly ports: PreviewWindowPorts;
 }) {
-  // The controller's changes: which windows, which buffer, the cursor.
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
-  const session = controller.session;
-  const isPreview = (buffer: BufferNumber) =>
-    session.buffers.get(buffer)?.kind === "preview";
   return (
-    <>
-      {[...controller.windows.mounted.values()].flatMap((m) =>
-        !isPreview(m.buffer)
-          ? []
-          : [
-              createPortal(
-                <div
-                  onPointerDown={() => {
-                    controller.goToWindowOf(m.window);
-                  }}
-                >
-                  <PreviewPane
-                    controller={controller}
-                    preview={preview}
-                    window={m.window}
-                    buffer={m.buffer}
-                    source={preview.source(m.buffer)}
-                    ports={ports}
-                    current={session.current === m.window}
-                  />
-                </div>,
-                m.host,
-                `preview-${String(m.window)}`,
-              ),
-            ],
-      )}
-    </>
+    <OverWindows controller={controller}>
+      {(m) =>
+        preview.isPreview(m.buffer) ? (
+          <div
+            onPointerDown={() => {
+              controller.goToWindowOf(m.window);
+            }}
+          >
+            <PreviewPane
+              controller={controller}
+              preview={preview}
+              window={m.window}
+              buffer={m.buffer}
+              source={preview.source(m.buffer)}
+              ports={ports}
+              current={controller.session.current === m.window}
+            />
+          </div>
+        ) : null
+      }
+    </OverWindows>
   );
 }

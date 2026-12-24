@@ -4,10 +4,10 @@
  * workflow state from them. The one reading every rule uses.
  */
 
+import { cardMarks } from "../../model/condition.js";
 import { type TaskId } from "../../model/orchestrationIds.js";
 import {
 	gitHubUrlKey,
-	isPullKey,
 	linkKey,
 	parseGitHubItemUrl,
 	gitHubItemKey,
@@ -22,11 +22,11 @@ import { sameProject } from "../../model/projectRef.js";
 import {
 	readWorkflow,
 	type StepApproval,
-	type ProjectWorkflows,
 	type WorkflowFacts,
 	type WorkflowPlacement,
 	type WorkflowReading,
 } from "../../model/projectWorkflow.js";
+import { type ProjectWorkflows } from "../../model/configTables/workflows.js";
 import { escalationState, type Escalation } from "../../model/escalations.js";
 import { mutes, type SuppressedEvent } from "../../model/escalationKinds.js";
 import type { Task } from "../../model/tasks.js";
@@ -34,6 +34,7 @@ import {
 	cardClassOf,
 	cardsStateOf,
 	cardTreeOf,
+	pullKeysOf,
 	openPrsUnderClosedIssues,
 	type CardClass,
 	type CardsState,
@@ -103,7 +104,7 @@ export class TaskCards {
 	}
 
 	/** A task's cards' state as the loop and the views take it: unknown before the first pass. */
-	loopCards(task: Pick<Task, "issue" | "pulls">): CardsState {
+	loopCards(task: Task): CardsState {
 		const cards = this.cardsOf(task);
 		return !this.ready() && cards.tree.roots.length > 0
 			? { kind: "unknown" }
@@ -156,14 +157,11 @@ export class TaskCards {
 	 * from them (`cardsStateOf`). The one reading every rule uses: the
 	 * task's state, the gate rule, the start-time lane refusal, the nudges.
 	 */
-	cardsOf(
-		task: Pick<Task, "issue" | "pulls"> &
-			Partial<Pick<Task, "approvals" | "premiseRev" | "metWaits">>,
-	): CardsReading {
+	cardsOf(task: Task): CardsReading {
 		const reading = this.reading();
 		const known = reading.memo.get(task);
 		if (known !== undefined) return known;
-		const tree = cardTreeOf(task.issue, task.pulls);
+		const tree = cardTreeOf(task);
 		const byKey = reading.byKey;
 		const controller = controllingIssue(task);
 		const issue = controller === undefined ? undefined : byKey?.get(controller);
@@ -198,9 +196,12 @@ export class TaskCards {
 		return cards;
 	}
 
+	/**
+	 * The workflow Issue `issue` is in, with what task `task` holds of it
+	 * (its pull requests, approvals and met waits); no task: the Issue's alone.
+	 */
 	readWorkflow(
-		task: Pick<Task, "issue" | "pulls" | "metWaits"> &
-			Partial<Pick<Task, "approvals" | "premiseRev">>,
+		task: Task | undefined,
 		issue: KnownItem | undefined,
 		into?: string,
 	): TaskWorkflow | undefined {
@@ -230,9 +231,7 @@ export class TaskCards {
 			if (workflow === undefined) continue;
 			const [, states] = workflow;
 			const byKey = this.reading().byKey;
-			const pullKey = task.pulls
-				.map(gitHubUrlKey)
-				.find((key) => key !== undefined && isPullKey(key));
+			const [pullKey] = task === undefined ? [] : pullKeysOf(task);
 			const card = pullKey === undefined ? undefined : byKey?.get(pullKey);
 			const pull = card?.pull;
 			// No pull request: each pull.* fact is its definite absence (empty,
@@ -267,9 +266,9 @@ export class TaskCards {
 						? undefined
 						: (pull.checks?.state ?? "none"),
 				"pull.comments": none ? [] : pull?.commentMarkers,
-				"wait.met": task.metWaits ?? [],
+				"wait.met": task?.metWaits ?? [],
 				"cards.all_closed": allClosed(
-					cardTreeOf(task.issue, task.pulls).cards,
+					task === undefined ? [] : cardTreeOf(task).cards,
 					byKey,
 				),
 			};
@@ -278,15 +277,15 @@ export class TaskCards {
 			// not: what moves after (a new head) never sends it back. Leaving
 			// consumes it (`approvalsAfterReading`, in the pass).
 			const approved = (step: string): boolean =>
-				task.approvals?.[step] !== undefined;
+				task?.approvals?.[step] !== undefined;
 			const url = gitHubItemUrl(issue);
 			const signature = JSON.stringify([
 				project,
 				states,
 				facts,
 				pull?.head,
-				task.approvals ?? {},
-				task.premiseRev,
+				task?.approvals ?? {},
+				task?.premiseRev,
 			]);
 			let reading = readWorkflow(states, facts, approved);
 			const previous = this.#workflowChoices.get(url);
@@ -413,11 +412,9 @@ export class TaskCards {
 	 * GitHub; undefined: it links none.
 	 */
 	taskPull(
-		task: Pick<Task, "pulls">,
+		task: Task,
 	): { readonly key: string; readonly head?: string } | undefined {
-		const key = task.pulls
-			.map(gitHubUrlKey)
-			.find((one) => one !== undefined && isPullKey(one));
+		const [key] = pullKeysOf(task);
 		if (key === undefined) return undefined;
 		const head = this.reading().byKey?.get(key)?.pull?.head;
 		return { key, ...(head === undefined ? {} : { head }) };
@@ -589,7 +586,7 @@ export class TaskCards {
 	}
 
 	/**
-	 * A task's pull requests (its Issue's, `cardsOf`), with what was last
+	 * A task's pull requests (`pullKeysOf`), with what was last
 	 * read of each and what stops its `ci_failing`.
 	 */
 	pullsOf(
@@ -599,11 +596,11 @@ export class TaskCards {
 		readonly item: NamedItem;
 		readonly ciMute: SuppressedEvent | undefined;
 	}[] {
-		return this.cardsOf(task).tree.prs.flatMap((key) => {
+		return pullKeysOf(task).flatMap((key) => {
 			const item = read.get(key) ?? parseGitHubItemUrl(key);
 			if (item === undefined) return [];
 			const ciMute = task.suppressed?.find((one) =>
-				mutes(one, { kind: "ci_failing", marks: `${key}@` }),
+				mutes(one, { kind: "ci_failing", marks: cardMarks(key) }),
 			);
 			return [{ item, ciMute }];
 		});

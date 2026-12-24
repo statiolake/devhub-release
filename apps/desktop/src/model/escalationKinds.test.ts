@@ -1,3 +1,5 @@
+import { mutes } from "./escalationKinds.js";
+import { cardMarks, type RowKind } from "./condition.js";
 import { describe, expect, it } from "vitest";
 import {
   OK_REPLY,
@@ -72,5 +74,34 @@ describe("an escalation's answers, by role", () => {
       default: undefined,
       alternatives: ["A", "B"],
     });
+  });
+});
+
+describe("a mute of one card", () => {
+  const PR = "https://github.com/acme/app/pull/1";
+  const mute = (event: RowKind) => ({ event, subject: PR });
+
+  it("holds each event about that card, whatever its marks add, and no other card's", () => {
+    for (const marks of [
+      cardMarks(PR),
+      cardMarks(PR, { at: "abc1234" }),
+      cardMarks(PR, { with: "https://github.com/acme/app/issues/2" }),
+    ]) {
+      expect(
+        mutes(mute("pr_under_closed_issue"), {
+          kind: "pr_under_closed_issue",
+          marks,
+        }),
+      ).toBe(true);
+      expect(mutes(mute("conflict"), { kind: "ci_failing", marks })).toBe(
+        false,
+      );
+    }
+    expect(
+      mutes(mute("ci_failing"), {
+        kind: "ci_failing",
+        marks: `${PR}0@abc1234`,
+      }),
+    ).toBe(false);
   });
 });

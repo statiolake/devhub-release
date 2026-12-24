@@ -12,9 +12,9 @@ export function markdownActions(
   where: string,
 ): ConversationActions {
   const refuse = (what: string) => () =>
-    Promise.reject(new Error(`${what} is not available in ${where}`));
+    Promise.reject(new Error(`${where}では、${what}はできません`));
   return {
-    ...noAgentActions(refuse("this")),
+    ...noAgentActions(refuse("この操作")),
     writeClipboard: ports.writeClipboard,
     copyText: async (text) => ports.writeClipboard(await text),
     writeClipboardImage: refuse("画像のコピー"),

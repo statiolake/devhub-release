@@ -12,6 +12,7 @@
  * somewhere else by the time it ends is told by a notice.
  */
 
+import { ordinaryWorkspace } from "../../model/rowOffers.js";
 import { type AppSnapshotWire } from "../../ipc/appShell.js";
 import { sidebarWorkspaces } from "../../model/sidebarOrder.js";
 import type { AppModel } from "../../model/appModel.js";
@@ -236,11 +237,7 @@ export class WorkspaceOpenings {
 				: context.kind === "agent"
 					? model.workspaceForAgent(context.agentId)
 					: undefined;
-		if (
-			workspace === undefined ||
-			workspace.id === model.scratchWorkspaceId ||
-			workspace.id === model.orchestratorWorkspaceId
-		) {
+		if (workspace === undefined || !ordinaryWorkspace(workspace.id, model)) {
 			return undefined;
 		}
 		return workspace.id;

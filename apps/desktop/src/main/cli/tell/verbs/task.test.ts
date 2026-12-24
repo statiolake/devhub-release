@@ -692,7 +692,9 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 
 	it("is made only in a custom timer's delivery", async () => {
 		const { service } = world();
-		for (const caller of [coordinator, undefined])
+		// An Agent with no task, whatever its environment says it is for.
+		const agentsOwn = parsePaneOrigin("local\tw1\taaaa1111-0000");
+		for (const caller of [coordinator, undefined, agentsOwn])
 			await expect(
 				viaSocket(
 					service,

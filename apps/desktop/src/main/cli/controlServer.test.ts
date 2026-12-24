@@ -10,7 +10,7 @@ import type { MachineId } from "../../model/machineId.js";
 import { injected } from "../../model/injectedTexts.js";
 import { connect, Socket } from "node:net";
 import { statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	makeSocketDir,
@@ -32,6 +32,7 @@ import {
 import { DevhubStart } from "./devhubStart.js";
 import { startedWith } from "./devhubStart.testKit.js";
 import { MAX_CLIPBOARD_BYTES, type ControlResponse } from "./protocol.js";
+import { TasksOff } from "../orchestrator/taskStore.js";
 import { bothRead, Refusal } from "../../model/refusal.js";
 import { APP_ERROR_SUMMARY } from "../../model/failureCatalogue.js";
 import { THIS_MACHINE, machineOfHost } from "../../model/machineId.js";
@@ -169,13 +170,13 @@ describe("the DevHub control socket", () => {
 				return Promise.resolve("back where it was");
 			},
 			addAgent: (
-				{ profileId, args, cwd, origin, context },
+				{ profileId, args, cwd, origin },
 				_machine,
 				_gone,
 				connection,
 			) => {
 				calls.push(
-					`agent ${profileId} [${args.join(" ")}] ${cwd}${origin === undefined ? "" : ` from ${origin}, ${context ?? "-"}`}`,
+					`agent ${profileId} [${args.join(" ")}] ${cwd}${origin === undefined ? "" : ` from ${origin}`}`,
 				);
 				// Who runs it is read from its connection.
 				expect(connection).toBeDefined();
@@ -486,13 +487,10 @@ describe("the DevHub control socket", () => {
 				args: [],
 				cwd: "/work/a",
 				origin: "local\tw1\ta1",
-				context: "role=worker task=1",
 			})}\n`,
 		);
 		expect(answer.ok).toBe(true);
-		expect(calls).toEqual([
-			"agent claude [] /work/a from local\tw1\ta1, role=worker task=1",
-		]);
+		expect(calls).toEqual(["agent claude [] /work/a from local\tw1\ta1"]);
 	});
 
 	it("reports a handler's refusal instead of pretending it worked", async () => {
@@ -595,6 +593,23 @@ describe("the DevHub control socket", () => {
 			message: `only questions\n${injected("trouble_line", { WHAT: "断り" })}`,
 			json: true,
 		});
+	});
+
+	it("does not send who is told the board is off to a 困りごと, which is on it", async () => {
+		const other = join(dirname(socketPath), "off.sock");
+		const off = await serverOf(other, {
+			...everythingSaysOk(),
+			tell: () => Promise.reject(new TasksOff("/data/tasks.json")),
+		});
+		try {
+			expect(await ask(other, tell(["task", "list"]))).toEqual({
+				ok: false,
+				message: new TasksOff("/data/tasks.json").message,
+				json: false,
+			});
+		} finally {
+			await off.close();
+		}
 	});
 
 	it("reports a tell the app refused, as a failure", async () => {
@@ -754,7 +769,7 @@ describe("the DevHub control socket", () => {
 			server = undefined;
 			void serverOf(socketPath, {
 				...everythingSaysOk(),
-				tell: (_command, _origin, _machine, _as, _context, gone) => {
+				tell: (_command, _origin, _machine, _as, gone) => {
 					seen = gone;
 					gone?.addEventListener("abort", () => resolve(), { once: true });
 					// Waits on the person, as `browser ask` does.
@@ -782,7 +797,7 @@ describe("the DevHub control socket", () => {
 		let seen: unknown;
 		server = await serverOf(socketPath, {
 			...everythingSaysOk(),
-			tell: (_command, _origin, _machine, _as, _context, _gone, connection) => {
+			tell: (_command, _origin, _machine, _as, _gone, connection) => {
 				seen = connection;
 				return Promise.resolve({ message: "ok", data: {} });
 			},

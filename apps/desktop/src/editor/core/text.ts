@@ -224,6 +224,19 @@ export function isKeywordClass(cls: number): boolean {
   return cls === ScriptClass.Word || cls >= ScriptClass.Hiragana;
 }
 
+/** Where the word before `index` starts, as `CTRL-W` deletes it: the blanks before `index`, then a run of one class. */
+export function wordStartBefore(text: string, index: number): number {
+  const classBefore = (at: number) =>
+    charClassAt(text, previousGrapheme(text, at), false);
+  let i = index;
+  while (i > 0 && classBefore(i) === ScriptClass.Blank)
+    i = previousGrapheme(text, i);
+  if (i === 0) return 0;
+  const cls = classBefore(i);
+  while (i > 0 && classBefore(i) === cls) i = previousGrapheme(text, i);
+  return i;
+}
+
 /** The keyword under or after `offset` on a line, else the run of non-blanks: the word `*` and `gb` take. */
 export function keywordAt(
   text: string,
@@ -296,6 +309,18 @@ export function isBlank(ch: string | undefined): boolean {
   return ch === " " || ch === "\t";
 }
 
+/** A line with nothing on it but blanks, or nothing at all. */
+export function isBlankLine(line: string): boolean {
+  return /^[ \t]*$/u.test(line);
+}
+
+/** Whether the character at `index` has an odd number of backslashes before it. */
+export function isEscaped(text: string, index: number): boolean {
+  let n = 0;
+  while (text[index - n - 1] === "\\") n++;
+  return n % 2 === 1;
+}
+
 // ---- screen cells -----------------------------------------------------------
 
 const WIDE =
@@ -308,6 +333,11 @@ export function cellWidth(grapheme: string): 1 | 2 {
   return WIDE.test(grapheme) && !HALFWIDTH.test(grapheme) ? 2 : 1;
 }
 
+/** The cells a grapheme takes from screen column `at` on: a tab goes to the next stop. */
+export function cellsAt(grapheme: string, at: number, tabSize: number): number {
+  return grapheme === "\t" ? tabSize - (at % tabSize) : cellWidth(grapheme);
+}
+
 /** The screen cells of `text` from column 0. */
 export function cellsOf(text: string, tabSize: number): number {
   return vcolOf(text, text.length, tabSize);
@@ -318,7 +348,7 @@ export function vcolOf(text: string, index: number, tabSize: number): number {
   let v = 0;
   for (const g of graphemes(text)) {
     if (g.index >= index) return v;
-    v = g.text === "\t" ? v + tabSize - (v % tabSize) : v + cellWidth(g.text);
+    v += cellsAt(g.text, v, tabSize);
   }
   return v + Math.max(0, index - text.length);
 }
@@ -331,7 +361,7 @@ export function colOfVcol(
 ): { col: number; past: number } {
   let v = 0;
   for (const g of graphemes(text)) {
-    const w = g.text === "\t" ? tabSize - (v % tabSize) : cellWidth(g.text);
+    const w = cellsAt(g.text, v, tabSize);
     if (vcol < v + w) return { col: g.index, past: 0 };
     v += w;
   }

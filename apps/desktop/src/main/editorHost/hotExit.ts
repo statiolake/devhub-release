@@ -54,6 +54,7 @@ import {
 	fileOfStored,
 	storedFile,
 	type StoredFile,
+	type WrittenKind,
 } from "../../model/editorSessionFile.js";
 import type { TextEncoding } from "../../model/textEncoding.js";
 import { goneOnUnread, refuseNewer } from "../storage/jsonFile.js";
@@ -75,7 +76,7 @@ interface Header extends StoredFile {
 	/** The Workspace's `sessionKey`. */
 	readonly key: string;
 	readonly number: number;
-	readonly kind: "file" | "untitled";
+	readonly kind: WrittenKind;
 	readonly base: string | null;
 	readonly bom: boolean;
 	/** Version 4's. */

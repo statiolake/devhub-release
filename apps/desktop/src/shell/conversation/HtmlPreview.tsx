@@ -22,7 +22,7 @@ import { Lightbox } from "./Lightbox";
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
 import type { PreviewProps } from "./Preview";
-import { headerLanguage, PreviewFigure } from "./PreviewFigure";
+import { COPY_SOURCE, headerLanguage, PreviewFigure } from "./PreviewFigure";
 
 /** What a previewed page may load: only what it carries. */
 export const HTML_CSP = [
@@ -59,10 +59,6 @@ export function htmlDocument(html: string): string {
   if (/^\s*<html[\s>]/iu.test(html)) return `<!doctype html>${head}${html}`;
   return `<!doctype html>${head}<style>:root{color-scheme:light;font-family:system-ui,sans-serif}</style>${html}`;
 }
-
-export const HTML_MENU = [
-  { id: "copy-source", label: "ソースをコピー" },
-] as const;
 
 /** The frame itself, at whatever size its box gives it. */
 export function HtmlFrame({
@@ -104,7 +100,7 @@ export const HtmlPreview = memo(function HtmlPreview({
       language={headerLanguage(info, "html")}
       actions={toggle}
       copy={<CopyButton text={code} label="HTML をコピー" />}
-      menu={[{ ...HTML_MENU[0], run: () => writeClipboard(code) }]}
+      menu={[{ ...COPY_SOURCE, run: () => writeClipboard(code) }]}
       className="conversation-html-preview"
       enlarge={tooLarge ? undefined : () => setEnlarged(true)}
     >

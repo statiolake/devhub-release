@@ -7,6 +7,7 @@
  * `custom` profile) runs as it is.
  */
 
+import { withCommandEnvironment } from "../agent/conversation/codex/commandEnvironment.js";
 import {
 	type SessionId,
 	agentId,
@@ -31,7 +32,7 @@ import {
 	SCHEDULE_TOOLS,
 	SESSION_STATE_VARIABLE,
 } from "../agent/conversation/claude/argv.js";
-import { CLAUDE_BARE_FLAGS } from "../agent/conversation/bare.js";
+import { CLAUDE_BARE_FLAGS } from "../agent/conversation/claude/bare.js";
 import { guiAgentInstructions } from "../agent/conversation/linkInstructions.js";
 import { HOST_NAME, HOST_SCRIPT } from "../agent/conversation/hostScript.js";
 import type { Runtime } from "../runtime/runtime.js";
@@ -567,6 +568,18 @@ describe("launching a Codex Agent", () => {
 		const result = await launch(profile("codex"), "Claude 1");
 
 		expect(result).toMatchObject({ kind: "started" });
+		const codex = withCommandEnvironment({
+			file: "codex",
+			args: [
+				"--model",
+				"opus",
+				// Trusted before the CLI runs: the session starts it.
+				"-c",
+				'projects={"/srv/api"={trust_level="trusted"}}',
+				"app-server",
+			],
+			env: {},
+		});
 		const directory = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
 		expect(makeDirectory).toHaveBeenCalledWith(directory);
 		expect(spawn).toHaveBeenCalledWith(
@@ -578,13 +591,8 @@ describe("launching a Codex Agent", () => {
 						HOST_SCRIPT,
 						HOST_NAME,
 						directory,
-						"codex",
-						"--model",
-						"opus",
-						// Trusted before the CLI runs: the session starts it.
-						"-c",
-						'projects={"/srv/api"={trust_level="trusted"}}',
-						"app-server",
+						codex.file,
+						...codex.args,
 					],
 					env: { EXAMPLE: "1" },
 				},

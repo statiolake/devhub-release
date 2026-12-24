@@ -22,6 +22,7 @@ import {
 	gitHubBudgets,
 	noteRate,
 	refuseWhileHeld,
+	gitHubRefused,
 } from "./githubHttp.js";
 
 /** One of GitHub's complaints: `path` names the field it is about (`nodes`, 3; `projectV2`). */
@@ -216,9 +217,4 @@ function noteGraphQlAnswer(answer: GraphQlAnswer<unknown>, at: number): void {
 		return;
 	}
 	noteGitHubCall("graphql", undefined, at);
-}
-
-/** GitHub answered with errors: `said`, its own words. */
-export function gitHubRefused(said: string): string {
-	return `GitHub が要求を断りました: ${said}`;
 }

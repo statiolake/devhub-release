@@ -40,6 +40,12 @@ export function isOwnSession(
   );
 }
 
+/** Whether an Agent's meta marks it as a leader's turn on a delivery: a fork, or a gate check. */
+export function isDeliverySession(meta: AgentMeta | undefined): boolean {
+  const role = meta?.[OWN_SESSION_KEY];
+  return role === "delivery" || role === "gate_checker";
+}
+
 /**
  * The pairs one of DevHub's own sessions is started with: its role, and the
  * orchestrator agent it is started for (absent while none is assigned).

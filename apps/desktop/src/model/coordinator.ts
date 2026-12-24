@@ -13,6 +13,7 @@
  * after each dispatch and each completion (`Operations`).
  */
 
+import type { RootUnreadable } from "./close.js";
 import type { MachineId } from "./machineId.js";
 import type { SessionId, AgentId, AgentProfileId, WorkspaceId } from "./ids.js";
 import {
@@ -873,7 +874,7 @@ export class AppCoordinator {
    */
   private markWorkspaceRootUnreadable(
     workspaceId: WorkspaceId,
-    reason: "root_missing" | "root_inaccessible",
+    reason: RootUnreadable,
     beforeRevision: number,
     id: OperationId,
   ): IntentOutcome {

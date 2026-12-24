@@ -13,7 +13,7 @@ export function cardsRead(
 	over: Partial<CardsReading> = {},
 ): CardsReading {
 	return {
-		tree: cardTreeOf(task.issue, task.pulls),
+		tree: cardTreeOf(task),
 		classes: new Map(),
 		state: { kind: "workable" },
 		orphans: [],

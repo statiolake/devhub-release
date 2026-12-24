@@ -22,7 +22,7 @@
  *   the menu when `editor.completion.documentation` is on (`open`'s `popup`). An item
  *   accepted before its resolve has answered is inserted at once and its
  *   additional edits follow when the answer comes (`onLate`: the page's
- *   edit path, VS Code's rule for late edits).
+ *   edit path). Edits about which the text changed since are not made.
  * - **The menu** (`windowMenu`) opens through the controller's model (the
  *   command refuses while it is shown, and a trigger character must reach
  *   the provider), moves by `selectNext`/`PrevSuggestion`, and accepts the
@@ -44,7 +44,8 @@ import type {
   CompletionMenu,
   LanguageFeatures,
 } from "../core/languageFeatures";
-import { comparePos, type Pos, type TextEdit } from "../core/types";
+import type { TextEdit } from "../core/types";
+import { ChangesSince } from "./changesSince";
 import {
   isDisabledSuggestion,
   markDisabledSuggestion,
@@ -65,6 +66,8 @@ interface Given {
   readonly item: CompletionItem;
   readonly features: LanguageFeatures;
   readonly failures: ServerFailures;
+  /** What changed since its server was asked: its additional edits are for the text of then. */
+  readonly since: ChangesSince;
   /** Its resolve, asked once (`resolvedOf`). */
   resolved?: Promise<CompletionItem>;
 }
@@ -110,14 +113,16 @@ function resolvedOf(one: Given): Promise<CompletionItem> {
 }
 
 /**
- * An item Monaco inserted before it was resolved (`SuggestInternals.insert`
- * `"late"`): its server, and the additional edits its resolve brings.
+ * The additional edits of an accepted item that Monaco did not make with it:
+ * it was not resolved yet (`SuggestInternals.insert` `"late"`; its resolve
+ * brings them), or the text changed about them since they were made.
  */
 export interface LateEdits {
-  readonly server: string;
+  /** The server that brings them, for a failure's words; none: they were there. */
+  readonly server?: string;
   readonly edits: Promise<readonly TextEdit[]>;
-  /** Where the item's own insertion ended (the earliest end, at N cursors): a change, as any that follows. */
-  readonly inserted: Pos | undefined;
+  /** What changed since they were made, the item's own insertion too: the page's to dispose. */
+  readonly since: ChangesSince;
 }
 
 /** An item of the core's as Monaco's widget takes it. */
@@ -191,6 +196,7 @@ export function registerCompletion(options: {
       provideCompletionItems: async (model, position, context, token) => {
         const features = options.features(model);
         const trigger = context.triggerCharacter;
+        const since = new ChangesSince(model);
         const answer = await askServers(
           options,
           model,
@@ -201,8 +207,10 @@ export function registerCompletion(options: {
           },
           token,
         );
-        if (answer === null || features === undefined)
+        if (answer === null || features === undefined) {
+          since.dispose();
           return { suggestions: [] };
+        }
         const word = model.getWordUntilPosition(position);
         const range = {
           startLineNumber: position.lineNumber,
@@ -213,10 +221,18 @@ export function registerCompletion(options: {
         return {
           suggestions: answer.items.map((item) => {
             const one = suggestion(item, range);
-            given.set(one, { item, features, failures: options.failures });
+            given.set(one, {
+              item,
+              features,
+              failures: options.failures,
+              since,
+            });
             return one;
           }),
           incomplete: answer.incomplete,
+          dispose: () => {
+            since.dispose();
+          },
         };
       },
     },
@@ -318,25 +334,29 @@ export function windowMenu(
         before: line.slice(at.column - 1 - before, at.column - 1),
         after: line.slice(at.column - 1, at.column - 1 + after),
       };
-      const changed = firstChange(model);
-      let how: "whole" | "late";
-      try {
-        how = suggest.insert(focused);
-      } finally {
-        changed.dispose();
+      const { completion } = focused.item;
+      const one = given.get(completion);
+      if (one === undefined) {
+        suggest.insert(focused);
+        return accepted;
       }
-      if (how === "late") {
-        const one = given.get(focused.item.completion);
-        const server = one?.item.resolveBy;
-        if (one !== undefined && server !== undefined)
-          onLate(model, {
-            server,
-            edits: resolvedOf(one).then(
-              (resolved) => resolved.additionalTextEdits ?? [],
-            ),
-            inserted: changed.at,
-          });
-      }
+      const since = one.since.fork();
+      const made = (completion.additionalTextEdits ?? []).map(editOf);
+      // Monaco shifts the edits after the cursor in its line by what was typed.
+      const displaced = since.displace(made, at.lineNumber);
+      if (displaced) completion.additionalTextEdits = [];
+      const late = suggest.insert(focused) === "late";
+      const server = one.item.resolveBy;
+      if (displaced) onLate(model, { edits: Promise.resolve(made), since });
+      else if (late && server !== undefined)
+        onLate(model, {
+          server,
+          edits: resolvedOf(one).then(
+            (resolved) => resolved.additionalTextEdits ?? [],
+          ),
+          since,
+        });
+      else since.dispose();
       return accepted;
     },
     cancel: () => {
@@ -348,29 +368,9 @@ export function windowMenu(
   };
 }
 
-/**
- * The earliest place a change to `model` ended at, of `from` and every change
- * until it is disposed.
- */
-function firstChange(
-  model: monaco.editor.ITextModel,
-  from?: Pos,
-): { readonly at: Pos | undefined; dispose(): void } {
-  let at = from;
-  const listening = model.onDidChangeContent((event) => {
-    for (const { range } of event.changes) {
-      const end = { lineNumber: range.endLineNumber, column: range.endColumn };
-      if (at === undefined || comparePos(end, at) < 0) at = end;
-    }
-  });
-  return {
-    get at() {
-      return at;
-    },
-    dispose: () => {
-      listening.dispose();
-    },
-  };
+/** Monaco's edit as ours. */
+function editOf(edit: monaco.editor.ISingleEditOperation): TextEdit {
+  return { range: edit.range, text: edit.text ?? "" };
 }
 
 /** What late edits are applied by. */
@@ -381,40 +381,26 @@ export interface LateEditsTarget {
 }
 
 /**
- * The additional edits (an import) of a completion item accepted
- * before its resolve answered (`LateEdits`), applied
- * when they come as a server's edit is (`applyWorkspaceEdit`: its own
- * undo step, cursors and marks carried), under VS Code's rule for late
- * edits: refused, and said, when the item's insertion or a change
- * since ended before one of them starts (its range would no longer be
- * where the server meant). A failed resolve is said where it is asked
- * (`resolvedOf`).
+ * The additional edits (an import) of an accepted completion item that did
+ * not go in with it (`LateEdits`), applied when they come as a server's edit
+ * is (`applyWorkspaceEdit`: its own undo step, cursors and marks carried).
+ * Refused, and said, where the text changed since so that one would no longer
+ * go where the server meant (`ChangesSince.displace`). A failed resolve is
+ * said where it is asked (`resolvedOf`).
  */
 export function applyLateEdits(
   model: monaco.editor.ITextModel,
   late: LateEdits,
   editor: LateEditsTarget,
 ): void {
-  const changed = firstChange(model, late.inserted);
   late.edits.then(
     async (edits) => {
-      changed.dispose();
+      late.since.dispose();
       if (edits.length === 0) return;
-      const moved = changed.at;
-      if (
-        model.isDisposed() ||
-        (moved !== undefined &&
-          edits.some(
-            (edit) =>
-              comparePos(moved, {
-                lineNumber: edit.range.startLineNumber,
-                column: edit.range.startColumn,
-              }) < 0,
-          ))
-      ) {
+      if (model.isDisposed() || late.since.displace(edits)) {
         editor.report({
           summary: "補完に伴う編集（import など）を適用しませんでした。",
-          detail: "補完のあとにバッファが変わったためです。",
+          detail: "候補が作られたあとにバッファが変わったためです。",
         });
         return;
       }
@@ -422,11 +408,11 @@ export function applyLateEdits(
       if (failure !== undefined)
         editor.report({
           summary: "補完に伴う編集（import など）を適用できませんでした。",
-          technical: `${late.server}: ${failure}`,
+          technical: `${late.server ?? "補完"}: ${failure}`,
         });
     },
     () => {
-      changed.dispose();
+      late.since.dispose();
     },
   );
 }

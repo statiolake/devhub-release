@@ -11,7 +11,7 @@
 import { isThisMachine } from "../../model/machineId.js";
 import type { MachineId } from "../../model/machineId.js";
 import type { SessionId, AgentId } from "../../model/ids.js";
-import { type AgentProfile, isGuiAgentKind } from "../../model/agentProfile.js";
+import { type AgentProfile, guiAgentKind } from "../../model/agentProfile.js";
 import { withDeadline } from "../withDeadline.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -32,7 +32,10 @@ import {
 	ConversationStopped,
 } from "../agent/conversation/failures.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
-import { adapterSpec } from "../agent/conversation/agentAdapter.js";
+import {
+	adapterSpec,
+	forkedAside,
+} from "../agent/conversation/agentAdapter.js";
 import { HostLink } from "../agent/conversation/hostLink.js";
 import { HostLinkFailure } from "../agent/conversation/hostFailure.js";
 import type { LimitResumeSettings } from "../agent/conversation/limitResume.js";
@@ -50,7 +53,6 @@ import type {
 	SessionScope,
 } from "../agent/conversation/sessionReading.js";
 import type { GoalSettings } from "../agent/conversation/goalKeeper.js";
-import { ASIDE_TIMEOUT_MS } from "../../model/aside.js";
 import type { LoopCaps } from "../../model/agentLoop.js";
 import type { SleepSettings } from "../agent/conversation/sleepPlan.js";
 import type { AgentSessions } from "../agent/sessions.js";
@@ -58,21 +60,9 @@ import {
 	ENGINE_GIVEN_UP,
 	type EngineConversation,
 } from "../agentEngine/client.js";
-import type { ExecLimits } from "../runtime/runtime.js";
 import { withoutLinks } from "../../model/withoutLinks.js";
-import { withSecretReader } from "../secrets/secretLaunch.js";
-import { OperationDeadline } from "../terminal/command.js";
-import {
-	type AgentSessionCommand,
-	CancellationToken,
-} from "../terminal/ports.js";
+import type { AgentSessionCommand } from "../terminal/ports.js";
 import { type AsidePorts } from "../agent/conversation/aside.js";
-import {
-	claudeAsideArgs,
-	claudeAsideInput,
-	claudeAsideOutcome,
-	claudeAsideRan,
-} from "../agent/conversation/claude/asideFork.js";
 import type { AgentHosts, AgentPlace } from "./agentHosts.js";
 import type { AgentStarts } from "./agentStarts.js";
 import type { AgentWiringOptions } from "./agentWiring.js";
@@ -80,23 +70,6 @@ import type { TerminalMoves } from "./terminalMoves.js";
 import { Refusal } from "../../model/refusal.js";
 import { machineWhere } from "../../model/machineName.js";
 import { AgentNotOpen } from "../../model/notOpen.js";
-
-/**
- * The most a side question's process writes: its answer comes again and again
- * as it grows, and last. Past it the end is lost, so it is a failure.
- */
-const ASIDE_OUTPUT: ExecLimits = {
-	stdoutBytes: 32 * 1024 * 1024,
-	stderrBytes: 1024 * 1024,
-	overflow: {
-		kind: "fail",
-		failure: () =>
-			new Refusal(
-				"the fork that answers a side question wrote more than DevHub reads",
-				"答えが長すぎて受け取れませんでした。質問を絞って、もう一度聞いてください。",
-			),
-	},
-};
 
 /** What the rest of main asks of the GUI Agents' conversations. */
 export interface GuiConversations {
@@ -184,14 +157,6 @@ export interface AgentConversationsParts {
 
 /** How long a close waits for the CLI to have paused its goal. */
 const GOAL_PAUSE_TIMEOUT_MS = 3_000;
-
-/** The Agent called `name` has no open Workspace any more. */
-export function workspaceGone(name: string): Refusal {
-	return new Refusal(
-		`the Workspace ${name} belongs to is no longer open`,
-		`「${name}」のワークスペースはもう開いていません。`,
-	);
-}
 
 /**
  * What `GuiConversations` asks is each instance's own function, never its
@@ -316,48 +281,16 @@ export class AgentConversations implements GuiConversations {
 		const cliStarted = () => {
 			this.#hosts.cliStarted(agentId);
 		};
-		/**
-		 * The CLI as the Agent's own would be started again now, but as a
-		 * process of its own on the Agent's machine, off `session`
-		 * (`claude/asideFork.ts`).
-		 */
+		const kind = guiAgentKind(opened.kind);
 		const asides: AsidePorts = {
-			fork: async ({ session, message, ...runsOn }) => {
+			fork: async (request) => {
 				await this.#starts.untilStarted(agentId);
-				const runtime = this.#options.machineRuntime(machine);
-				const own = await runtime.environment();
-				const { cli, ended } = await this.#hosts.forked(
-					at,
-					profileNow(),
-					session,
-					(args) => claudeAsideArgs(args, runsOn),
-				);
-				// What it wrote up to a run that was stopped says what that used.
-				const heard: Buffer[] = [];
-				let written: Buffer | undefined;
-				try {
-					const { stdout, stderr, code, signal } = await runtime.exec({
-						argv: withSecretReader([cli.file, ...cli.args], cli.secrets ?? {}),
-						cwd: root,
-						env: { ...own, ...cli.env },
-						stdin: Buffer.from(claudeAsideInput(message)),
-						deadline: OperationDeadline.in(ASIDE_TIMEOUT_MS),
-						cancel: new CancellationToken(),
-						limits: ASIDE_OUTPUT,
-						onOutput: (chunk) => heard.push(chunk),
-					});
-					written = stdout;
-					return claudeAsideOutcome({
-						stdout: stdout.toString("utf8"),
-						stderr: stderr.toString("utf8"),
-						code,
-						signal,
-					});
-				} finally {
-					await ended(
-						claudeAsideRan((written ?? Buffer.concat(heard)).toString("utf8")),
-					);
-				}
+				return await forkedAside(kind, request, {
+					runtime: this.#options.machineRuntime(machine),
+					cwd: root,
+					composed: (session, args) =>
+						this.#hosts.forked(at, profileNow(), session, args),
+				});
 			},
 		};
 		/** The host as main opens it: of an Agent on another machine. */
@@ -375,9 +308,6 @@ export class AgentConversations implements GuiConversations {
 			);
 		const conversation = this.registry.conversation(agentId);
 		if (conversation.opened) return conversation;
-		if (!isGuiAgentKind(opened.kind))
-			throw new Error(`a ${opened.kind} Agent cannot be a GUI Agent`);
-		const kind = opened.kind;
 		const adapter = adapterSpec(kind, opened, {
 			bootId: this.#bootId,
 			cwd: root,
@@ -396,7 +326,7 @@ export class AgentConversations implements GuiConversations {
 				}),
 				cli,
 				cliStarted,
-				mayWrite: (atRest) => this.#hosts.mayWrite(agentId, atRest),
+				mayWrite: (runs) => this.#hosts.mayWrite(agentId, runs),
 				asides,
 				replaceHost: replace,
 				host: mainsHost,
@@ -576,7 +506,7 @@ export class AgentConversations implements GuiConversations {
 		const machine = this.#hosts.machineOfAgent(agentId);
 		const workspace = this.#options.model().workspaceForAgent(agentId);
 		if (machine === undefined || workspace === undefined) {
-			throw workspaceGone(name);
+			throw new AgentNotOpen(agentId);
 		}
 		await this.#moves.movedOver(machine, agentId);
 		// Read again: a move puts the session it goes on with in its profile.

@@ -4,6 +4,7 @@
  */
 
 import { isTextEncoding, type TextEncoding } from "../model/textEncoding.js";
+import type { WrittenKind } from "../model/editorSessionFile.js";
 import type { FileRef } from "../model/workspaceFile.js";
 import { workspaceFile } from "./editorFiles.js";
 import {
@@ -26,7 +27,7 @@ import {
  */
 export interface EditorHotExitBufferWire {
 	readonly number: number;
-	readonly kind: "file" | "untitled";
+	readonly kind: WrittenKind;
 	/** A `file`'s, and no untitled one's. */
 	readonly file?: FileRef;
 	/** Without the BOM; line ends as the buffer has them. */

@@ -38,7 +38,7 @@ export type ScreenJudgement =
 export interface Screening {
   readonly released?: {
     readonly at: number;
-    /** An Agent's id, the screener (`SCREENER_BY`), or `devhub`. */
+    /** `actorOf`, the screener (`SCREENER_BY`), or `devhub`. */
     readonly by: string;
     readonly reason: string;
   };
@@ -56,7 +56,15 @@ export interface Reported {
   readonly screening?: Screening;
 }
 
-/** `Reported.raisedBy` in words, of an Agent's caller with no Agent. */
+/** Who did something to a report, as it is kept: an Agent's id, or this for a caller that is no Agent. */
+export const OUTSIDE_ACTOR = "outside";
+
+/** `agentId`, or with none the outside caller, as a report keeps who did something to it. */
+export function actorOf(agentId: AgentId | undefined): string {
+  return agentId ?? OUTSIDE_ACTOR;
+}
+
+/** A caller that is no Agent, in words. */
 export const OUTSIDE_RAISER = "外部の呼び出し元";
 
 /** Who raised `one`, an Agent's id or, with none, the outside caller, as a message names it. */

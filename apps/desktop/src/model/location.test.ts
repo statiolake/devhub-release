@@ -5,12 +5,15 @@ import { agentProfileId, agentId, workspaceId } from "./ids.js";
 import { DomainErrorCode } from "./domainError.js";
 import {
   abbreviateHome,
+  folderKey,
   locationKey,
   locationLabel,
   sshHost,
+  workspaceAt,
   workspaceLocation,
   workspaceRoot,
 } from "./location.js";
+import { machineOfHost, THIS_MACHINE } from "./machineId.js";
 import { Workspace } from "./workspace.js";
 import { codeOf } from "./domainError.testKit.js";
 
@@ -102,6 +105,26 @@ describe("where a Workspace's folder is", () => {
     expect(locationKey(one)).not.toBe(locationKey(two));
     expect(locationLabel(one)).toBe("a.example.com:/srv/api");
     expect(locationLabel(two)).toBe("b.example.com:/srv/api");
+  });
+
+  it("finds the Workspace on a folder however the folder is written", () => {
+    const build = machineOfHost("build");
+    const open = [
+      { machine: THIS_MACHINE, root: "/srv/api" },
+      { machine: build, root: "/srv/api" },
+    ];
+    for (const written of ["/srv/api", "/srv/api/", "/srv//x/../api"])
+      expect(workspaceAt(open, build, written)).toBe(open[1]);
+    expect(workspaceAt(open, machineOfHost("other"), "/srv/api")).toBe(
+      undefined,
+    );
+    // It climbs above the root: it says no folder, so none is taken for it.
+    expect(workspaceAt(open, build, "/../srv/api")).toBe(undefined);
+    expect(folderKey(build, "/srv/api/")).toBe(
+      locationKey(
+        workspaceLocation({ kind: "ssh", host: "build", path: "/srv/api" }),
+      ),
+    );
   });
 
   it("offers an Agent in a Workspace on another machine", () => {

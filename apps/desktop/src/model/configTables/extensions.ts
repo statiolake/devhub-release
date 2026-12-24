@@ -1,3 +1,4 @@
+import { parseRepositoryName } from "../github.js";
 import { parseHostGrants } from "../extensions/capabilities.js";
 import { settingsFilesWhere, USER_SETTINGS } from "../workspaceSettings.js";
 import {
@@ -8,9 +9,6 @@ import {
 } from "./declare.js";
 import { secretReference } from "./names.js";
 import { SETTINGS_SECTION_NAMES } from "../settingsSections.js";
-
-/** An extension's repository: `owner/repo`. */
-export const EXTENSION_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/u;
 
 const NOT_TAKEN = { code: "invalid_extension" } as const satisfies ValueRefusal;
 
@@ -24,7 +22,13 @@ export const EXTENSIONS = {
   header: '[extensions."owner/repo"]',
   docs: "docs/extensions.md",
   note: `拡張機能ごとに表を 1 つ、GitHub のリポジトリの名前で。DevHub はマスターの \`gh\` で取得して sha256 で固定する。この表が言うのはどのリリースか、どう設定するかだけ。拡張機能の設定は設定ツリー（${settingsFilesWhere()}）のマニフェストの名前の下に書き（\`[docker] interval = 3000\`）、\`person\` のものはマスターのファイルか信頼したフォルダのファイルでだけ。ここに \`settings\` のキーを書くと断る。`,
-  named: (name: string) => (EXTENSION_NAME.test(name) ? undefined : NOT_TAKEN),
+  named: (name: string) =>
+    parseRepositoryName(name) === undefined
+      ? {
+          ...NOT_TAKEN,
+          hint: "拡張機能の名前は、その GitHub リポジトリ（`owner/repo`）です。",
+        }
+      : undefined,
   each: {
     /** The keys and the capabilities' names; against the installed manifest, main's `checkHostGrants`. */
     rule: ({
@@ -50,6 +54,8 @@ export const EXTENSIONS = {
         { type: "string" },
         {
           required: true,
+          refused: NOT_TAKEN.code,
+          takes: "空白を含まないリリースのタグ",
           rule: (value) =>
             value === "" || /\s/u.test(value) ? NOT_TAKEN : undefined,
           means: '動かすリリースのタグ。"latest" はない。',
@@ -71,7 +77,10 @@ export const EXTENSIONS = {
           repository: String(path[1]),
           slot: String(path[path.length - 1]),
         })),
-        named: (slot: string) => (slot === "" ? NOT_TAKEN : undefined),
+        named: (slot: string) =>
+          slot === ""
+            ? { ...NOT_TAKEN, hint: "スロットの名前は空にできません。" }
+            : undefined,
         type: "table of slot = secret reference",
         means: `拡張機能が宣言する各スロットを、どのシークレットの参照で埋めるか: devhub://<名前空間>/<名前>（DevHub の保存先。値は DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」で登録する）か op://<保管庫>/<項目>/<フィールド>（1Password。DevHub が op で読む）。拡張機能が値を書けるのは devhub:// のスロットだけ。値はファイルには書かない。`,
         example: { token: "devhub://local/docker-hub-token" },

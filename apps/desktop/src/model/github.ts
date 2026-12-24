@@ -49,7 +49,37 @@ export function repositoryUrl(repository: RepositoryReference): string {
   return `https://github.com/${repositoryName(repository)}`;
 }
 
-const OWNER = "[A-Za-z0-9._-]+";
+/**
+ * How GitHub spells an owner: letters, digits, `-` and `_` (a managed
+ * account's), beginning with a letter or a digit. Every pattern that reads
+ * one is made of this.
+ */
+export const OWNER_PATTERN = "[A-Za-z0-9][A-Za-z0-9_-]*";
+
+/** How GitHub spells a repository's own name: those and `.`, but neither `.` nor `..`. */
+export const REPOSITORY_PATTERN =
+  "(?!\\.{1,2}(?![A-Za-z0-9._-]))[A-Za-z0-9._-]+";
+
+const OWNER_NAME = new RegExp(`^${OWNER_PATTERN}$`, "u");
+const REPOSITORY_NAME = new RegExp(`^${REPOSITORY_PATTERN}$`, "u");
+
+/** Whether both halves of `repository` are spelled as GitHub spells them. */
+export function isRepositorySpelled({
+  owner,
+  repository,
+}: RepositoryReference): boolean {
+  return OWNER_NAME.test(owner) && REPOSITORY_NAME.test(repository);
+}
+
+/** `owner/name` (`repositoryName`), read back; undefined for anything else. */
+export function parseRepositoryName(
+  text: string,
+): RepositoryReference | undefined {
+  const [owner = "", repository = "", ...rest] = text.split("/");
+  return rest.length === 0 && isRepositorySpelled({ owner, repository })
+    ? { owner, repository }
+    : undefined;
+}
 
 /**
  * Which of GitHub's two numbered things a reference names.
@@ -86,7 +116,7 @@ export function parseGitHubItemUrl(url: string): GitHubItem | undefined {
 }
 
 const ITEM_PAGE = new RegExp(
-  `^https?://(?:www\\.)?([^/\\s]+)/(${OWNER})/(${OWNER})/(issues|pull)/(\\d+)(?:[/?#].*)?$`,
+  `^https?://(?:www\\.)?([^/\\s]+)/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN})/(issues|pull)/(\\d+)(?:[/?#].*)?$`,
   "u",
 );
 
@@ -120,7 +150,7 @@ export function parseGitHubRepositoryUrl(
   url: string,
 ): RepositoryReference | undefined {
   const match = new RegExp(
-    `^https?://(?:www\\.)?github\\.com/(${OWNER})/(${OWNER}?)(?:\\.git)?/?$`,
+    `^https?://(?:www\\.)?github\\.com/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN}?)(?:\\.git)?/?$`,
     "u",
   ).exec(url.trim());
   if (!match) return undefined;
@@ -139,7 +169,7 @@ export function parseGitHubRepositoryOfPage(
   url: string,
 ): RepositoryReference | undefined {
   const match = new RegExp(
-    `^https?://(?:www\\.)?github\\.com/(${OWNER})/(${OWNER}?)(?:\\.git)?(?:[/?#].*)?$`,
+    `^https?://(?:www\\.)?github\\.com/(${OWNER_PATTERN})/(${REPOSITORY_PATTERN}?)(?:\\.git)?(?:[/?#].*)?$`,
     "u",
   ).exec(url.trim());
   if (!match) return undefined;
@@ -241,14 +271,22 @@ export function issueName(issue: IssueReference): string {
   return `${repositoryName(issue)}#${String(issue.number)}`;
 }
 
+/**
+ * What an item is kept by where nothing says yet whether it is an Issue or a
+ * pull request (GitHub numbers them together): its name, lower case. Where
+ * its kind is known, the key is `gitHubItemKey`.
+ */
+export function issueNameKey(issue: IssueReference): string {
+  return issueName(issue).toLowerCase();
+}
+
 /** `issueName`'s form alone, read back; undefined for anything else. */
 export function parseIssueName(name: string): IssueReference | undefined {
-  const match = new RegExp(`^(${OWNER})/(${OWNER})#(\\d+)$`, "u").exec(
-    name.trim(),
-  );
-  return match === null
+  const match = /^([^#]*)#(\d+)$/u.exec(name.trim());
+  const repository = parseRepositoryName(match?.[1] ?? "");
+  return match === null || repository === undefined
     ? undefined
-    : { owner: match[1]!, repository: match[2]!, number: Number(match[3]) };
+    : { ...repository, number: Number(match[2]) };
 }
 
 /** The item `url` is a page of, by its name; any other link as it is. */
@@ -258,14 +296,15 @@ export function linkName(url: string): string {
 }
 
 /**
- * `issueName`'s form, read back. The owner is a whole path segment (a
- * GitHub owner: letters, digits and `-`, not starting with `-`); the
+ * `issueName`'s form, read back. The owner is a whole path segment; the
  * repository is the segment's text up to the `#`, and does not end in `-`, so
  * `feature/fix-#1234-crash` is still Issue 1234 of the checkout's own
  * repository rather than one of a repository called `fix-`.
  */
-const QUALIFIED_ISSUE =
-  /(?:^|\/)([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]*[A-Za-z0-9._])#(\d+)/u;
+const QUALIFIED_ISSUE = new RegExp(
+  `(?:^|/)(${OWNER_PATTERN})/(${REPOSITORY_PATTERN})(?<!-)#(\\d+)`,
+  "u",
+);
 
 /**
  * The Issue a branch name says it is for, by DevHub's own naming convention.

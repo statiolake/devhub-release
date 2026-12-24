@@ -5,11 +5,15 @@
  * are its command is not here.
  */
 
+import { onePrimary } from "../../../model/taskAgents.js";
+import { conditionsChecked, beforeChecked } from "../../../model/gateRules.js";
+import { readFilePosition } from "../../../model/devhubLink.js";
+import { PENDING_STATES } from "../../../model/escalations.js";
 import type { CommandOf } from "./call.js";
 import type { DevhubLinkKind } from "../../../model/devhubLink.js";
 import type { ScreenJudgement } from "../../../model/screening.js";
 import { escalationRef } from "../../../model/raised.js";
-import type { TaskId } from "../../../model/orchestrationIds.js";
+import { taskMark, type TaskId } from "../../../model/orchestrationIds.js";
 import { intervalRefused } from "../../../model/agentLoop.js";
 import { parseInterval } from "../../../model/interval.js";
 import {
@@ -42,15 +46,24 @@ import {
 import {
 	DEFAULT_AGENT_WAIT_SECONDS,
 	formOf,
+	GOAL_ACTIONS,
+	LINK_TARGETS,
+	LOOP_ACTIONS,
 	CPU_PROFILE_DEFAULT_SECONDS,
 	CPU_PROFILE_MAX_SECONDS,
 	type CardedVerb,
 	type DeclaredCard,
 } from "../../../model/verbCards.js";
 import {
+	isOrchestratorMode,
+	ORCHESTRATOR_MODES,
+} from "../../../model/orchestratorModes.js";
+import {
 	TOKEN_GROUPINGS,
-	type TokenGrouping,
-} from "../../../ipc/tokenUsage.js";
+	TOKEN_VIEWS,
+	isTokenGrouping,
+	isTokenView,
+} from "../../../model/tokenGroupings.js";
 import { END_OF_OPTIONS } from "../../../model/argumentWords.js";
 import type { TellCommand } from "./command.js";
 import {
@@ -144,14 +157,6 @@ function metaChange(
 	return { op, key, value };
 }
 
-/** What `agent loop` takes in the place of an Agent's name, for the asker's own. */
-const LOOP_ACTIONS: ReadonlySet<string> = new Set([
-	"pause",
-	"resume",
-	"stop",
-	"next",
-]);
-
 /**
  * The leader's verdict on what an Agent reported, as `escalation screen` and
  * `trouble screen` take it. `spelled`: the verb with the number; `what`: what
@@ -216,15 +221,9 @@ function priorityPlace(
 }
 
 /** What `link` makes a link to. */
-const LINK_TARGET_KINDS: readonly DevhubLinkKind[] = [
-	"agent",
-	"workspace",
-	"file",
-	"task",
-	"escalation",
-	"orchestrator",
-	"session",
-];
+const LINK_TARGET_KINDS = Object.keys(
+	LINK_TARGETS,
+) as readonly DevhubLinkKind[];
 
 /** Which skill each of `skill`'s flags prints. */
 const SKILLS = {
@@ -359,7 +358,7 @@ export const LINES: {
 	"agent-goal": (line) => {
 		const form = formOf("agent-goal");
 		const agent = line.value("agent");
-		const [action, extra] = line.rest("action");
+		const [typedAction, extra] = line.rest("action");
 		if (agent === undefined)
 			throw new Refusal(`<agent> を付けてください: ${form}`);
 		if (extra !== undefined)
@@ -367,10 +366,11 @@ export const LINES: {
 				`${JSON.stringify(extra)} は余分です。目標は --text で渡してください: ${form}`,
 			);
 		const text = line.value("text");
-		if (action !== undefined) {
-			if (action !== "pause" && action !== "resume" && action !== "clear")
+		if (typedAction !== undefined) {
+			const action = GOAL_ACTIONS.find((one) => one === typedAction);
+			if (action === undefined)
 				throw new Refusal(
-					`${JSON.stringify(action)} は分かりません。目標は --text で渡してください: ${form}`,
+					`${JSON.stringify(typedAction)} は分かりません。目標は --text で渡してください: ${form}`,
 				);
 			if (text !== undefined || line.has("budget"))
 				throw new Refusal(
@@ -396,15 +396,17 @@ export const LINES: {
 			return ms;
 		};
 		const first = line.value("agent");
-		const own = first !== undefined && LOOP_ACTIONS.has(first);
-		const [action, ...extra] = [
+		const loopAction = (text: string | undefined) =>
+			LOOP_ACTIONS.find((one) => one === text);
+		const own = loopAction(first) !== undefined;
+		const [typedAction, ...extra] = [
 			...(own ? [first] : []),
 			...line.rest("action"),
 		];
 		const agent = defined({ agent: own ? undefined : first });
 		const text = line.value("text");
 		const every = line.value("every");
-		if (action === undefined) {
+		if (typedAction === undefined) {
 			if (text === undefined)
 				throw new Refusal(`--text に繰り返す指示を付けてください: ${form}`);
 			return {
@@ -418,9 +420,10 @@ export const LINES: {
 				}),
 			};
 		}
-		if (!LOOP_ACTIONS.has(action))
+		const action = loopAction(typedAction);
+		if (action === undefined)
 			throw new Refusal(
-				`${JSON.stringify(action)} は分かりません。指示は --text で渡してください: ${form}`,
+				`${JSON.stringify(typedAction)} は分かりません。指示は --text で渡してください: ${form}`,
 			);
 		if (text !== undefined || every !== undefined || line.has("times"))
 			throw new Refusal(
@@ -439,7 +442,7 @@ export const LINES: {
 		return {
 			verb: "agent-loop",
 			...agent,
-			action: action as "pause" | "resume" | "stop",
+			action,
 		};
 	},
 	// Its words are read in order: an --option or --text belongs to the --q
@@ -812,17 +815,8 @@ export const LINES: {
 		if (kind === "task")
 			return { verb: "link", kind, target: String(typedTaskId(target)) };
 		if (kind !== "file") return { verb: "link", kind, target };
-		const at = /^(.*?):(\d{1,7})(?::(\d{1,7}))?$/su.exec(target);
-		const lineNumber = at?.[2] === undefined ? undefined : Number(at[2]);
-		const column = at?.[3] === undefined ? undefined : Number(at[3]);
-		if (lineNumber === 0 || column === 0)
-			throw new Refusal("行と列は 1 から数えます。");
-		return {
-			verb: "link",
-			kind,
-			target: at === null ? target : at[1]!,
-			...defined({ line: lineNumber, column }),
-		};
+		const { path, ...at } = readFilePosition(target);
+		return { verb: "link", kind, target: path, ...at };
 	},
 	usage: (line) => {
 		const json = line.has("json") ? { json: true as const } : {};
@@ -835,14 +829,14 @@ export const LINES: {
 		)
 			return { verb: "usage", ...json };
 		const by = line.value("by") ?? "agent";
-		if (!(TOKEN_GROUPINGS as readonly string[]).includes(by))
+		if (!isTokenGrouping(by))
 			throw new Refusal(
 				`--by には ${TOKEN_GROUPINGS.join(", ")} のどれかを渡してください (${by} ではなく)。`,
 			);
 		const cache = line.value("cache") ?? "raw";
-		if (cache !== "raw" && cache !== "weighted")
+		if (!isTokenView(cache))
 			throw new Refusal(
-				`--cache には raw か weighted を渡してください (${cache} ではなく)。`,
+				`--cache には ${TOKEN_VIEWS.join(" か ")} を渡してください (${cache} ではなく)。`,
 			);
 		const sinceText = line.value("since");
 		const since =
@@ -865,7 +859,7 @@ export const LINES: {
 			);
 		return {
 			verb: "usage-tokens",
-			by: by as TokenGrouping,
+			by,
 			since,
 			...(until === undefined ? {} : { until }),
 			cache,
@@ -1000,7 +994,7 @@ export const LINES: {
 				state:
 					state === undefined
 						? undefined
-						: oneOf(["draft", "screening", "open"])(state, "--state"),
+						: oneOf(PENDING_STATES)(state, "--state"),
 				kind:
 					kind === undefined
 						? undefined
@@ -1193,7 +1187,7 @@ export const LINES: {
 			const id = typedTaskId(word.slice(0, at));
 			if (seen.has(id))
 				throw new Refusal(
-					`task deps set に %${String(id)} が 2 回あります。その全体を 1 回で書いてください。`,
+					`task deps set に ${taskMark(id)} が 2 回あります。その全体を 1 回で書いてください。`,
 				);
 			seen.add(id);
 			const after = word
@@ -1231,15 +1225,9 @@ export const LINES: {
 	"task-gate-new": (line) => {
 		const before = line.value("before") ?? [];
 		const after = line.value("after") ?? [];
-		const until = line.value("until");
-		if (until === undefined)
-			throw new Refusal(
-				"task gate new には --until <condition> (cmd:、time:、external:、changed:) を付けてください。",
-			);
-		if (before.length === 0)
-			throw new Refusal(
-				"task gate new には --before <task> を付けてください: ゲートを待つ作業です。",
-			);
+		const until = line.value("until") ?? [];
+		conditionsChecked(until, "task gate new");
+		beforeChecked(before);
 		if (!line.has("expect"))
 			throw new Refusal(
 				"task gate new には --expect <duration|datetime> (2h、3d、2026-11-30T10:00) を付けてください: 満たされる見込みの時期です。過ぎるとゲートは段階に乗り (gate_overdue)、見られないまま待ち続けることはありません。",
@@ -1300,10 +1288,7 @@ export const LINES: {
 			throw new Refusal(
 				"task bind には <task> <agent> --primary (タスクの主担当: 1 体) か <task> <agent>... --secondary (主担当の横: 並行の検証役など) を付けてください。",
 			);
-		if (role === "primary" && agents.length !== 1)
-			throw new Refusal(
-				"task bind --primary に付けるエージェントは 1 体です (タスクの主担当は 1 体)。ほかは --secondary で付けてください。",
-			);
+		onePrimary(agents, role);
 		return { verb: "task-bind", id: line.value("id")!, agents, role };
 	},
 	"task-done": (line) => {
@@ -1360,9 +1345,9 @@ export const LINES: {
 		const [mode, ...more] = line.words;
 		new TellLine({}, more).byName();
 		if (mode === undefined) return { verb: "orchestrator-mode-show" };
-		if (mode !== "full" && mode !== "saving" && mode !== "off")
+		if (!isOrchestratorMode(mode))
 			throw new Refusal(
-				`orchestrator mode には full、saving、off のどれかを付けてください (${JSON.stringify(mode)} ではなく)。`,
+				`orchestrator mode には ${ORCHESTRATOR_MODES.map((one) => one.mode).join("、")} のどれかを付けてください (${JSON.stringify(mode)} ではなく)。`,
 			);
 		return { verb: "orchestrator-mode", mode };
 	},
@@ -1391,10 +1376,6 @@ export const LINES: {
 		if (type === undefined || text === undefined)
 			throw new Refusal(
 				"--type custom.NAME と --text <text>|- を付けてください。",
-			);
-		if (!/^custom\.[a-z0-9][a-z0-9_-]{0,39}$/u.test(type))
-			throw new Refusal(
-				`--type には custom.NAME (英小文字・数字・- と _) を渡してください (${JSON.stringify(type)} ではなく)。`,
 			);
 		if (text.trim().length === 0)
 			throw new Refusal("--text が空です。送る文を渡してください。");

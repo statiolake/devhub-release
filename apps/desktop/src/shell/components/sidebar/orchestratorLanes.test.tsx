@@ -333,11 +333,15 @@ describe("which lane an item is in", () => {
     expect(laneOf([idle(anAgentId("research"))], undefined, value)).toBe(
       "waiting",
     );
-    expect(laneOf([idle(anAgentId("z"))], undefined, value)).toBe("closed");
-    expect(laneOf([], "gone", value)).toBe("closed");
+    expect(laneOf([idle(anAgentId("z"))], undefined, value)).toBe("waiting");
+    expect(laneOf([], "gone", value)).toBe("waiting");
     // Prepared for a start that waits: its task's, and never done.
-    expect(laneOf([], "ws", board({ startsIn: { ws: 1 } }))).toBe("ask");
-    expect(laneOf([], "ws", board({ startsIn: { ws: 77 } }))).toBe("progress");
+    expect(laneOf([], "ws", board({ startsIn: { ws: taskId(1) } }))).toBe(
+      "ask",
+    );
+    expect(laneOf([], "ws", board({ startsIn: { ws: taskId(77) } }))).toBe(
+      "progress",
+    );
   });
 
   it("takes the helpers and the managed Workspaces, never the others", () => {
@@ -348,7 +352,7 @@ describe("which lane an item is in", () => {
       ["workspace:investigate", "progress"],
       ["workspace:invoice", "waiting"],
       ["workspace:review", "progress"],
-      ["workspace:finished", "closed"],
+      ["workspace:finished", "waiting"],
     ]);
   });
 });
@@ -491,7 +495,7 @@ describe("the Orchestrator row's group", () => {
 
   it("says on a Workspace prepared for a start that the start waits for a slot, while it does", () => {
     const task = taskWire({ id: taskId(7), state: "processing", queued: true });
-    const startsIn = { finished: 7 };
+    const startsIn = { finished: taskId(7) };
     const { update } = mount(snapshot(), board({ tasks: [task], startsIn }));
     expect(button("workspace:finished")).toHaveTextContent("キュー待ち");
     expect(button("workspace:finished")).toHaveAccessibleName(

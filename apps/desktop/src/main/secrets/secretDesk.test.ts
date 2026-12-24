@@ -5,12 +5,15 @@
  * Nothing it says has a value.
  */
 
+import { handedOut } from "./handedOut.js";
+import { SecretValue } from "./secretValue.js";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	secretRef,
 	DEFAULT_API_KEY,
 	PASSPHRASE_NAMESPACE,
 	parseDevhubRef,
@@ -27,7 +30,7 @@ import { opensshKeyText } from "./ssh/sshKeys.js";
 const VALUE = "value-for-tests-only";
 const KEY = "devhub://work/openai-api-key";
 const PROFILE: NamedSecret = {
-	ref: KEY,
+	ref: secretRef(KEY),
 	use: { kind: "profile", name: "Codex", variable: "OPENAI_API_KEY" },
 };
 
@@ -86,7 +89,7 @@ function setup(
 		},
 		uses: () => [
 			...claudeKeys.map((ref, index) => ({
-				ref,
+				ref: secretRef(ref),
 				use: { kind: "claude-key", index } as const,
 			})),
 			...(options.uses ?? []),
@@ -259,7 +262,7 @@ describe("while a record of what is kept cannot be read", () => {
 				user: "alice",
 				hints: [],
 			},
-			VALUE,
+			new SecretValue(VALUE),
 		);
 		await desk.save({
 			kind: "passphrase",
@@ -320,7 +323,10 @@ describe("while a record of what is kept cannot be read", () => {
 describe("what the page lists", () => {
 	it("says of each what it is for, where, whether it is there and when it was used, and no value", async () => {
 		const { desk, values, used, store, logins } = setup({
-			uses: [PROFILE, { ref: "op://Work/GitHub/token", use: PROFILE.use }],
+			uses: [
+				PROFILE,
+				{ ref: secretRef("op://Work/GitHub/token"), use: PROFILE.use },
+			],
 			sources: ["devhub://web", "op://Private"],
 			claudeKeys: [DEFAULT_API_KEY],
 		});
@@ -336,7 +342,7 @@ describe("what the page lists", () => {
 				user: "alice",
 				hints: ["管理者"],
 			},
-			VALUE,
+			new SecretValue(VALUE),
 		);
 		const { rows } = await desk.list();
 		const row = (ref: string) => rows.find((one) => one.ref === ref);
@@ -404,7 +410,7 @@ describe("what the page lists", () => {
 				user: "alice",
 				hints: [],
 			},
-			VALUE,
+			new SecretValue(VALUE),
 		);
 		const found = await row("devhub://web/console");
 		expect(found?.unused).toContain("今は使われない");
@@ -414,6 +420,17 @@ describe("what the page lists", () => {
 });
 
 describe("what the person adds", () => {
+	it("is masked wherever main says it from then on", async () => {
+		const typed = "typed-on-the-page-once";
+		expect(handedOut.masked(typed)).toBe(typed);
+		await setup().desk.save({
+			kind: "key",
+			ref: "devhub://work/typed",
+			value: typed,
+		});
+		expect(handedOut.masked(typed)).not.toContain(typed);
+	});
+
 	it("is a login for a site, found where the settings look, with its memo", async () => {
 		const { desk, logins, values } = setup();
 		await desk.save({
@@ -429,8 +446,8 @@ describe("what the person adds", () => {
 			user: "alice",
 			hints: ["管理者"],
 		});
-		expect(login!.ref).toMatch(/^devhub:\/\/web\//u);
-		expect(values.get(login!.ref)).toBe(VALUE);
+		expect(login!.ref.uri).toMatch(/^devhub:\/\/web\//u);
+		expect(values.get(login!.ref.uri)).toBe(VALUE);
 	});
 
 	it("is refused, with nothing kept, where something is already or what it names is none", async () => {
@@ -475,7 +492,7 @@ describe("what the person adds", () => {
 			hints: [],
 			value: "abc",
 		});
-		const { ref } = at.logins.list()[0]!;
+		const ref = at.logins.list()[0]!.ref.uri;
 		await at.desk.save({ kind: "row", ref, value: "abd" });
 		expect(at.values.get(ref)).toBe("abd");
 	});
@@ -528,7 +545,7 @@ describe("removing", () => {
 				user: "alice",
 				hints: [],
 			},
-			VALUE,
+			new SecretValue(VALUE),
 		);
 		used.set("devhub://web/console", 1_000);
 		await desk.remove("devhub://web/console");
@@ -545,7 +562,7 @@ describe("removing", () => {
 			file: keyFile(VALUE),
 			value: VALUE,
 		});
-		await desk.remove(passphrases.list()[0]!.ref);
+		await desk.remove(passphrases.list()[0]!.ref.uri);
 		expect(passphrases.list()).toEqual([]);
 		expect(values.size).toBe(0);
 	});

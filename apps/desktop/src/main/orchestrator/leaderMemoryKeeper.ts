@@ -5,6 +5,7 @@
  * person's own edits.
  */
 
+import { shortId } from "../../model/idNames.js";
 import type { AgentId } from "../../model/ids.js";
 import { escalationRef } from "../../model/raised.js";
 import type { Agent } from "../../model/agent.js";
@@ -15,10 +16,8 @@ import { EscalationError } from "../../model/escalationChecks.js";
 import type { Escalation } from "../../model/escalations.js";
 import { NetworkWatch } from "./networkWatch.js";
 import type { TaskStore } from "./taskStore.js";
-import { shortId } from "./eventWords.js";
 import type { RouterSend } from "./eventDispatcher.js";
 import { OrchestratorModeControl } from "./mode.js";
-import { QUICK_ASK_TIMEOUT_MS } from "./quickAsk.js";
 import type { RouterMessage } from "./forks.js";
 import {
 	lessonPrompt,
@@ -36,18 +35,11 @@ import {
 import { withAdded } from "../../model/injectedTexts.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
-/**
- * The longest a lesson reading for the leader's memory (`learnFrom`) is
- * waited for: the `quick_text` step's own bound and the same margin, so a
- * run that hangs never holds the next reading.
- */
-export const LESSON_READING_MS = QUICK_ASK_TIMEOUT_MS + 15_000;
-
 export interface LeaderMemoryPorts {
 	/** What the service was handed. */
 	readonly host: Pick<
 		OrchestratorServicePorts,
-		"log" | "deliver" | "agents" | "memoryReading" | "setTimer"
+		"log" | "deliver" | "agent" | "memoryReading"
 	>;
 	readonly store: Pick<
 		TaskStore,
@@ -128,8 +120,7 @@ export class LeaderMemory {
 		if (agentId !== this.ports.leader()) return undefined;
 		const store = this.ports.store;
 		const lessons = store.lessons();
-		const key = this.ports.host.agents().find((one) => one.id === agentId)
-			?.reading.contextKey;
+		const key = this.ports.host.agent(agentId)?.reading.contextKey;
 		const check = memoryCheck(store.memoryGiven(), agentId, key, lessons);
 		if (
 			check.due === undefined ||
@@ -212,8 +203,7 @@ export class LeaderMemory {
 		if (router === undefined) return text;
 		const store = this.ports.store;
 		const lessons = store.lessons();
-		const key = this.ports.host.agents().find((one) => one.id === router)
-			?.reading.contextKey;
+		const key = this.ports.host.agent(router)?.reading.contextKey;
 		const check = memoryCheck(store.memoryGiven(), router, key, lessons);
 		if (
 			check.due === undefined ||
@@ -296,8 +286,8 @@ export class LeaderMemory {
 	 * is given the case — what was asked, the leader's stance, the master's
 	 * answer — and the list as it is when it starts, and says nothing, adds
 	 * a line, or rewrites one (`lessonReplyOf`, `withLesson`; a full list,
-	 * only rewrites). Never awaited by the answer, bounded by
-	 * `LESSON_READING_MS`, one at a time. A step that fails, does not read
+	 * only rewrites). Never awaited by the answer, one at a time, each
+	 * within the step's own bound (`withinStep`). A step that fails, does not read
 	 * (an `ADD` to a full list among them), does not come in time or has no
 	 * profile is logged and recorded as the last failure
 	 * (`TasksFile.lessonFailure`, shown in the person's view of the memory;
@@ -314,12 +304,8 @@ export class LeaderMemory {
 		}
 		const run = (): void => {
 			this.#lessonRuns = true;
-			let over = false;
 			/** The reading over: `failed`, why it failed for the person; absent, it read. */
 			const finish = (how: string, failed?: string): void => {
-				if (over) return;
-				over = true;
-				bound.cancel();
 				this.ports.host.log(`[memory] ${ref}: ${how}`);
 				const store = this.ports.store;
 				const had = store.lessonFailure();
@@ -331,12 +317,6 @@ export class LeaderMemory {
 				if (had !== undefined || failed !== undefined) this.ports.observe();
 				this.#nextLesson();
 			};
-			const bound = this.ports.host.setTimer(LESSON_READING_MS, () => {
-				finish(
-					`its lesson reading did not come in ${String(LESSON_READING_MS / 1000)} s: nothing learned`,
-					`${String(LESSON_READING_MS / 1000)} 秒以内に答えが返りませんでした`,
-				);
-			});
 			const store = this.ports.store;
 			const asked = store.lessons();
 			const prompt = lessonPrompt(
@@ -348,12 +328,6 @@ export class LeaderMemory {
 				.then(() => read(prompt))
 				.then(
 					(reply) => {
-						if (over) {
-							this.ports.host.log(
-								`[memory] ${ref}: its lesson reading came after its bound: not used`,
-							);
-							return;
-						}
 						if (reply === undefined) {
 							finish(
 								"not read: no usable quick_text profile: nothing learned",

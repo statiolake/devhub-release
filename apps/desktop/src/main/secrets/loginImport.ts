@@ -7,7 +7,7 @@
  * listed, matched and filled as one the person added by hand.
  *
  * - **A new one** is `devhub://web/<site>-<n>`: the site the sheet showed
- *   it under (`model/cookieSites.ts`), and the first number no entry and
+ *   it under (`model/site.ts`), and the first number no entry and
  *   no stored value of the namespace has. Its record: the origin, the user
  *   id, and the hint `imported from <browser>（<profile>）`.
  * - **One already there** — an entry of `devhub://web` for the same origin
@@ -24,18 +24,18 @@
  * never its password).
  */
 
-import { siteOf } from "../../model/cookieSites.js";
+import { siteOf } from "../../model/site.js";
 import { failureText } from "../../model/failure.js";
-import { Redactions } from "../../model/redactions.js";
 import { devhubRef } from "../../model/secretRef.js";
+import { handedOut } from "./handedOut.js";
 import {
 	nameWords,
 	addLogin,
 	type LoginBook,
 	type LoginRecord,
-	recordRef,
 } from "./logins.js";
-import type { SecretStore } from "./secretStore.js";
+import { putSecret, type SecretStore } from "./secretStore.js";
+import { SecretValue } from "./secretValue.js";
 
 /** Whose saved password it is: what names a login to the person. */
 export interface LoginName {
@@ -68,7 +68,7 @@ export interface LoginPlan<T> {
 
 /** One saved password to bring in, decrypted: a new one, or one the person had replaced. */
 export interface ImportedLogin extends LoginName {
-	readonly password: string;
+	readonly password: SecretValue;
 	readonly standing: Exclude<LoginStanding, { readonly kind: "same" }>;
 }
 
@@ -100,12 +100,12 @@ export function importedName(site: string, n: number): string {
 	return `${nameWords(site, 64 - suffix.length) || "site"}${suffix}`;
 }
 
-/** Those of `records` in `namespace`, each with where its password is. */
-function entriesOf(records: readonly LoginRecord[], namespace: string) {
-	return records.flatMap((record) => {
-		const ref = recordRef(record);
-		return ref?.namespace === namespace ? [{ record, ref }] : [];
-	});
+/** Those of `records` in `namespace`. */
+function entriesOf(
+	records: readonly LoginRecord[],
+	namespace: string,
+): readonly LoginRecord[] {
+	return records.filter(({ ref }) => ref.namespace === namespace);
 }
 
 /**
@@ -124,7 +124,7 @@ export async function planLoginImport<T extends LoginName>(
 	store: Pick<SecretStore, "get">,
 	namespace: string,
 	logins: readonly T[],
-	passwordOf: (login: T) => Promise<string | undefined>,
+	passwordOf: (login: T) => Promise<SecretValue | undefined>,
 ): Promise<LoginPlan<T>> {
 	// Nothing is kept out where there is no saved password.
 	if (logins.length === 0) return { logins: [], unread: undefined };
@@ -133,14 +133,14 @@ export async function planLoginImport<T extends LoginName>(
 	const ours = entriesOf(records, namespace);
 	const entriesFor = (login: LoginName) =>
 		ours.filter(
-			({ record }) =>
-				record.user === login.user && record.origins.includes(login.origin),
+			({ user, origins }) =>
+				user === login.user && origins.includes(login.origin),
 		);
 	const wanted = new Map(
 		logins.flatMap(entriesFor).map(({ ref }) => [ref.uri, ref]),
 	);
 	/** Each password DevHub has; none: nothing is there, or it cannot be read. */
-	const kept = new Map<string, string>();
+	const kept = new Map<string, SecretValue>();
 	const unreadable = new Set<string>();
 	const toRead = [...wanted.values()];
 	await Promise.all(
@@ -148,7 +148,7 @@ export async function planLoginImport<T extends LoginName>(
 			for (let ref = toRead.shift(); ref !== undefined; ref = toRead.shift()) {
 				try {
 					const value = await store.get(ref);
-					if (value !== undefined) kept.set(ref.uri, value);
+					if (value !== undefined) kept.set(ref.uri, new SecretValue(value));
 				} catch {
 					// Not known to be the same: the person is asked, as for one
 					// that differs. Replacing it says why it could not be.
@@ -167,7 +167,9 @@ export async function planLoginImport<T extends LoginName>(
 			standings.set(login, { kind: "new" });
 			continue;
 		}
-		const same = entries.find(({ ref }) => kept.get(ref.uri) === password);
+		const same = entries.find(
+			({ ref }) => kept.get(ref.uri)?.equals(password) === true,
+		);
 		if (same === undefined) {
 			left.push(login);
 			continue;
@@ -208,15 +210,15 @@ async function replacePassword(
 	book: LoginBook,
 	store: Pick<SecretStore, "set">,
 	record: LoginRecord,
-	password: string,
+	password: SecretValue,
 	hint: string,
 ): Promise<void> {
-	const { hints } = record;
-	if (!hints.includes(hint)) book.edit(record.ref, { hints: [...hints, hint] });
+	const { ref, hints } = record;
+	if (!hints.includes(hint)) book.edit(ref.uri, { hints: [...hints, hint] });
 	try {
-		await store.set(recordRef(record)!, password);
+		await putSecret(store, ref, password);
 	} catch (failure: unknown) {
-		book.edit(record.ref, { hints });
+		book.edit(ref.uri, { hints });
 		throw failure;
 	}
 }
@@ -268,9 +270,7 @@ export async function saveImportedLogins(
 		} catch (error) {
 			failed += 1;
 			// The entry is named, never the value, whatever the store quotes.
-			const said = new Redactions();
-			said.add(login.password);
-			failure ??= `${login.origin} ${login.user}: ${said.masked(failureText(error))}`;
+			failure ??= `${login.origin} ${login.user}: ${handedOut.masked(failureText(error))}`;
 		}
 	}
 	return {

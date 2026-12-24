@@ -980,7 +980,7 @@ describe("a workspace row, continued", () => {
         line.text.startsWith("閉じる処理を再試行: "),
       );
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatchObject({ icon: "statusError", style: "danger" });
+      expect(lines[0]).toMatchObject({ icon: "warning", style: "danger" });
     });
   });
 
@@ -1043,7 +1043,7 @@ describe("a workspace row, continued", () => {
     // Why, in the row's tooltip; the mark has no hover of its own.
     expect(mark).not.toHaveAttribute("data-tooltip");
     expect(tipFacts()).toContainEqual({
-      icon: "statusError",
+      icon: "warning",
       text: "使用不可: #128 · GitHub に example/widget#128 という Issue はありません。",
     });
     // The branch is still said; it is the fact this row is named by.

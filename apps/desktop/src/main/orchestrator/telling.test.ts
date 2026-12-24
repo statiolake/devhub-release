@@ -145,7 +145,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		await tick();
 		expect(
 			run.service.board.taskWire(run.store.task(task.id)!).workflow,
-		).toMatchObject({ status: "ambiguous" });
+		).toMatchObject({ reading: { kind: "ambiguous" } });
 		for (let turn = 0; turn < 2; turn += 1) {
 			run.status(ORCH, "working");
 			await tick();

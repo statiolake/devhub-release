@@ -4,6 +4,7 @@
  * needs nothing any more, nor does a row of the ledger that stands no more.
  */
 
+import { type AgentId } from "../../model/ids.js";
 import { sameCondition, type Condition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
 import { escalationState } from "../../model/escalations.js";
@@ -21,7 +22,7 @@ import type { TaskStates } from "./taskStates.js";
 import type { TaskStore } from "./taskStore.js";
 
 export interface EventStandsPorts {
-	readonly agents: () => readonly Agent[];
+	readonly agent: (id: AgentId) => Agent | undefined;
 	readonly store: Pick<
 		TaskStore,
 		"rows" | "task" | "escalation" | "escalations" | "troubles"
@@ -32,7 +33,7 @@ export interface EventStandsPorts {
 
 export function eventStands(
 	event: OrchestratorEvent,
-	{ agents, store, states, directTalk }: EventStandsPorts,
+	{ agent, store, states, directTalk }: EventStandsPorts,
 ): boolean {
 	/** Its row of the ledger, still there. */
 	const stands = (given: Condition) =>
@@ -40,9 +41,7 @@ export function eventStands(
 	switch (event.type) {
 		// Handed over, and still so (it waited while off).
 		case "person.manage_agent":
-			return (
-				agents().find((one) => one.id === event.agent.id)?.managed !== false
-			);
+			return agent(event.agent.id)?.managed !== false;
 		// DevHub's own turns about a task: only while what they say still
 		// stands, and while the task is quiescent but for this very turn
 		// (`judge`: nobody else at work on it, no talk with its member, the

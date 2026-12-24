@@ -20,12 +20,11 @@ import { EDITOR_MODES, appliesOn } from "../../model/keybindings";
 import type { Platform } from "../../model/keyNotation";
 import type { Key } from "./types";
 import { entryName, keyNotation } from "./entryKeys";
-import type { When, CharCount, Entry } from "./registry";
+import type { When, Entry } from "./registry";
 
 interface Candidate {
   readonly binding: BoundTo;
   readonly when?: When;
-  readonly chars?: CharCount;
   readonly source: string;
   /** One of the person's bindings (`Registry.withBindings`), not an entry's keys. */
   readonly person?: boolean;
@@ -129,25 +128,7 @@ function choose(
     (c) =>
       c.when === undefined || context.option(c.when.option.key) === c.when.is,
   );
-  if (!found) return undefined;
-  return withCharsOf(found.binding, found.chars, context.recording);
-}
-
-/** `binding`, the characters it takes counted as they are typed where its entry says so. */
-export function withCharsOf(
-  binding: BoundTo,
-  count: CharCount | undefined,
-  recording: boolean,
-): BoundTo {
-  if (count === undefined || typeof count === "number") return binding;
-  const need = (got: readonly string[]) => count({ recording, chars: got });
-  return binding.kind === "operator"
-    ? { ...binding, charsAfterTarget: need }
-    : ({ ...binding, chars: need } as BoundTo);
-}
-
-export function charCount(chars: CharCount | undefined): number {
-  return typeof chars === "number" ? chars : 0;
+  return found?.binding;
 }
 
 /** The keymap's tables: one per mode, and what follows each operator. */
@@ -187,7 +168,8 @@ export type KeyedEntry = Exclude<
 
 /**
  * What a key bound to `entry` is bound to: DevHub's own keys, the
- * person's, and the entry asked for with no key (`Engine.act`) alike.
+ * person's, and the entry asked for by its name (`Engine.act`: a menu;
+ * `:action:<id>`) alike.
  */
 export function bindingOf(entry: KeyedEntry): BoundTo {
   const { id } = entry;
@@ -197,16 +179,16 @@ export function bindingOf(entry: KeyedEntry): BoundTo {
       return {
         kind: entry.kind,
         id,
-        chars: charCount(entry.chars),
+        chars: entry.chars ?? 0,
         line: entry.line,
       };
     case "insert":
-      return { kind: "insert", id, chars: charCount(entry.chars) };
+      return { kind: "insert", id, chars: entry.chars ?? 0 };
     case "operator":
       return {
         kind: "operator",
         id,
-        charsAfterTarget: charCount(entry.charsAfterTarget),
+        charsAfterTarget: entry.charsAfterTarget ?? 0,
       };
     case "textObject":
       return { kind: "textObject", id };
@@ -215,13 +197,16 @@ export function bindingOf(entry: KeyedEntry): BoundTo {
   }
 }
 
+/** Where a text object on keys of its own stands (`gn`), not after `i` / `a`. */
+export const BARE_MODES: readonly KeymapMode[] = ["operator", "visual"];
+
 /** The keymap's modes an entry's keys are bound in (`buildKeymap`). */
 export function entryModes(entry: Entry): readonly KeymapMode[] {
   switch (entry.kind) {
     case "motion":
       return entry.modes ?? ["normal", "visual", "operator"];
     case "textObject":
-      return entry.bare === true ? ["operator", "visual"] : ["textObject"];
+      return entry.bare === true ? BARE_MODES : ["textObject"];
     case "operator":
       return entry.modes ?? ["normal", "visual"];
     case "action":
@@ -280,34 +265,30 @@ export function buildTables(
       const here = (mode: KeymapMode) =>
         only === undefined || only.includes(mode);
       if (typeof one !== "string" && !appliesOn(one.on, platform)) continue;
-      const add = (mode: KeymapMode, binding: BoundTo, chars?: CharCount) => {
+      const add = (mode: KeymapMode, binding: BoundTo) => {
         if (here(mode))
-          table(mode).add(keys, { binding, when: entry.when, chars, source });
+          table(mode).add(keys, { binding, when: entry.when, source });
       };
       switch (entry.kind) {
         case "motion": {
           const binding = bindingOf(entry);
           for (const m of entryModes(entry)) {
-            add(m, binding, entry.chars);
+            add(m, binding);
           }
           break;
         }
         case "textObject": {
           const binding = bindingOf(entry);
-          if (entry.bare === true) {
-            add("operator", binding);
-            add("visual", binding);
-          } else add("textObject", binding);
+          for (const m of entryModes(entry)) add(m, binding);
           break;
         }
         case "operator": {
           const binding = bindingOf(entry);
-          const chars = entry.charsAfterTarget;
           const modes = entryModes(entry);
           if (modes.includes("normal") && here("normal")) {
             later.push({
               keys,
-              candidate: { binding, when: entry.when, chars, source },
+              candidate: { binding, when: entry.when, source },
               entry,
             });
             operatorKeys.set(sequenceId(keys), {
@@ -316,7 +297,7 @@ export function buildTables(
               keys,
             });
           }
-          if (modes.includes("visual")) add("visual", binding, chars);
+          if (modes.includes("visual")) add("visual", binding);
           break;
         }
         case "action": {
@@ -337,12 +318,11 @@ export function buildTables(
                   candidate: {
                     binding,
                     when: entry.when,
-                    chars: entry.chars,
                     source,
                   },
                   entry,
                 });
-            } else add(m, binding, entry.chars);
+            } else add(m, binding);
           }
           break;
         }
@@ -353,7 +333,7 @@ export function buildTables(
             );
           }
           const binding = bindingOf(entry);
-          for (const m of entryModes(entry)) add(m, binding, entry.chars);
+          for (const m of entryModes(entry)) add(m, binding);
           break;
         }
         case "alias": {

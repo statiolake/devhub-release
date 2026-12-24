@@ -11,7 +11,7 @@ import {
 	workspaceId as parseWorkspaceId,
 } from "../../model/ids.js";
 import type { RequestedLocation } from "../../model/location.js";
-import type { SessionNames } from "./sessionNames.js";
+import type { SessionListing } from "./sessionListing.js";
 import type { AppModel } from "../../model/appModel.js";
 import { reasonOf } from "../../model/failure.js";
 import type { AgentSession, UnreadSessions } from "../pane/agentPages.js";
@@ -33,7 +33,7 @@ export interface PastSessionsPorts {
 	readonly model: () => AppModel;
 	readonly profiles: Pick<AgentProfiles, "forSessions" | "wire">;
 	/** What DevHub knows of the sessions listed, beside what their CLI says. */
-	readonly names: Pick<SessionNames, "listingContext">;
+	readonly listing: SessionListing;
 }
 
 export class PastSessions {
@@ -164,7 +164,7 @@ export class PastSessions {
 			profile,
 			place.path,
 			scope,
-			await this.#ports.names.listingContext(runtime, place.path, profile.kind),
+			await this.#ports.listing(runtime, place.path, profile.kind),
 		);
 	}
 

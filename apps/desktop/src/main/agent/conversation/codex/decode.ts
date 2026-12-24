@@ -170,24 +170,24 @@ export type AccountReading = {
 	/**
 	 * The kind of sign-in (`Account["type"]`), or null when there is none.
 	 * A string rather than the vendored union: a kind a newer Codex adds is
-	 * still a sign-in, and only the usage reader asks which one it is.
+	 * still a sign-in.
 	 */
 	readonly account: string | null;
+	/** Whether it is a ChatGPT sign-in: only that has a plan, and its limits. An API key, a cloud's or a provider of the person's own has none. */
+	readonly onPlan: boolean;
 	readonly requiresOpenaiAuth: GetAccountResponse["requiresOpenaiAuth"];
 };
 
 export function accountResponse(r: Reader, value: unknown): AccountReading {
 	const o = r.fields(value, "result");
-	const account = o["account"];
+	const given = o["account"];
+	const account =
+		given === null || given === undefined
+			? null
+			: r.string(r.fields(given, "result.account"), "type", "result.account");
 	return {
-		account:
-			account === null || account === undefined
-				? null
-				: r.string(
-						r.fields(account, "result.account"),
-						"type",
-						"result.account",
-					),
+		account,
+		onPlan: account === "chatgpt",
 		requiresOpenaiAuth: r.boolean(o, "requiresOpenaiAuth", "result"),
 	};
 }
@@ -207,6 +207,8 @@ export type ThreadFacts = Pick<
 	 * its pinned schema does not list it. Absent is no: nothing says yes.
 	 */
 	readonly takesDirectInput: boolean;
+	/** Kept nowhere, as a side question's is. */
+	readonly ephemeral: boolean;
 };
 
 function thread(r: Reader, value: unknown, path: string): ThreadFacts {
@@ -227,6 +229,7 @@ function thread(r: Reader, value: unknown, path: string): ThreadFacts {
 		),
 		takesDirectInput:
 			r.nullableBoolean(o, "canAcceptDirectInput", path) === true,
+		ephemeral: r.nullableBoolean(o, "ephemeral", path) === true,
 		// A turn of the history DevHub cannot read is left out (and reported),
 		// not the thread: a resume shows the rest of what was said.
 		turns: (
@@ -541,7 +544,11 @@ export interface TurnErrorFacts {
 	readonly message: string;
 	/** `codexErrorInfo` as one word: the kind, without an object's details. */
 	readonly kind: string | null;
-	/** The plan's usage limit was reached: the turn stopped for it. */
+	/**
+	 * The plan's usage limit was reached: the turn stopped for it. On an API
+	 * key Codex says the same of a key out of quota ("Quota exceeded. Check
+	 * your plan and billing details."), which no reset lifts (`onPlan`).
+	 */
 	readonly usageLimited: boolean;
 	/** The provider refused the sign-in: no turn gets past it until the person signs in again. */
 	readonly unauthorized: boolean;
@@ -965,6 +972,12 @@ export function threadClosed(
 	return {
 		threadId: r.string(r.fields(params, "params"), "threadId", "params"),
 	};
+}
+
+/** The thread a notification or a request of app-server's is about; undefined for one that names none. */
+export function threadOf(params: unknown): string | undefined {
+	const id = isJsonObject(params) ? params.threadId : undefined;
+	return typeof id === "string" ? id : undefined;
 }
 
 export function threadStarted(r: Reader, params: unknown): ThreadFacts {

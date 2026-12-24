@@ -14,6 +14,8 @@
  * then drawn in a box of a fixed shape instead.
  */
 
+import { svgSays } from "./svgSays";
+
 export interface PictureSize {
   readonly width: number;
   readonly height: number;
@@ -122,13 +124,6 @@ export function pictureSizeOfBytes(bytes: Uint8Array): PictureSize | undefined {
   );
 }
 
-/** A length in an SVG's own attribute: a plain number or pixels, nothing else. */
-function svgLength(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  const match = /^\s*([0-9]*\.?[0-9]+)\s*(px)?\s*$/u.exec(value);
-  return match === null ? undefined : Number(match[1]);
-}
-
 /**
  * An SVG's size as an `<img>` draws it: its `width` and `height` when both
  * are lengths, else its `viewBox` at the 300px an `<img>` gives a picture
@@ -139,21 +134,11 @@ export function svgSize(text: string): PictureSize | undefined {
   if (tag === undefined) return undefined;
   const attribute = (name: string) =>
     new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "iu").exec(tag)?.[1];
-  const width = svgLength(attribute("width"));
-  const height = svgLength(attribute("height"));
+  const { width, height, box } = svgSays(attribute);
   if (width !== undefined && height !== undefined) return sized(width, height);
-  const box = attribute("viewBox")
-    ?.trim()
-    .split(/[\s,]+/u)
-    .map(Number);
-  if (box?.length !== 4) return undefined;
-  const [, , boxWidth, boxHeight] = box as [number, number, number, number];
-  if (!(boxWidth > 0 && boxHeight > 0)) return undefined;
-  if (width !== undefined) return sized(width, (width * boxHeight) / boxWidth);
-  if (height !== undefined) {
-    return sized((height * boxWidth) / boxHeight, height);
-  }
-  return sized(300, (300 * boxHeight) / boxWidth);
+  return box === undefined || width !== undefined || height !== undefined
+    ? undefined
+    : sized(300, (300 * box.height) / box.width);
 }
 
 /**

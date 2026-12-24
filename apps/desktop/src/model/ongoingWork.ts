@@ -9,10 +9,11 @@
  * (`ConversationFacts.carries`), Codex's goal paused before the close, and
  * Claude's in its session, which goes on with the next message. The messages
  * are the Agent's alone (`held-messages.json`) and are gone with it. A draft
- * is back in its field, but of an Agent with no session (`Agent.draftEnds`),
- * which is not opened again.
+ * is back in its field, but for one whose Agent has no session known
+ * (`Agent.draftEnds`).
  */
 
+import { cutTo } from "./cutText.js";
 import { isFollowedKind, type AgentProfile } from "./agentProfile.js";
 import type { Agent } from "./agent.js";
 import { goalGoesOn, type AgentGoal } from "./goal.js";
@@ -33,10 +34,8 @@ const NAME_CHARS = 40;
 
 function nameOf(words: string): string {
   const line = words.trim().split(/\r?\n/u, 1)[0]!;
-  const chars = [...line];
-  return chars.length <= NAME_CHARS && line === words.trim()
-    ? line
-    : `${chars.slice(0, NAME_CHARS - 1).join("")}…`;
+  // The lines left out are a cut too.
+  return cutTo(line === words.trim() ? line : `${line}…`, NAME_CHARS);
 }
 
 export function ongoingWork(of: {
@@ -108,7 +107,7 @@ export function closingAgent({
   };
 }
 
-/** Whether its conversation can be opened again, by what is known as it closes. */
+/** Whether its conversation is known to be one that can be opened again. */
 const comesBack = (one: ClosingAgent): boolean =>
   isFollowedKind(one.profile.kind) && one.draftEnds === undefined;
 
@@ -156,7 +155,7 @@ export function ongoingReturns(agents: readonly ClosingAgent[]): string {
       ? "まだ届いていないメッセージは送られず、開き直しても戻りません。"
       : "",
     agents.some((one) => one.draftEnds !== undefined)
-      ? "送っていない下書きは、相手のセッションがまだないので残りません。要るものは先にコピーしてください。"
+      ? "送っていない下書きは、相手のセッションが分からないものは残らないことがあります。"
       : "",
   ].join("");
 }

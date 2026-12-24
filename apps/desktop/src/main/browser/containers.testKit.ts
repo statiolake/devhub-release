@@ -42,6 +42,9 @@ export class FakeContents extends EventEmitter {
 		removeEntryAtIndex: () => undefined,
 	};
 	getTitle = () => "";
+	isCurrentlyAudible = () => false;
+	isBeingCaptured = () => false;
+	isDevToolsOpened = () => false;
 	mainFrame = { isDestroyed: () => false, framesInSubtree: [] };
 	close = () => {
 		this.destroyed = true;

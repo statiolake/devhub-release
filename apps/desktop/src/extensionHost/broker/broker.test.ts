@@ -19,6 +19,10 @@ import {
   type RpcMessage,
 } from "../../ipc/extensionHost.js";
 import { effectiveCapabilities } from "../../model/extensions/capabilities.js";
+import {
+  API_MEMBERS,
+  type ApiMember,
+} from "../../model/extensions/apiMembers.js";
 import { parseManifest } from "../../model/extensions/manifestCheck.js";
 import {
   PART_ROLES,
@@ -989,7 +993,7 @@ describe("pages", () => {
     ]);
   });
 
-  it("reveals a page as pages.show does, by main, then focuses the target; one over a status item is on screen", async () => {
+  it("reveals an open page by main, as the member it is, then focuses the target; one over a status item is on screen", async () => {
     const t = pages();
     const open = (pageId: string) =>
       t.surface.request("page/open", { extension: "me/pager", pageId }, 1000);
@@ -1002,7 +1006,7 @@ describe("pages", () => {
         role: "ui",
         workspace: "w1",
         reach: ["w1"],
-        member: "pages.show",
+        member: "page.reveal",
         args: ["w1"],
       },
     ]);
@@ -1599,7 +1603,7 @@ describe("UI services", () => {
         member,
         args,
       });
-    return { call, done };
+    return { call, done, page: world.page };
   }
 
   const localContainer: HostPlaceWire = {
@@ -1725,13 +1729,6 @@ describe("UI services", () => {
       await expect(
         call("layout.pane", ["split", "right", "--", "marker"]),
       ).rejects.toThrow(/"terminal"/u);
-      // Another Workspace's panes, and the window's questions.
-      await expect(
-        call("layout.pane", ["list", "--workspace", "w2"]),
-      ).rejects.toThrow(/"workspaces"/u);
-      await expect(call("layout.pane", ["asks"])).rejects.toThrow(
-        /"workspaces"/u,
-      );
       expect(done).toHaveLength(2);
     });
 
@@ -1748,6 +1745,48 @@ describe("UI services", () => {
       await call("layout.pane", ["split", "right", "--kind", "agent"]);
       expect(done).toHaveLength(3);
     });
+  });
+
+  it("refuses each Workspace's member it answers, or begins, for a Workspace the part does not serve without `workspaces`, before anything is done", async () => {
+    // What main alone answers, main refuses (`main/extensions/services.test.ts`).
+    const named = Object.entries<ApiMember>(API_MEMBERS).filter(
+      ([, one]) => one.takes[0] === "workspace" && !one.byMain,
+    );
+    const { call, done, page } = await partAt("machine", local, [
+      ...new Set(
+        named.flatMap(([, { capability }]) =>
+          capability === null ? [] : [capability],
+        ),
+      ),
+    ]);
+    const members = named.map(([member]) => member);
+    expect(members).toContain("workspace.editor.read");
+    // Its Editor page is there, with the file open: nothing of it is told.
+    const asked: string[] = [];
+    const editor = page("w2");
+    editor.handle("editor/documents", () => {
+      asked.push("documents");
+      return { documents: [] };
+    });
+    editor.handle("editor/read", () => {
+      asked.push("read");
+      return { buffer: { text: "the other's", version: 1 } };
+    });
+    for (const member of members)
+      await expect(
+        call(
+          member,
+          "w2",
+          member === "workspace.terminal.run" ? ["make"] : "/work/a.ts",
+          "x",
+        ),
+        member,
+      ).rejects.toMatchObject({
+        code: RPC_ERRORS.permission,
+        message: expect.stringMatching(/ in w2 needs "workspaces"/u) as string,
+      });
+    expect(asked).toEqual([]);
+    expect(done).toEqual([]);
   });
 
   it("refuses a Workspace's member for another Workspace without `workspaces`", async () => {

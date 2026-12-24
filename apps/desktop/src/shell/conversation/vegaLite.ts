@@ -31,36 +31,20 @@ import {
 } from "./diagramSvg";
 import { paintedOn } from "../../model/themes/color";
 import type { DiagramTheme } from "./diagramTheme";
-import { KeptDrawings } from "./kept";
+import { drawingKey, KeptDrawings } from "./kept";
+import { Library } from "./library";
 
 /** A spec past this many characters is drawn as its source, with why. */
 export const MAX_VEGA_SOURCE = 512 * 1024;
 
-interface VegaLibraries {
-  readonly vega: typeof import("vega");
-  readonly vegaLite: typeof import("vega-lite");
-  readonly interpreter: typeof import("vega-interpreter");
-}
-
-let libraries: Promise<VegaLibraries> | undefined;
-
-function loadVega(): Promise<VegaLibraries> {
-  if (libraries === undefined) {
-    libraries = Promise.all([
-      import("vega"),
-      import("vega-lite"),
-      import("vega-interpreter"),
-    ]).then(([vega, vegaLite, interpreter]) => ({
-      vega,
-      vegaLite,
-      interpreter,
-    }));
-    libraries.catch(() => {
-      libraries = undefined;
-    });
-  }
-  return libraries;
-}
+const libraries = new Library(async () => {
+  const [vega, vegaLite, interpreter] = await Promise.all([
+    import("vega"),
+    import("vega-lite"),
+    import("vega-interpreter"),
+  ]);
+  return { vega, vegaLite, interpreter };
+});
 
 export const NO_LOADING =
   "DevHub は spec 内のデータからグラフを描き、外部からは何も読み込まない: データは `values` に入れる。";
@@ -144,7 +128,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
   }
   const parsed = parseSpec(source);
   if (!parsed.ok) return parsed;
-  const { vega, vegaLite, interpreter } = await loadVega();
+  const { vega, vegaLite, interpreter } = await libraries.get();
   let view: InstanceType<typeof vega.View> | undefined;
   try {
     const compiled = vegaLite.compile(parsed.spec as never, {
@@ -190,16 +174,12 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
 
 const charts = new KeptDrawings<SvgResult>(64);
 
-function keyOf(source: string, theme: DiagramTheme): string {
-  return `${JSON.stringify(theme)}\n${source}`;
-}
-
 /** The chart already drawn under `theme`, so a block drawn again starts as it. */
 export function drawnVegaLite(
   source: string,
   theme: DiagramTheme,
 ): SvgResult | undefined {
-  return charts.drawn(keyOf(source, theme));
+  return charts.drawn(drawingKey(source, theme));
 }
 
 /** `source` drawn under `theme`, or the line that says why not. Never rejects. */
@@ -208,12 +188,12 @@ export function renderVegaLite(
   theme: DiagramTheme,
 ): Promise<SvgResult> {
   return charts.render(
-    keyOf(source, theme),
+    drawingKey(source, theme),
     () =>
       draw(source, theme).catch(
         (error: unknown): SvgResult => ({ ok: false, error: errorLine(error) }),
       ),
     // Libraries that would not load are tried again for the next chart.
-    (result) => !result.ok && libraries === undefined,
+    (result) => !result.ok && libraries.unloaded,
   );
 }

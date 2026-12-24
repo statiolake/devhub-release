@@ -5,6 +5,8 @@
  * pickers that walk them.
  */
 
+import type { AgentId, WorkspaceId } from "./ids.js";
+import { sameContext, type NavigationContext } from "./navigationContext.js";
 import type { Workspace } from "./workspace.js";
 import type { Agent } from "./agent.js";
 import type { UnreadReason } from "./agentStatus.js";
@@ -184,14 +186,11 @@ export function listedAgents<
   return agents.filter((agent) => agent.parent === undefined);
 }
 
-/**
- * One row of the Sidebar's tree: a Workspace's own row, or one of its Agents.
- * Generic over the id types so the model, whose ids are branded, and the
- * pages and chords, whose ids are plain strings, read the same list.
- */
-export type TabOf<W extends string, A extends string> =
-  | { readonly kind: "workspace"; readonly workspaceId: W }
-  | { readonly kind: "agent"; readonly agentId: A };
+/** One row of the Sidebar's tree: a Workspace's own row, or one of its Agents. All the selection can be on, but the Orchestrator's row. */
+export type SidebarRow = Exclude<
+  NavigationContext,
+  { readonly kind: "orchestrator" }
+>;
 
 /**
  * The tab order: every row of the tree, of both kinds, each Workspace
@@ -203,19 +202,19 @@ export type TabOf<W extends string, A extends string> =
  * to disagree. An Agent's close lands by the same function over its own
  * Workspace alone, so it stays in that Workspace.
  */
-export function tabOrder<W extends string, A extends string>(
+export function tabOrder(
   workspaces: readonly {
-    readonly id: W;
+    readonly id: WorkspaceId;
     readonly agents: readonly {
-      readonly id: A;
+      readonly id: AgentId;
       readonly parent?: string | undefined;
     }[];
   }[],
-): readonly TabOf<W, A>[] {
-  return workspaces.flatMap((workspace): TabOf<W, A>[] => [
+): readonly SidebarRow[] {
+  return workspaces.flatMap((workspace): SidebarRow[] => [
     { kind: "workspace", workspaceId: workspace.id },
     ...listedAgents(workspace.agents).map(
-      (agent): TabOf<W, A> => ({ kind: "agent", agentId: agent.id }),
+      (agent): SidebarRow => ({ kind: "agent", agentId: agent.id }),
     ),
   ]);
 }
@@ -229,15 +228,11 @@ export function tabOrder<W extends string, A extends string>(
  * Workspace that is the orchestrator's alone is no entry of the person's, and
  * one nothing holds is drawn nowhere until it is closed.
  */
-export function tabPosition<W extends string, A extends string>(
-  tabs: readonly TabOf<W, A>[],
-  tab: TabOf<W, A>,
+export function tabPosition(
+  tabs: readonly SidebarRow[],
+  tab: SidebarRow,
 ): number | undefined {
-  const at = tabs.findIndex((candidate) =>
-    candidate.kind === "workspace"
-      ? tab.kind === "workspace" && tab.workspaceId === candidate.workspaceId
-      : tab.kind === "agent" && tab.agentId === candidate.agentId,
-  );
+  const at = tabs.findIndex((candidate) => sameContext(candidate, tab));
   return at < 0 ? undefined : at;
 }
 
@@ -255,15 +250,15 @@ export function tabPosition<W extends string, A extends string>(
  * (`AppModel.repairSelection`), left out of what is written to `state.json`,
  * not read or not brought back from it (`landedIn`).
  */
-export function landingTab<W extends string, A extends string>(
-  rows: readonly TabOf<W, A>[],
-  gone: TabOf<W, A>,
-  stands: (tab: TabOf<W, A>) => boolean,
+export function landingTab(
+  rows: readonly SidebarRow[],
+  gone: SidebarRow,
+  stands: (tab: SidebarRow) => boolean,
   orchestrators: {
     readonly orchestratorWorkspaceId?: string | undefined;
     readonly orchestratorAgentId?: string | undefined;
   } = {},
-): SelectionPlace<W, A> | undefined {
+): NavigationContext | undefined {
   // What was selected and is no row of it: the first one that stands.
   const at = tabPosition(rows, gone) ?? -1;
   const row =
@@ -277,11 +272,6 @@ export function landingTab<W extends string, A extends string>(
   return isTheRow ? { kind: "orchestrator" } : row;
 }
 
-/** What the selection names: a row, or the Orchestrator's. */
-export type SelectionPlace<W extends string, A extends string> =
-  | TabOf<W, A>
-  | { readonly kind: "orchestrator" };
-
 /**
  * Where the selection stands when some of what `was` there may have gone:
  * where it was while that is there (`stands`), and an Agent that went lands by
@@ -291,12 +281,12 @@ export type SelectionPlace<W extends string, A extends string> =
  * the Sidebar's grouping, which is git's answer (`AppSnapshot.workspaceOrder`)
  * and not in what is asked here.
  */
-export function landedIn<W extends string, A extends string>(
-  selected: SelectionPlace<W, A>,
-  was: Parameters<typeof tabOrder<W, A>>[0],
-  stands: (tab: TabOf<W, A>) => boolean,
-  orchestrators?: Parameters<typeof landingTab<W, A>>[3],
-): SelectionPlace<W, A> | undefined {
+export function landedIn(
+  selected: NavigationContext,
+  was: Parameters<typeof tabOrder>[0],
+  stands: (tab: SidebarRow) => boolean,
+  orchestrators?: Parameters<typeof landingTab>[3],
+): NavigationContext | undefined {
   // The row is always there, whatever the mode and with no orchestrator.
   if (selected.kind === "orchestrator" || stands(selected)) return selected;
   if (selected.kind === "workspace") return undefined;
@@ -323,10 +313,10 @@ export function selectedWorkspace<
   standing: {
     readonly workspaces: readonly One[];
     readonly orchestratorWorkspaceId?: string | undefined;
-    readonly selection: { readonly context: SelectionPlace<string, string> };
+    readonly selection: { readonly context: NavigationContext };
   },
   /** Where, when it is not the selection (a page's own place). */
-  context: SelectionPlace<string, string> = standing.selection.context,
+  context: NavigationContext = standing.selection.context,
 ): One | undefined {
   return standing.workspaces.find((workspace) =>
     context.kind === "agent"

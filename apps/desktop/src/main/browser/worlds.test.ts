@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DebuggerMux } from "./debuggerMux.js";
 import { PolicyRefusal } from "./policy.js";
-import { PROMPT_WORLD_NAME } from "../../ipc/tabPage.js";
-import { DEVHUB_WORLD } from "./elementIdentity.js";
+import { DEVHUB_WORLDS } from "./devhubWorlds.js";
 import { PAGE_METHODS } from "./pageMethods.js";
 import { ELECTRON_WORLD, PageWorlds, WORLD_COMMANDS } from "./worlds.js";
 import type { GuestPage } from "./guestCommands.js";
 import { fakeOf } from "../../model/fake.testKit.js";
+import { shippedSources } from "../../model/sourceImports.testKit.js";
 
 /** A page's own, for a mux whose test sends nothing that goes to it. */
 const unusedPage = fakeOf<GuestPage>("GuestPage", {});
@@ -35,58 +35,55 @@ function heard(): PageWorlds {
 }
 
 describe("the worlds an Agent may reach", () => {
-	it("keeps the world the tab preload borrows Chromium's prompt from: not told, not reachable, not joinable by name", () => {
-		const worlds = heard();
-		const prompt = {
-			id: 10,
-			name: PROMPT_WORLD_NAME,
-			uniqueId: "u.prompt",
-			auxData: { frameId: FRAME, isDefault: false, type: "isolated" },
-		};
+	it("is made for DevHub in one place alone, which names each for the Agents to be kept from", () => {
+		expect(DEVHUB_WORLDS).toContain("devhub-fill");
 		expect(
-			worlds.event("Runtime.executionContextCreated", { context: prompt }, ""),
-		).toBe("keep");
-		expect(
-			worlds.refuse("Runtime.evaluate", { expression: "1", contextId: 10 }, ""),
-		).toMatch(/には使えない/u);
-		expect(
-			worlds.refuse(
-				"Page.createIsolatedWorld",
-				{ frameId: FRAME, worldName: PROMPT_WORLD_NAME },
-				"",
-			),
-		).toMatch(/には使えない/u);
+			shippedSources()
+				.filter(({ text }) => /\bworldName:/u.test(text))
+				.map(({ path }) => path),
+		).toEqual(["main/browser/devhubWorlds.ts"]);
 	});
 
-	it("keeps DevHub's own world, where the person's comments are named, from every Agent: not told, not reachable, not joinable by name", () => {
-		const worlds = heard();
-		const devhub = {
-			id: 9,
-			name: DEVHUB_WORLD,
-			uniqueId: "u.devhub",
-			auxData: { frameId: FRAME, isDefault: false, type: "isolated" },
-		};
-		expect(
-			worlds.event("Runtime.executionContextCreated", { context: devhub }, ""),
-		).toBe("keep");
-		expect(
-			worlds.refuse("Runtime.evaluate", { expression: "1", contextId: 9 }, ""),
-		).toMatch(/には使えない/u);
-		expect(
-			worlds.refuse(
-				"Page.createIsolatedWorld",
-				{ frameId: FRAME, worldName: DEVHUB_WORLD },
-				"",
-			),
-		).toMatch(/には使えない/u);
-		expect(
-			worlds.refuse(
-				"Page.addScriptToEvaluateOnNewDocument",
-				{ source: "1", worldName: DEVHUB_WORLD },
-				"",
-			),
-		).toMatch(/には使えない/u);
-	});
+	it.each(DEVHUB_WORLDS)(
+		"keeps DevHub's own world %s from every Agent: not told, not reachable, not joinable by name",
+		(name) => {
+			const worlds = heard();
+			const devhub = {
+				id: 9,
+				name,
+				uniqueId: "u.devhub",
+				auxData: { frameId: FRAME, isDefault: false, type: "isolated" },
+			};
+			expect(
+				worlds.event(
+					"Runtime.executionContextCreated",
+					{ context: devhub },
+					"",
+				),
+			).toBe("keep");
+			expect(
+				worlds.refuse(
+					"Runtime.evaluate",
+					{ expression: "1", contextId: 9 },
+					"",
+				),
+			).toMatch(/には使えない/u);
+			expect(
+				worlds.refuse(
+					"Page.createIsolatedWorld",
+					{ frameId: FRAME, worldName: name },
+					"",
+				),
+			).toMatch(/には使えない/u);
+			expect(
+				worlds.refuse(
+					"Page.addScriptToEvaluateOnNewDocument",
+					{ source: "1", worldName: name },
+					"",
+				),
+			).toMatch(/には使えない/u);
+		},
+	);
 
 	it("tells the page's main world and a worker's, and keeps Electron's isolated world", () => {
 		const worlds = new PageWorlds();

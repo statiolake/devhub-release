@@ -155,6 +155,29 @@ export function taskCondition<Kind extends ConditionKind>(
   return { subject: taskSubject(taskId), kind, marks };
 }
 
+/**
+ * The marks of what is so of card `card` (its key), read back by
+ * `marksOfCard`: the card alone, or with what tells one such from the next —
+ * the moment it was seen at (`at`: a head, a notification's time), or what is
+ * said of it (`with`: how it closed, the Issue it is under).
+ */
+export function cardMarks(
+  card: string,
+  tells?: { readonly at: string } | { readonly with: string },
+): string {
+  if (tells === undefined) return card;
+  return "at" in tells ? `${card}@${tells.at}` : `${card} ${tells.with}`;
+}
+
+/** Whether `marks` (`cardMarks`) are of card `card`, whatever tells them apart. */
+export function marksOfCard(marks: string, card: string): boolean {
+  return (
+    marks === card ||
+    marks.startsWith(cardMarks(card, { at: "" })) ||
+    marks.startsWith(cardMarks(card, { with: "" }))
+  );
+}
+
 /** `kind` of task `taskId`'s member `agentId`. */
 export function memberCondition(
   kind: ConditionKind,
@@ -165,11 +188,11 @@ export function memberCondition(
 }
 
 /** `kind` of agent `agentId` itself, whatever task it is on. */
-export function agentCondition(
-  kind: ConditionKind,
+export function agentCondition<Kind extends ConditionKind>(
+  kind: Kind,
   agentId: AgentId,
   marks: string,
-): Condition {
+): Condition & { readonly kind: Kind } {
   return { subject: subjectKey({ kind: "agent", id: agentId }), kind, marks };
 }
 

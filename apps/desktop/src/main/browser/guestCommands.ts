@@ -25,7 +25,9 @@
  * not know.
  */
 
+import type { Modifier } from "../../model/browserVerbCards.js";
 import { Refusal } from "../../model/refusal.js";
+import { modifiersIn } from "./keys.js";
 
 /** The methods that never reach a guest's debugger. */
 export const GUEST_METHODS: ReadonlySet<string> = new Set([
@@ -39,6 +41,8 @@ export const GUEST_METHODS: ReadonlySet<string> = new Set([
 export interface GuestPage {
 	reload(): void;
 	isLoadingMainFrame(): boolean;
+	on: Electron.WebContents["on"];
+	off: Electron.WebContents["off"];
 	reloadIgnoringCache(): void;
 	insertText(text: string): Promise<void>;
 	sendInputEvent(event: Electron.KeyboardInputEvent): void;
@@ -54,16 +58,13 @@ export interface GuestPage {
 /** A command the page's own cannot say: refused, with why. */
 export class GuestRefusal extends Refusal {}
 
-/** CDP's modifier bits (`Input.dispatchKeyEvent`'s `modifiers`). */
-const MODIFIERS: readonly (readonly [
-	number,
-	"alt" | "control" | "meta" | "shift",
-])[] = [
-	[1, "alt"],
-	[2, "control"],
-	[4, "meta"],
-	[8, "shift"],
-];
+/** Each modifier as Electron's input events name it. */
+const ELECTRON_MODIFIERS = {
+	Alt: "alt",
+	Control: "control",
+	Meta: "meta",
+	Shift: "shift",
+} as const satisfies Record<Modifier, string>;
 
 /** A DOM `key` whose name Electron spells differently (`Accelerator` key codes). */
 const KEY_NAMES: Readonly<Record<string, string>> = {
@@ -125,9 +126,9 @@ export function keyEvents(
 	const type = params["type"];
 	const bits =
 		typeof params["modifiers"] === "number" ? params["modifiers"] : 0;
-	const modifiers: Electron.KeyboardInputEvent["modifiers"] = MODIFIERS.filter(
-		([bit]) => (bits & bit) !== 0,
-	).map(([, name]) => name);
+	const modifiers: Electron.KeyboardInputEvent["modifiers"] = modifiersIn(
+		bits,
+	).map((one) => ELECTRON_MODIFIERS[one]);
 	if (params["autoRepeat"] === true) modifiers.push("isautorepeat");
 	if (params["iskeypad"] === true) modifiers.push("iskeypad");
 	const text = typeof params["text"] === "string" ? params["text"] : "";
@@ -166,19 +167,45 @@ export function keyEvents(
 /**
  * Read the page again, and answer whether it is. A page that is the answer to
  * a form is not: Chromium asks first whether to send the form again, a
- * question Electron does not have, and nothing happens.
+ * question Electron does not have, and nothing happens. A page still loading
+ * would be loading either way: then the reload has begun once the page goes, or
+ * asks to stay, which it is given a moment for.
  */
-export function readAgain(
+export async function readAgain(
 	page: Pick<
 		GuestPage,
-		"reload" | "reloadIgnoringCache" | "isLoadingMainFrame"
+		"reload" | "reloadIgnoringCache" | "isLoadingMainFrame" | "on" | "off"
 	>,
 	ignoreCache = false,
-): boolean {
+): Promise<boolean> {
+	const loading = page.isLoadingMainFrame();
+	let began: (yes: boolean) => void = () => undefined;
+	const begins = new Promise<boolean>((resolve) => {
+		began = resolve;
+	});
+	const goes = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+		if (details.isMainFrame && !details.isSameDocument) began(true);
+	};
+	const stays = () => began(true);
+	if (loading) {
+		page.on("did-start-navigation", goes);
+		page.on("will-prevent-unload", stays);
+	}
 	if (ignoreCache) page.reloadIgnoringCache();
 	else page.reload();
-	return page.isLoadingMainFrame();
+	if (!loading) return page.isLoadingMainFrame();
+	const late = setTimeout(() => began(false), BEGINS_MS);
+	try {
+		return await begins;
+	} finally {
+		clearTimeout(late);
+		page.off("did-start-navigation", goes);
+		page.off("will-prevent-unload", stays);
+	}
 }
+
+/** How long a reload may take to begin: Chromium asks a page whether to stay for 1 s, and goes on. */
+const BEGINS_MS = 2_000;
 
 /** Why an Agent's reload of such a page is refused. */
 export const ANSWERS_A_FORM =
@@ -195,7 +222,7 @@ export async function deliverToGuest(
 			throw new GuestRefusal(
 				"Page.reload の scriptToEvaluateOnLoad は使えない。スクリプトは Page.addScriptToEvaluateOnNewDocument で足す。",
 			);
-		if (!readAgain(page, params["ignoreCache"] === true))
+		if (!(await readAgain(page, params["ignoreCache"] === true)))
 			throw new GuestRefusal(ANSWERS_A_FORM);
 		return {};
 	}

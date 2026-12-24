@@ -12,6 +12,7 @@ import {
   showIncsearch,
   type HighlightHost,
 } from "../core/actions/highlight";
+import { placeWords, type TypedCount } from "../core/search";
 import type { Pos } from "../core/types";
 import type { monaco } from "../monaco/load";
 import type { MonacoView } from "../monaco/view";
@@ -43,18 +44,10 @@ export function scrollBack(
 }
 
 /** What a search line says at its end of what it finds: `3/17`, `0/0`, or that the pattern is invalid. */
-export function matchNote(
-  count:
-    | { readonly kind: "count"; readonly index: number; readonly total: number }
-    | { readonly kind: "invalid" }
-    | undefined,
-): LineNote | undefined {
+export function matchNote(count: TypedCount | undefined): LineNote | undefined {
   return count === undefined
     ? undefined
     : count.kind === "invalid"
       ? { text: "無効なパターン", error: true }
-      : {
-          text: `${String(count.index)}/${String(count.total)}`,
-          error: count.total === 0,
-        };
+      : { text: placeWords(count), error: count.total === 0 };
 }

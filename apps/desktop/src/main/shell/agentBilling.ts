@@ -10,12 +10,14 @@
  * key, and the next key before the plan.
  */
 
+import type { Runs } from "../agent/conversation/conversation.js";
+import {
+	launchProfile,
+	settingsProfile,
+} from "../../model/configuredProfiles.js";
 import { claudeConfigDir } from "../agent/conversation/claude/sessionFiles.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
+import { type MachineId, THIS_MACHINE } from "../../model/machineId.js";
 import type { SessionId, AgentId } from "../../model/ids.js";
-import { APP_ROOT } from "./appRoot.js";
-import { existsSync, unlinkSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { noticeOf, type Notices } from "./notices.js";
@@ -32,9 +34,9 @@ import {
 	type ClaudeRound,
 } from "../agent/claudeBilling.js";
 import {
-	sdkBridgeScript,
-	type SdkLaunch,
-} from "../agent/conversation/claude/sdkBackend.js";
+	API_KEY_VARIABLE,
+	type ApiKeyStart,
+} from "../agent/conversation/claude/apiKeyStart.js";
 import {
 	apiKeySource,
 	unreadKey,
@@ -51,8 +53,8 @@ import {
 	type ClaudeAccount,
 } from "../agent/claudeAccounts.js";
 import { localSessionFiles } from "../agent/conversation/claude/sessionFiles.js";
-import { placeSecret } from "../secrets/secretLaunch.js";
-import { localRuntime } from "../runtime/registry.js";
+import { dropSecrets, placeSecret } from "../secrets/secretLaunch.js";
+import type { Runtime } from "../runtime/runtime.js";
 import { extraUsageRemains, type UsageWindow } from "../../model/usage.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { Config } from "../../model/config.js";
@@ -88,7 +90,7 @@ export interface AgentBillingPorts {
 	/** Which Agents' records are kept, by id (`keptIds`). */
 	readonly agentIds: () => KeptIds;
 	/** An Agent's name as its row says it, for a notice. */
-	readonly agentDisplayName: (agentId: string) => string;
+	readonly agentDisplayName: (agentId: AgentId) => string;
 	/** An Agent's conversation, to start its CLI again. */
 	readonly conversation: (
 		agentId: AgentId,
@@ -111,8 +113,8 @@ export interface AgentBillingPorts {
 	/** A key was wanted and none is registered at `ref`: said, with the way to register it. */
 	readonly secretMissing: (ref: string) => void;
 	readonly launchEnvironment: () => Readonly<Record<string, string>>;
-	/** This profile's user-data directory, where the SDK bridge leaves its word. */
-	readonly userDataPath: string;
+	/** The machine an Agent runs on, where its key is placed for each start. */
+	readonly machineRuntime: (machine: MachineId) => Runtime;
 	/** What an Agent runs on changed: its row says it. */
 	readonly changed: () => void;
 }
@@ -154,7 +156,7 @@ export class AgentBilling {
 		);
 
 	/** The API refused a request for want of credit: whether another key is left. With none it is out for every Agent. */
-	readonly #creditRefused = (agentId: string, key: string | undefined) => {
+	readonly #creditRefused = (agentId: AgentId, key: string | undefined) => {
 		const left = this.apiKeys.refused(agentId, key);
 		if (left === "none") this.#creditExhausted();
 		return left;
@@ -320,27 +322,30 @@ export class AgentBilling {
 		return true;
 	}
 
-	/** The API key's launch of an Agent on it now, asked for at each start of its CLI (`AgentWiringOptions.claudeBackend`). */
-	async claudeBackend(agentId: AgentId): Promise<SdkLaunch | undefined> {
+	/** The API key of an Agent on it now, placed on its machine for each start of its CLI (`AgentWiringOptions.claudeBackend`). */
+	async claudeBackend(
+		agentId: AgentId,
+		machine: MachineId,
+	): Promise<ApiKeyStart | undefined> {
 		// What is known of each key, and the month's spend, are waited for: at
 		// DevHub's start they are nothing yet.
 		if (this.apiFallback.mayBeGivenKey(agentId))
 			await Promise.all([this.#keysKnown(), this.#ports.apiSpend.read()]);
 		if (!this.apiFallback.givesKey(agentId)) return undefined;
 		const key = this.apiKeys.source();
-		// Resolved now and handed over in a file the bridge reads and
-		// deletes (`sdkBridgeMain.ts`): one that cannot be read starts
-		// the CLI instead, and the probe is told what it came to.
+		// Resolved now and handed over in a file the start reads and deletes
+		// (`apiKeyStart.ts`): one that cannot be resolved starts the CLI on
+		// the subscription, and the probe is told what it came to.
 		try {
 			if (key === undefined) throw new Error("no key of the pool is left");
-			const launch = await this.#handedOver(agentId, key, agentId);
+			const start = await this.#handedOver(agentId, key, agentId, machine);
 			this.apiFallback.keyGiven(agentId, key.uri);
-			return launch;
+			return start;
 		} catch (error: unknown) {
 			if (key !== undefined) this.#keyNotRead(key, error);
 			this.apiFallback.keyNotGiven(agentId);
 			console.log(
-				`[devhub] [claude-billing] ${agentId} starts on the CLI: ${failureText(error)}`,
+				`[devhub] [claude-billing] ${agentId} starts on the subscription: ${failureText(error)}`,
 			);
 			return undefined;
 		}
@@ -352,28 +357,26 @@ export class AgentBilling {
 	}
 
 	/** Why what the Agent runs on may not be asked for more now (`AgentWiringOptions.claudeMayWrite`). */
-	mayWrite(agentId: AgentId, atRest: boolean): string | undefined {
-		return this.apiFallback.mayWrite(agentId, atRest);
+	mayWrite(agentId: AgentId, runs: Runs): string | undefined {
+		return this.apiFallback.mayWrite(agentId, runs);
 	}
 
-	/** `key` in a file for one start of the bridge, under `slot`. Rejects when it cannot be read. */
+	/** `key` in a file on `machine` for one start of a CLI, under `slot`. Rejects when it cannot be read or placed. */
 	async #handedOver(
 		agentId: AgentId,
 		key: ApiKeySource,
 		slot: string,
-	): Promise<SdkLaunch & { readonly fallback: string }> {
+		machine: MachineId,
+	): Promise<ApiKeyStart> {
 		const value = await this.#ports
 			.secretResolver()
 			.resolve(key, `${this.#ports.agentDisplayName(agentId)} の API キー`);
 		return {
-			electron: process.execPath,
-			script: sdkBridgeScript(APP_ROOT),
 			keyFile: await placeSecret(
-				localRuntime(),
-				`${slot}.ANTHROPIC_API_KEY`,
+				this.#ports.machineRuntime(machine),
+				`${slot}.${API_KEY_VARIABLE}`,
 				value,
 			),
-			fallback: this.#backendFallbackPath(slot),
 		};
 	}
 
@@ -404,10 +407,17 @@ export class AgentBilling {
 	 * would go back to the subscription (the limit reached, a key that cannot
 	 * be read), the question is refused instead, saying so.
 	 */
-	async claudeBeside(agentId: AgentId, profile: string): Promise<BesideAgent> {
-		const env = this.claudeAccountEnv(agentId, profile);
+	async claudeBeside(
+		agentId: AgentId,
+		profile: string,
+		machine: MachineId,
+	): Promise<BesideAgent> {
+		const env =
+			machine === THIS_MACHINE
+				? this.claudeAccountEnv(agentId, profile)
+				: undefined;
 		if (!this.apiFallback.onApi(agentId))
-			return { env, sdk: undefined, ended: () => Promise.resolve() };
+			return { env, apiKey: undefined, ended: () => Promise.resolve() };
 		await this.#ports.apiSpend.read();
 		const allowance = this.#apiAllowance();
 		if (!allowance.allowed) {
@@ -433,9 +443,14 @@ export class AgentBilling {
 				`このエージェントは今 API で動いていますが、横の質問に渡す API キーを読めませんでした: ${why}。マスターが設定の「API キーを使う順」を確かめてから、もう一度聞いてください。`,
 			);
 		if (key === undefined) throw unread("使えるキーがありません");
-		let sdk: SdkLaunch & { readonly fallback: string };
+		let apiKey: ApiKeyStart;
 		try {
-			sdk = await this.#handedOver(agentId, key, `${agentId}-aside`);
+			apiKey = await this.#handedOver(
+				agentId,
+				key,
+				`${agentId}-aside`,
+				machine,
+			);
 		} catch (error: unknown) {
 			this.#keyNotRead(key, error);
 			throw unread(
@@ -446,18 +461,12 @@ export class AgentBilling {
 		}
 		return {
 			env,
-			sdk,
+			apiKey,
 			ended: async ({ used, creditRefused }) => {
-				// Written by a bridge that could not read the key and ran the
-				// CLI: the answer was the subscription's.
-				const onSubscription = existsSync(sdk.fallback);
-				for (const file of [sdk.fallback, sdk.keyFile])
-					await rm(file, { force: true }).catch((error: unknown) => {
-						console.warn(
-							`[devhub] [claude-billing] ${file} was not removed: ${failureText(error)}`,
-						);
-					});
-				if (onSubscription) return;
+				// Read and deleted by its start; one that never started leaves it.
+				await dropSecrets(this.#ports.machineRuntime(machine), [
+					apiKey.keyFile,
+				]);
 				// Known of the key as from a turn it stops, but nothing of the
 				// Agent moves: its own turn, if one runs, has not been refused.
 				if (creditRefused) this.#creditRefused(agentId, key.uri);
@@ -541,7 +550,7 @@ export class AgentBilling {
 		);
 
 	/** The key an Agent stopped at the 5-hour limit waited for is registered: it goes on with it. */
-	async continueOnApi(agentId: string): Promise<void> {
+	async continueOnApi(agentId: AgentId): Promise<void> {
 		const source =
 			this.apiKeys.source() ??
 			apiKeySource(this.#ports.config().claude.api_keys);
@@ -555,26 +564,6 @@ export class AgentBilling {
 	observeBilling(round: ClaudeRound): void {
 		const { agent } = round;
 		this.#noteClaudeWindows();
-		// Its bridge could not read the key and runs the CLI instead.
-		const fallback = this.#backendFallbackPath(agent.id);
-		if (existsSync(fallback)) {
-			try {
-				unlinkSync(fallback);
-			} catch {
-				// Gone already: it was seen.
-			}
-			const label = this.apiFallback.keyOf(agent.id);
-			const key =
-				label === undefined ? this.apiKeys.source() : secretRef(label);
-			if (key !== undefined)
-				this.#ports.keyProbe.learned(
-					key,
-					unreadKey(
-						"API キーはありますが、それを渡したファイルを Claude が始まるときに読めませんでした。次に始まるときに、もう一度渡します。",
-					),
-				);
-			this.apiFallback.keyRefused(agent.id);
-		}
 		// The accounts are the plan's: one on the API is none of theirs.
 		if (
 			!this.apiFallback.onApi(agent.id) &&
@@ -604,9 +593,7 @@ export class AgentBilling {
 	 */
 	#resolvedClaudeAccounts(): readonly ClaudeAccount[] {
 		return this.#ports.config().claude.accounts.flatMap((id) => {
-			const profile = this.#ports
-				.config()
-				.agent_profiles.find((one) => one.id === id);
+			const profile = settingsProfile(this.#ports.config(), id);
 			if (profile?.kind !== "claude") return [];
 			return [
 				{
@@ -622,11 +609,7 @@ export class AgentBilling {
 	#configDirOf(profile: ConfiguredAgentProfile): string {
 		const home = homedir();
 		return expandHome(
-			claudeConfigDir(
-				profile.env["CLAUDE_CONFIG_DIR"],
-				this.#ports.launchEnvironment()["CLAUDE_CONFIG_DIR"],
-				home,
-			),
+			claudeConfigDir(profile.env, this.#ports.launchEnvironment(), home),
 			home,
 		);
 	}
@@ -643,9 +626,7 @@ export class AgentBilling {
 	#subscriptionOf(id: string): string {
 		if (this.claudeAccounts.manages({ machine: THIS_MACHINE, profile: id }))
 			return ACCOUNTS;
-		const profile = this.#ports
-			.config()
-			.agent_profiles.find((one) => one.id === id);
+		const profile = launchProfile(this.#ports.config(), id);
 		return profile === undefined ? "" : this.#configDirOf(profile);
 	}
 
@@ -660,17 +641,10 @@ export class AgentBilling {
 	): boolean {
 		const account = this.claudeAccount(agentId, profile);
 		if (account !== undefined) this.claudeAccounts.reported(account, windows);
-		const on = this.#ports
-			.config()
-			.agent_profiles.find((one) => one.id === (account ?? profile));
+		const on = launchProfile(this.#ports.config(), account ?? profile);
 		return (
 			on !== undefined && this.#configDirOf(on) === this.#readoutConfigDir()
 		);
-	}
-
-	/** The file the SDK bridge of `agentId` writes when it fell back to the CLI. */
-	#backendFallbackPath(agentId: string): string {
-		return join(this.#ports.userDataPath, "claude-backend-fallback", agentId);
 	}
 
 	/** Whether `subscription` reads as back: an account of the list read with room, or every window below 100%, seen after `since`. */

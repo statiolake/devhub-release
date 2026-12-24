@@ -50,6 +50,15 @@ export function directionOf(side: SplitSide): LayoutDirection {
   return side === "above" ? "up" : side === "below" ? "down" : side;
 }
 
+/** The tree's direction as a side: `directionOf` the other way. */
+export function sideOf(direction: LayoutDirection): SplitSide {
+  return direction === "up"
+    ? "above"
+    : direction === "down"
+      ? "below"
+      : direction;
+}
+
 /**
  * The buffer a new window shows, made ready: `buffer` (`"new"`: a new
  * empty untitled one), listed and loaded.

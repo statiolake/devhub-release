@@ -1324,8 +1324,8 @@ id, context }` → the broker's `runCommand`, which refuses a context for
   no page is refused, the refusal reaching the part). It is
   what a task entry needs to bring a page that was never opened on
   screen: `page.reveal` needs a page the part was already given, and shows
-  it the same way (the broker asks main for `pages.show`), then moves the
-  focus in it to its target.
+  it the same way (the broker asks main, naming the Workspace the page is
+  open in), then moves the focus in it to its target.
 
 #### File tree entries (`command.fileTree`)
 
@@ -1380,7 +1380,13 @@ DevHub's menu item; what it does is the extension's subcommand.
   `workspaces.onDidOpen` is told once per Workspace, when its Editor page
   first connects. A Workspace member (`workspace.terminal.run`) names its
   Workspace first: a host part's own is allowed, any other (and every `ui`
-  part's) needs `workspaces`. `Broker.authorize(caller, member)` is the one check.
+  part's) needs `workspaces`. That rule is one function (`workspaceRefusal`,
+  `ipc/extensionAccess.ts`), asked by the process that answers, before the
+  member runs: main asks it of every member it is sent
+  (`ExtensionServices.call`), whatever the broker has asked, and the broker of
+  those it answers, or begins, itself (a buffer's text, where a program may
+  start). Whether a part may use the member at all is `memberRefusal`, the
+  broker's.
 - **Main.** `ui.ask`/`input`/`pick` are DevHub's quick pick
   (`picker.ask`, title the extension's name; a dismissal answers
   `undefined`). While a command of the extension the person ran is running,
@@ -1534,9 +1540,12 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
 #### Agents, links and the Editor's open
 
 - **Reach.** Every `ext/service` call carries `reach`
-  (`MainServiceParams`): the Workspaces the caller may reach with Agents. A
+  (`MainServiceParams`): the Workspaces the caller serves. A
   host part's is its own Workspace; a `ui` part's are the Workspaces it has
-  a page open in (`BrokerPages.workspacesOf`).
+  a page open in (`BrokerPages.workspacesOf`). The members on an Agent, on the
+  browser's page and on an open page of the part's go by it, `workspaces` or
+  not (`API_MEMBERS`: `served`, `agent`); main refuses the rest before any
+  runs, where it asks about the Workspace of every other member.
 - **`agents.beside(workspace)`** answers the Agent beside that Workspace's
   pages (`AppModel.agentBeside`, the same the review's send uses): the
   Agent with the keys when it is that Workspace's, else the one of it last
@@ -1605,7 +1614,7 @@ Workspace's Editor page the rest over its port (`editor/*` in
 
 - **Scope.** Every `workspace.editor.*` member and `decorations.set`,
   `diagnostics.set` name their Workspace first: a part's own, else
-  `workspaces` (`workspaceIn`, shared with `services.ts`).
+  `workspaces` (`workspaceRefusal`, as every Workspace member).
 - **Which files.** In the Editor a part reaches the files of its Workspace's
   folder; a `toolchain` part in a container, those of the folders its
   container mounts (without a container its toolchain is the machine, and it
@@ -1645,12 +1654,11 @@ Workspace's Editor page the rest over its port (`editor/*` in
   file really is, by the same answer that let it be read. The text is the whole file's
   or none: one past `MAX_FILE_BYTES`, binary or in no encoding the
   Editor reads rejects, with why.
-- **`edit`**: refused with no Editor page, for a file with no buffer the
-  hosts have (`E: … is not open in the Editor`), for a buffer not
-  modifiable (`E21: Cannot make changes, 'modifiable' is off: <file>`), and
-  for another version (`E: … changed since the edit was made (version n,
-now m): nothing was changed`); then the edit applier checks ranges
-  and overlaps and makes it one undo step, the reload path's.
+- **`edit`**: refused with no Editor page, and for a file with no buffer the
+  hosts have (`E: … is not open in the Editor`). Everything else is the edit
+  applier's to refuse, in its words, as for a language server's edit: a
+  buffer that cannot be changed, another version (both are named), a range
+  out of the text, an overlap; then it is one undo step, the reload path's.
 - **`onDidChange`**: `PageHosts`' `documentChanged` hook, at each change
   the hosts are sent, under the same version; a whole text (a file read
   again into a new model, a line-end change) is one edit over the old
@@ -2101,12 +2109,25 @@ DevHub prepends a frame script to each HTML file. It:
   `<Space>`, and its `key` is bound wherever the page has the keys (a
   disabled one does nothing and says why in its tooltip). A change is
   reported **on leaving a field**, not per key, as
-  `onAction(form.change, { node, field: { id, value } })`; the person's
+  `onAction(form.change, { node, field: { id, value } })`
+  ([What the person writes](#what-the-person-writes)); the person's
   value is drawn (`shown`) until the part renders again, which is the
   part's word. A number outside `min`/`max` is brought inside; one that is
   not a number is dropped on leaving, with the bell. A field's `error` is
   drawn under it (`role="alert"`, `aria-describedby`). A click on a field is
   `<CR>` on it. The button keys are checked as a toolbar's (`refusedActions`).
+- <a id="what-the-person-writes"></a>**What the person writes** (`draft.ts`,
+  `tellWritten` in `model.ts`): a form field's text and a diff's comment are
+  the page's drafts, and one rule tells the part of them. Anything the person
+  does next (`<Esc>`, a press or a key elsewhere on the page, a blur), the
+  page going out of sight or closing, and a render that takes the field away
+  tell the change first, then do what was asked; so an action never goes
+  without the text written before it. Cancelling a comment tells no change.
+  A changed `value` of the part's replaces the draft unless the person is in
+  the middle of writing. While the part cannot hear (the UI host is gone, or
+  its part has not drawn the page yet), an action is not taken: the person is
+  told so, and what was written stays in its field and is drawn again with
+  the page.
 - **`table`** (`tableModel.ts`, `Table.tsx`; `ExtensionPageState.tables`). `j k gg G
 <C-d> <C-u>` and counts move the focused row (kept by id across a new
   tree, as a list's); `h`/`l` the column; `s` sorts by it: ascending, then
@@ -2167,8 +2188,8 @@ DevHub prepends a frame script to each HTML file. It:
   `onAction(name, { node, row: thread.id })`. The composer is a `PAGE_INPUT`
   textarea: it takes the keys when a new composer id comes (its zone
   scrolled into sight first: Monaco draws only the zones in sight) and on
-  `i` in the view (effect `compose`); its text is reported on leaving
-  (`<Esc>`, a blur, another tab shown in its place) as
+  `i` in the view (effect `compose`); its text is reported as a form field's is
+  ([What the person writes](#what-the-person-writes)), as
   `onAction(change, { node, field })`; the `field`
   page place's `field:submit` (`docs/keybindings.md` "Places": `<D-CR>` on
   the Mac, `<C-CR>` on Windows and Linux, the person's to change: a field

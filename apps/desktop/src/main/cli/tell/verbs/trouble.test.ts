@@ -189,12 +189,12 @@ describe("trouble", () => {
 			now.revisions?.map((one) => [one.by, one.title, one.markdown]),
 		).toEqual([
 			["aaaa1111-0000", "壊れた", "動かない"],
-			["person", "worktree を作れない", "動かない"],
+			["outside", "worktree を作れない", "動かない"],
 		]);
 		// Said where the report is read.
 		const shown = (await run(["task", "show", "1"])).message;
 		expect(shown).toContain("revised: by aaaa1111-0000");
-		expect(shown).toContain("revised: by person");
+		expect(shown).toContain("revised: by outside");
 		// Nothing to revise: refused, saying so.
 		await expect(
 			run(["trouble", "edit", "1", "--title", "worktree を作れない"]),

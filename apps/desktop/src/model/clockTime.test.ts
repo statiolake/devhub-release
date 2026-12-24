@@ -29,6 +29,10 @@ describe("how long ago", () => {
     [23 * HOUR, "23 時間前"],
     [DAY, "昨日"],
     [2 * DAY, "2 日前"],
+    [7 * DAY, "1 週間前"],
+    [29 * DAY, "4 週間前"],
+    [45 * DAY, "1 か月前"],
+    [800 * DAY, "2 年前"],
     // A clock that went back.
     [-5_000, "たった今"],
   ])("says %d ms as %s", (ms, words) => {

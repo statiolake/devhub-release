@@ -18,6 +18,7 @@
  * Pure but for `node:url` and `node:path`.
  */
 
+import { cutTo } from "../../model/cutText.js";
 import {
   type LspMessageSeverity,
   type LspClientFeature,
@@ -42,6 +43,7 @@ import type {
   DocumentSymbol,
   Feature,
   FileOperation,
+  FileTextEdit,
   Hover,
   InlineCompletions,
   Location,
@@ -136,7 +138,7 @@ export function rpcErrorOf(failure: unknown): RpcError {
 
 function show(value: unknown): string {
   const text = JSON.stringify(value) ?? String(value);
-  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  return cutTo(text, 200);
 }
 
 // ---- paths -------------------------------------------------------------------
@@ -519,6 +521,12 @@ export function clientCapabilitiesWithout(
 
 // ---- each feature, asked and answered ----------------------------------------------
 
+/**
+ * The version (the page's) of a file's text that a server has; `undefined`:
+ * it was not given it, and reads the file on the disk.
+ */
+export type VersionOf = (file: FileRef) => number | undefined;
+
 /** What an exchange has of the document and its server (`LanguageServer.request`). */
 export interface Asking {
   readonly uri: string;
@@ -527,6 +535,8 @@ export interface Asking {
   /** The server's own diagnostics of the document, for a code action's context. */
   readonly diagnostics: readonly unknown[];
   readonly paths: Paths;
+  /** The versions the server has now of the documents open in it: taken before asking for an edit. */
+  versions(): VersionOf;
   /** The document's text in a range, for a prepareRename that gives none. */
   textIn(range: Range): string;
   /** The word at a position, for prepareRename's `defaultBehavior`. */
@@ -590,11 +600,12 @@ const EXCHANGES: { readonly [F in RequestFeature]: Exchange<F> } = {
       }),
     ),
   rename: async (at, by) => {
+    const asked = by.versions();
     const result = await by.ask("textDocument/rename", {
       ...atPos(at, by),
       newName: at.newName,
     });
-    return result === null ? [] : workspaceEditOf(result, by.paths);
+    return result === null ? [] : workspaceEditOf(result, by.paths, asked);
   },
   prepareRename: async (at, by) =>
     prepareRenameOf(
@@ -604,6 +615,7 @@ const EXCHANGES: { readonly [F in RequestFeature]: Exchange<F> } = {
     ),
   codeAction: async (at, by) => {
     const range = toLspRange(at.range);
+    const asked = by.versions();
     return codeActionsOf(
       await by.ask("textDocument/codeAction", {
         textDocument: { uri: by.uri },
@@ -616,6 +628,7 @@ const EXCHANGES: { readonly [F in RequestFeature]: Exchange<F> } = {
         },
       }),
       by.paths,
+      asked,
     );
   },
   executeCommand: async ({ command }, by) => {
@@ -993,14 +1006,32 @@ function textEditsOf(value: unknown): TextEdit[] {
 
 /**
  * LSP's `WorkspaceEdit` as DevHub's: its steps in order, text edits per file
- * with a version where the server gave one (the page's, which is what this
- * client sends), and the file operations (`create`, `rename`, `delete`)
- * with their options.
+ * with the version they were made for (the page's, which is what this client
+ * sends), and the file operations (`create`, `rename`, `delete`) with their
+ * options. Where the server names no version (a `changes` map, a `null`),
+ * it is the one it had when it was asked (`had`).
  */
-export function workspaceEditOf(value: unknown, paths: Paths): WorkspaceEdit {
+export function workspaceEditOf(
+  value: unknown,
+  paths: Paths,
+  had: VersionOf,
+): WorkspaceEdit {
   if (!isObject(value))
     throw new AnswerError(`a workspace edit that is not one: ${show(value)}`);
   const out: WorkspaceEditStep[] = [];
+  const textEdits = (
+    uri: unknown,
+    edits: unknown,
+    named?: unknown,
+  ): FileTextEdit => {
+    const file = fileOfUri(uri, paths);
+    const version = typeof named === "number" ? named : had(file);
+    return {
+      file,
+      ...(version === undefined ? {} : { version }),
+      edits: textEditsOf(edits),
+    };
+  };
   if (Array.isArray(value["documentChanges"])) {
     for (const change of value["documentChanges"]) {
       if (!isObject(change))
@@ -1016,18 +1047,13 @@ export function workspaceEditOf(value: unknown, paths: Paths): WorkspaceEdit {
         throw new AnswerError(
           `a document change with no document: ${show(change)}`,
         );
-      const version = doc["version"];
-      out.push({
-        file: fileOfUri(doc["uri"], paths),
-        ...(typeof version === "number" ? { version } : {}),
-        edits: textEditsOf(change["edits"]),
-      });
+      out.push(textEdits(doc["uri"], change["edits"], doc["version"]));
     }
     return out;
   }
   if (isObject(value["changes"])) {
     for (const [uri, edits] of Object.entries(value["changes"]))
-      out.push({ file: fileOfUri(uri, paths), edits: textEditsOf(edits) });
+      out.push(textEdits(uri, edits));
   }
   return out;
 }
@@ -1099,7 +1125,11 @@ function prepareRenameOf(
   };
 }
 
-function codeActionsOf(result: unknown, paths: Paths): CodeAction[] {
+function codeActionsOf(
+  result: unknown,
+  paths: Paths,
+  had: VersionOf,
+): CodeAction[] {
   return list(result, "code actions").map((one) => {
     if (!isObject(one) || typeof one["title"] !== "string")
       throw new AnswerError(`a code action that is not LSP's: ${show(one)}`);
@@ -1115,7 +1145,7 @@ function codeActionsOf(result: unknown, paths: Paths): CodeAction[] {
       ...(one["isPreferred"] === true ? { preferred: true } : {}),
       ...(typeof disabled === "string" ? { disabled } : {}),
       ...(isObject(one["edit"])
-        ? { edit: workspaceEditOf(one["edit"], paths) }
+        ? { edit: workspaceEditOf(one["edit"], paths, had) }
         : {}),
       ...(isObject(one["command"])
         ? { command: commandOf(one["command"]) }

@@ -504,8 +504,9 @@ export class Agent extends Closable {
   }
 
   /**
-   * What is written to it and not sent ends with it: a draft goes on with the
-   * CLI's session (`docs/drafts.md`), and its CLI has named none.
+   * What is written to it and not sent may end with it: a draft goes on with
+   * the CLI's session (`docs/drafts.md`), and none is known. Its CLI has named
+   * none, or its conversation, which says so, is not read yet.
    */
   get draftEnds(): true | undefined {
     return this.written && this.session === undefined ? true : undefined;

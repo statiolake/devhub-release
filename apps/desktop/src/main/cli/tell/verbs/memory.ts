@@ -8,6 +8,7 @@ import {
 	lessonsAsText,
 	memoryDigest,
 	memoryLines,
+	withLine,
 } from "../../../../model/leaderMemory.js";
 import type { TellCommand } from "../command.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -57,29 +58,19 @@ function memoryChange(
 	// No agent: the master's (a refused agent never gets here).
 	const agentId = call.caller?.agentId;
 	const lessons = ports.orchestrator.memory.lessons();
-	const lines = memoryLines(lessonsAsText(lessons));
-	const was = lines[command.line - 1];
-	if (was === undefined)
-		throw new Refusal(
-			`リーダーの記憶に ${String(command.line)} 行目はありません (いま ${String(lines.length)} 行)。memory show で番号を確かめてください。`,
-		);
-	if (command.verb === "memory-edit" && /[\r\n]/u.test(command.text.trim()))
-		throw new Refusal(
-			"記憶は 1 行 1 件です。--text は 1 行で書いてください (分けるなら別の行を書き直してください)。",
-		);
 	const now = command.verb === "memory-edit" ? command.text.trim() : undefined;
-	const next = lines.flatMap((line, at) =>
-		at !== command.line - 1 ? [line] : now === undefined ? [] : [now],
-	);
+	const next = withLine(lessons, command.line, now);
+	if ("refused" in next) throw new Refusal(next.refused);
+	const { was } = next;
 	ports.orchestrator.memory.editMemory(
-		next.join("\n"),
+		next.text,
 		memoryDigest(lessons),
 		agentId === undefined ? "the master (CLI)" : `the leader (${agentId})`,
 	);
 	return {
 		message:
 			now === undefined
-				? `リーダーの記憶の ${String(command.line)} 行目「${was}」を消しました (いま ${String(next.length)} 行)。`
+				? `リーダーの記憶の ${String(command.line)} 行目「${was}」を消しました (いま ${String(next.count)} 行)。`
 				: `リーダーの記憶の ${String(command.line)} 行目「${was}」を「${now}」に書き直しました。`,
 		data: { line: command.line, was, ...(now === undefined ? {} : { now }) },
 	};

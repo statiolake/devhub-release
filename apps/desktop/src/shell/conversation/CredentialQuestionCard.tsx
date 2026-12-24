@@ -80,6 +80,46 @@ export function CredentialQuestionCard({
   const handover = useRequestHandover();
   const card = useRef<HTMLDivElement>(null);
   const guard = usePressGuard();
+  return (
+    <div
+      ref={card}
+      className="mac-card conversation-request"
+      role="group"
+      aria-label="DevHub が回答を待っている"
+      data-credential-question={question.id}
+      tabIndex={-1}
+      {...guard}
+      onKeyDown={keys}
+    >
+      <RequestEyebrow>DevHub からの確認</RequestEyebrow>
+      <CredentialQuestionForm
+        question={question}
+        answer={(id, given) => {
+          // Its controls are disabled now, which drops the keyboard onto nothing.
+          if (card.current !== null && handover.has(card.current))
+            handover.write();
+          return answer(id, given);
+        }}
+        reportFailure={reportFailure}
+      />
+    </div>
+  );
+}
+
+/**
+ * What is asked, the field and the answers: the card's inside, and the
+ * same question on its task's page on the Orchestrator's board
+ * (`agents/OrchestratorComposer.tsx`).
+ */
+export function CredentialQuestionForm({
+  question,
+  answer,
+  reportFailure,
+}: {
+  readonly question: CredentialQuestionWire;
+  readonly answer: CredentialQuestionCards["answer"];
+  readonly reportFailure: (failure: unknown) => void;
+}) {
   const [busy, setBusy] = useState(false);
   // What is typed stays in the card until an answer takes it.
   const [text, setText] = useState("");
@@ -88,8 +128,6 @@ export function CredentialQuestionCard({
   const input = question.input;
   const send = (word: string) => {
     if (busy) return;
-    // Its controls are disabled now, which drops the keyboard onto nothing.
-    if (card.current !== null && handover.has(card.current)) handover.write();
     setBusy(true);
     void answer(question.id, {
       word,
@@ -116,17 +154,7 @@ export function CredentialQuestionCard({
     </button>
   ));
   return (
-    <div
-      ref={card}
-      className="mac-card conversation-request"
-      role="group"
-      aria-label="DevHub が回答を待っている"
-      data-credential-question={question.id}
-      tabIndex={-1}
-      {...guard}
-      onKeyDown={keys}
-    >
-      <RequestEyebrow>DevHub からの確認</RequestEyebrow>
+    <>
       <div className="conversation-request-heading">{question.title}</div>
       <p className="conversation-request-reason conversation-credential-words">
         {question.question}
@@ -176,6 +204,6 @@ export function CredentialQuestionCard({
           cancel: buttons.filter((_, index) => roles[index] === "cancel"),
         }}
       />
-    </div>
+    </>
   );
 }

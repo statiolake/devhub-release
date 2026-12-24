@@ -63,7 +63,7 @@
 
 import { type Condition, sameCondition } from "./condition.js";
 import { type Raised, raisedRef, escalationRef } from "./raised.js";
-import type { TaskId } from "./orchestrationIds.js";
+import { taskMark, type TaskId } from "./orchestrationIds.js";
 import { troubleOn, troubleOpen, type Trouble } from "./troubles.js";
 import {
   escalationState,
@@ -157,6 +157,37 @@ export function forMaster(
     reports
       .filter((one) => troubleOn(one, taskId) && troubleOpen(one))
       .sort((a, b) => a.id - b.id),
+  );
+}
+
+/**
+ * The open reports on task `taskId`, of `reports`: the one that stands before
+ * the person, then those they said they know of, which still stop the task.
+ */
+export function openTroublesOn(
+  taskId: TaskId,
+  reports: readonly Trouble[],
+): readonly Trouble[] {
+  return [
+    ...forMaster(taskId, [], reports).troubles,
+    ...reports.filter(
+      (one) =>
+        troubleOn(one, taskId) && troubleOpen(one) && one.seen !== undefined,
+    ),
+  ];
+}
+
+/**
+ * Of a task's `escalations`, those that are shown: its past ones, and the one
+ * that stands before the person (`stands`). Never a draft.
+ */
+export function escalationsShown(
+  escalations: readonly Escalation[],
+  stands: Stands<Escalation, Trouble>,
+): readonly Escalation[] {
+  return escalations.filter(
+    (one) =>
+      !isDraft(one) && (!isOpen(one) || stands.escalations.includes(one)),
   );
 }
 
@@ -279,7 +310,7 @@ export function applyPrecedence(
     const under = outranking(one, on);
     if (under === undefined) return one;
     said.push(
-      `${escalationRef(one.id)}「${one.title}」 (${one.kind}) on %${String(one.taskId)} was put back to its task's draft: ${raisedRef(under)} stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
+      `${escalationRef(one.id)}「${one.title}」 (${one.kind}) on ${taskMark(one.taskId)} was put back to its task's draft: ${raisedRef(under)} stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
     );
     return holdEscalation(one, under, now);
   });

@@ -322,7 +322,7 @@ describe("stopping a background task", () => {
       withTasks(
         TEAMMATE,
         { ...RESEARCH, id: "w1", kind: "workflow", title: "release" },
-        { ...RESEARCH, id: "m1", kind: "some_kind", title: "live updates" },
+        { ...RESEARCH, id: "m1", kind: "other", title: "live updates" },
       ),
     );
     fireEvent.click(toggle());

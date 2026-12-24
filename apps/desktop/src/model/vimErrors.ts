@@ -41,5 +41,7 @@ export const vimError = {
     "E499: 名前のないファイルでは '%' や '#' を :p:h なしで使えません",
   noLastRegister: "E748: 前に実行したレジスタがありません",
   emptyRegister: (name: string) => `E748: レジスタ ${name} は空です`,
+  /** A line that names no command; `words` say which (`noSuchCommand`, `commandNameRefusal`). */
+  notACommand: (words: string) => `E492: ${words}`,
   count: "E939: 回数には正の数を指定してください",
 } as const;

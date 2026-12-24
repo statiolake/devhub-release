@@ -22,6 +22,7 @@
  *   DOM, each row's height measured once drawn.
  */
 
+import { OverWindows } from "../OverWindows";
 import { ownBuffer } from "../../session/ownBuffers";
 import {
   useEffect,
@@ -32,13 +33,13 @@ import {
   useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { createPortal } from "react-dom";
 import type { EditorController } from "../controller";
 import { PAGE_INPUT } from "../extensionPage/List";
 import {
   ALL_KINDS,
   requestState,
-  rowKey,
+  rowsByKey,
+  TRACE_ANSWER_MS,
   traceRows,
   tracePairs,
   type RequestState,
@@ -46,6 +47,7 @@ import {
   type TraceRow,
 } from "./model";
 import type { LspTraceStore, TraceStream } from "./store";
+import { useFollowScroll } from "../../../shell/conversation/followScroll";
 import { jsonLines, transcript, versionsOf } from "./transcript";
 
 /** What the view asks of the page. */
@@ -58,8 +60,6 @@ export interface TracePorts {
 const ESTIMATE = 46;
 /** Drawn beyond the edges of the view. */
 const MARGIN = 600;
-/** Within this of the bottom, the view follows the newest line. */
-const BOTTOM = 24;
 
 const KIND_LABELS: readonly [TraceKind, string][] = [
   ["request", "リクエスト"],
@@ -90,7 +90,13 @@ function stateFlag(state: RequestState | undefined): {
         text: `待機中 ${String(Math.floor(state.waitedMs / 1000))} 秒`,
       };
     case "unanswered":
-      return { text: state.reason, tone: "danger" };
+      return {
+        text:
+          state.why === "restarted"
+            ? "応答なし（サーバーが再起動しました）"
+            : `応答なし（${String(TRACE_ANSWER_MS / 1000)} 秒経過）`,
+        tone: "danger",
+      };
   }
 }
 
@@ -291,15 +297,7 @@ export function TraceView({
     [streams, shown, kinds, text, doc],
   );
   const pairs = useMemo(() => tracePairs(streams), [streams]);
-  const all = useMemo(() => {
-    const map = new Map<string, TraceRow>();
-    for (const stream of streams)
-      for (const entry of stream.entries) {
-        const key = rowKey(stream, entry.seq);
-        map.set(key, { key, stream, entry });
-      }
-    return map;
-  }, [streams]);
+  const all = useMemo(() => rowsByKey(streams), [streams]);
   const named = shown.size > 1;
   const partner = lit === undefined ? undefined : pairs.partner.get(lit);
   const cancel = lit === undefined ? undefined : pairs.cancelledBy.get(lit);
@@ -311,7 +309,13 @@ export function TraceView({
   const [height, setHeight] = useState(0);
   // Counts the heights learned, so the rows are laid out again.
   const [, setMeasured] = useState(0);
-  const [follow, setFollow] = useState(true);
+  const space = useRef<HTMLDivElement>(null);
+  const { following, jumpToLatest } = useFollowScroll({
+    scroller,
+    content: space,
+    hidden: false,
+    revision: rows,
+  });
   const [seenCount, setSeenCount] = useState(0);
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -358,21 +362,15 @@ export function TraceView({
     }
     if (changed) setMeasured((n) => n + 1);
   }, [rows, from, to, expanded, named, now]);
-  // Follow the newest line, unless scrolled up.
   useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el === null || !follow) return;
-    el.scrollTop = el.scrollHeight;
-    setSeenCount(rows.length);
-  }, [follow, rows.length, total]);
+    if (following) setSeenCount(rows.length);
+  }, [following, rows.length]);
   const onScroll = () => {
     const el = scroller.current;
     if (el === null) return;
     setScrollTop(el.scrollTop);
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM;
-    if (atBottom !== follow) setFollow(atBottom);
   };
-  const unseen = follow ? 0 : Math.max(0, rows.length - seenCount);
+  const unseen = following ? 0 : Math.max(0, rows.length - seenCount);
 
   // ---- picking and copying --------------------------------------------------------------
   const pick = (row: TraceRow, event: ReactMouseEvent) => {
@@ -595,7 +593,7 @@ export function TraceView({
         </div>
       </div>
       <div className="lsp-trace-scroller" ref={scroller} onScroll={onScroll}>
-        <div className="lsp-trace-space" style={{ height: total }}>
+        <div ref={space} className="lsp-trace-space" style={{ height: total }}>
           <div
             ref={drawn}
             style={{
@@ -638,9 +636,7 @@ export function TraceView({
             type="button"
             className="mac-button"
             data-size="small"
-            onClick={() => {
-              setFollow(true);
-            }}
+            onClick={jumpToLatest}
           >
             一時停止中 · 新しい行 {String(unseen)} 件 ↓
           </button>
@@ -659,32 +655,20 @@ export function LspTraceWindows({
   readonly store: LspTraceStore;
   readonly ports: TracePorts;
 }) {
-  useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.chrome.now(),
-  );
-  const buffer = ownBuffer(controller.session, "lspTrace");
-  if (buffer === undefined) return null;
   return (
-    <>
-      {[...controller.windows.mounted.values()].flatMap((m) =>
-        m.buffer !== buffer
-          ? []
-          : [
-              createPortal(
-                <div
-                  className="lsp-trace-window"
-                  onPointerDown={() => {
-                    controller.goToWindowOf(m.window);
-                  }}
-                >
-                  <TraceView store={store} ports={ports} />
-                </div>,
-                m.host,
-                `lsp-trace-${String(m.window)}`,
-              ),
-            ],
-      )}
-    </>
+    <OverWindows controller={controller}>
+      {(m) =>
+        m.buffer === ownBuffer(controller.session, "lspTrace") ? (
+          <div
+            className="lsp-trace-window"
+            onPointerDown={() => {
+              controller.goToWindowOf(m.window);
+            }}
+          >
+            <TraceView store={store} ports={ports} />
+          </div>
+        ) : null
+      }
+    </OverWindows>
   );
 }

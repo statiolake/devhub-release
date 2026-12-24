@@ -258,9 +258,11 @@
  *   completes wherever its second stroke lands (`KeyRouter.disarm`).
  */
 
+import { OWNER_PATTERN, REPOSITORY_PATTERN } from "./github.js";
 import { OFF_MAC } from "./keyNotation.js";
 import type { DefaultKeys, BindingPlace, Region } from "./keybindings.js";
 import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
+import { SETTINGS_SECTION_NAMES } from "./settingsSections.js";
 import { DIRECT_TALK_MODE } from "./directTalk.js";
 import {
   AGENT_GRANT_LIST,
@@ -272,6 +274,7 @@ import {
   type SshGrant,
   grantLabel,
 } from "./grants.js";
+import { modeWords } from "./orchestratorModes.js";
 import {
   IMPORT_FROM_BROWSER,
   MIGRATE_SECRETS,
@@ -377,6 +380,18 @@ export const NEEDS_PHRASE: Readonly<
 /** The `defaultKeys` of a command with no key, which it has to say it means. */
 const LINE_ONLY: readonly DefaultKeys[] = [];
 
+/** A command from a command line: `run` runs it, or refuses it, saying what to do `instead`. */
+export type FromTell =
+  /** It changes neither the selection, nor what the window shows, nor the keyboard, nor which window is in front. */
+  | { readonly does: "runs" }
+  | {
+      readonly does: /** It acts on DevHub's secret store: the person's, run from the window. */
+      | "persons"
+        /** It puts a picker or a question up in the window, where nobody asked for one. */
+        | "asks";
+      readonly instead: string;
+    };
+
 export interface CommandDefinition<Id extends string = CommandId> {
   readonly id: Id;
   /** What it is called, in the help overlay and in Settings. */
@@ -395,6 +410,12 @@ export interface CommandDefinition<Id extends string = CommandId> {
   readonly needs: CommandNeeds;
   /** Its heading in the command line. */
   readonly category: CommandCategory;
+  /**
+   * What `devhub --tell run` does with it. Absent: it moves what the window
+   * shows, the selection or the keyboard, which only `focus` may do from a
+   * command line, so it is refused.
+   */
+  readonly fromTell?: FromTell;
   /**
    * The keys DevHub binds it to (`model/keybindings.ts`): a sequence in
    * Vim notation in `global`, or keys in the places named.
@@ -438,17 +459,6 @@ export const SELECT_ENTRY_COMMANDS: readonly CommandDefinition<SelectEntryComman
  * (`model/grants.ts`): one command each, from the list, which the
  * status bar's item runs as the line does. Command line only.
  */
-const GRANT_ENGLISH: Readonly<Record<AgentGrant, string>> = {
-  full_session: "Full Session",
-  private: "Private",
-  send_files: "Send Files Without Confirming",
-  receive_files: "Receive Files Without Confirming",
-  fill_logins: "Fill Logins",
-  secrets_for_programs: "Pass Secrets to Commands",
-  ssh: "Use SSH",
-  ask_agents: "Ask Other Agents on the Side",
-};
-
 const ACCESS_COMMANDS: readonly CommandDefinition<AccessCommandId>[] = [
   ...AGENT_GRANT_LIST.map(
     (one): CommandDefinition<AccessCommandId> => ({
@@ -459,8 +469,8 @@ const ACCESS_COMMANDS: readonly CommandDefinition<AccessCommandId>[] = [
           : `このエージェントの許可「${one.label}」を切り替える`,
       english:
         one.group === "browser"
-          ? `Toggle This Agent's Browser Access: ${GRANT_ENGLISH[one.grant]}`
-          : `Toggle This Agent's Access: ${GRANT_ENGLISH[one.grant]}`,
+          ? `Toggle This Agent's Browser Access: ${one.english}`
+          : `Toggle This Agent's Access: ${one.english}`,
       needs: "agent",
       category: "DevHub",
       defaultKeys: LINE_ONLY,
@@ -588,6 +598,10 @@ const LISTED = [
   },
   {
     id: "open_tab_picker",
+    fromTell: {
+      does: "asks",
+      instead: "focus <agent|workspace> を使ってください。",
+    },
     title: "ワークスペース、タブ、エージェント、タスクに移動…",
     english: "Go to Workspace, Tab, Agent, or Task…",
     needs: "nothing",
@@ -903,6 +917,10 @@ const LISTED = [
     // and the Settings window's シークレット page run it, as the command line
     // does. The `devhub` CLI refuses it, so no Agent does.
     id: "import_from_browser",
+    fromTell: {
+      does: "asks",
+      instead: `Cookie とパスワードの取り込みは、マスター本人が DevHub でプロファイルとサイトを選び、macOS ではキーチェーンの許可に答えて行うもので、エージェントからはできません。必要なら、マスターに頼んでください (そのまま伝えられる文: 「Chrome / Edge から Cookie とパスワードを DevHub に取り込んでください。DevHub の設定の『${SETTINGS_SECTION_NAMES.Secrets}』か、コマンドラインの『${IMPORT_FROM_BROWSER}』です」)。再試行しても結果は変わりません。`,
+    },
     title: IMPORT_FROM_BROWSER,
     english: "Import Cookies and Passwords from Chrome or Edge…",
     needs: "nothing",
@@ -915,6 +933,10 @@ const LISTED = [
     // masked field. Command line only; the `devhub` CLI's `run` refuses it,
     // so no Agent puts a field for a secret on the person's screen.
     id: "register_secret",
+    fromTell: {
+      does: "persons",
+      instead: `ターミナルからなら、値を secrets set <参照> にパイプで渡してください。エージェントは、どの参照に何のキーが要るかをマスターに伝えて、DevHub の設定の「${SETTINGS_SECTION_NAMES.Secrets}」での登録を頼んでください。`,
+    },
     title: REGISTER_SECRET,
     english: "Register a Secret…",
     needs: "nothing",
@@ -927,6 +949,11 @@ const LISTED = [
     // forms moved to references, said in a notice. Command line only; the
     // `devhub` CLI's `run` refuses it, so no Agent runs it.
     id: "migrate_secrets",
+    fromTell: {
+      does: "persons",
+      instead:
+        "ターミナルからなら secrets migrate を実行してください。エージェントは、マスターに実行を頼んでください。",
+    },
     title: MIGRATE_SECRETS,
     english: "Move Secrets to References",
     needs: "nothing",
@@ -1073,6 +1100,10 @@ const LISTED = [
 
   {
     id: "add_workspace",
+    fromTell: {
+      does: "asks",
+      instead: "workspace open <path> を使ってください。",
+    },
     title: "ワークスペースを追加…",
     english: "Add Workspace…",
     needs: "nothing",
@@ -1081,6 +1112,11 @@ const LISTED = [
   },
   {
     id: "add_agent",
+    fromTell: {
+      does: "asks",
+      instead:
+        "agent new --workspace <w> --profile <p> --name <n> … を使ってください (プロファイルは profile list)。",
+    },
     title: "このワークスペースに新しいエージェント",
     english: "New Agent in This Workspace",
     needs: "workspace",
@@ -1089,6 +1125,11 @@ const LISTED = [
   },
   {
     id: "open_issue_picker",
+    fromTell: {
+      does: "asks",
+      instead:
+        "issue assign <url> … を使ってください (アクションは issue actions)。",
+    },
     title: "Issue をアサイン…",
     english: "Assign Issue…",
     needs: "nothing",
@@ -1097,6 +1138,10 @@ const LISTED = [
   },
   {
     id: "send_agent_action",
+    fromTell: {
+      does: "asks",
+      instead: "agent send <a> --text <t> を使ってください。",
+    },
     title: "Agent Action を送る…",
     english: "Send Agent Action…",
     needs: "agent",
@@ -1107,6 +1152,11 @@ const LISTED = [
     // What has the focus: the tab on screen in a Workspace's panes, else
     // the selected Agent.
     id: "rename_selection",
+    fromTell: {
+      does: "asks",
+      instead:
+        "エージェントなら agent rename <a> <name>、画面のタブなら pane tab rename <name> を使ってください。",
+    },
     title: "選択中のものの名前を変更…",
     english: "Rename Selection…",
     label: "名前を変更…",
@@ -1118,6 +1168,7 @@ const LISTED = [
     // The one row-menu item that is not also a control on the row, and so the
     // one act in the Sidebar that had no key at all.
     id: "mark_agent_unread",
+    fromTell: { does: "runs" },
     title: "このエージェントを未読にする",
     english: "Mark Agent as Unread",
     needs: "agent",
@@ -1126,6 +1177,11 @@ const LISTED = [
   },
   {
     id: "close_selection",
+    fromTell: {
+      does: "asks",
+      instead:
+        "エージェントなら agent stop <a>、自分のターミナルのペーンなら pane close <pane> を使ってください。",
+    },
     title: "選択中のものを閉じる",
     english: "Close Selection",
     label: "閉じる",
@@ -1137,6 +1193,7 @@ const LISTED = [
     // Beside Stop (`close_selection`): the other act that stops the Agent's
     // CLI where it stands, asked about on the same rule.
     id: "restart_agent",
+    fromTell: { does: "asks", instead: "agent restart <a> を使ってください。" },
     title: "このエージェントのセッションを再起動",
     english: "Restart Agent Session",
     needs: "agent",
@@ -1169,6 +1226,10 @@ const LISTED = [
   },
   {
     id: "close_workspace",
+    fromTell: {
+      does: "asks",
+      instead: "ワークスペースは DevHub で閉じてください。",
+    },
     title: "このワークスペースを閉じる",
     english: "Close Workspace",
     needs: "workspace",
@@ -1224,6 +1285,10 @@ const LISTED = [
     // The same stack as a list to choose from. A row of the menu bar's
     // ファイル menu, with no key.
     id: "open_recently_closed",
+    fromTell: {
+      does: "asks",
+      instead: "最新のものなら run reopen_closed を使ってください。",
+    },
     title: "最近閉じた項目…",
     english: "Recently Closed…",
     needs: "nothing",
@@ -1233,6 +1298,7 @@ const LISTED = [
 
   {
     id: "refresh_repositories",
+    fromTell: { does: "runs" },
     title: "ブランチ、プルリクエスト、Issue の情報を更新",
     english: "Refresh Branches, Pull Requests and Issues",
     needs: "nothing",
@@ -1319,6 +1385,7 @@ const LISTED = [
     // folder, to choose from. The row menu's Attach Container…. Command
     // line only.
     id: "attach_container",
+    fromTell: { does: "asks", instead: "コンテナは DevHub で選んでください。" },
     title: "コンテナをアタッチ…",
     english: "Attach Container…",
     needs: "workspace",
@@ -1329,6 +1396,10 @@ const LISTED = [
     // The row menu's Detach Container: the toolchain is the machine again.
     // Offered only on a Workspace that has one. Command line only.
     id: "detach_container",
+    fromTell: {
+      does: "asks",
+      instead: "コンテナは DevHub で切り離してください。",
+    },
     title: "コンテナをデタッチ",
     english: "Detach Container",
     needs: "workspace",
@@ -1341,6 +1412,10 @@ const LISTED = [
     // its labels and started, or built after asking. Command line only: the row
     // cannot tell whether the folder has a definition.
     id: "reopen_in_container",
+    fromTell: {
+      does: "asks",
+      instead: "dev container での開き直しは DevHub でしてください。",
+    },
     title: "コンテナで開き直す",
     english: "Reopen in Container",
     needs: "workspace",
@@ -1352,6 +1427,10 @@ const LISTED = [
     // container's shell (`docs/container-workspaces.md`, "Both shells").
     // Offered only on a Workspace that has a container. Command line only.
     id: "open_container_terminal",
+    fromTell: {
+      does: "asks",
+      instead: "コンテナのターミナルは DevHub で開いてください。",
+    },
     title: "コンテナのターミナルを開く",
     english: "Open Container Terminal",
     needs: "workspace",
@@ -1362,6 +1441,7 @@ const LISTED = [
     // Every colour theme, worn while the cursor is on it; the one chosen is
     // kept for the session only. Command line only.
     id: "preview_color_theme",
+    fromTell: { does: "asks", instead: "テーマは DevHub で選んでください。" },
     title: "テーマ: プレビュー…",
     english: "Theme: Preview…",
     needs: "nothing",
@@ -1477,24 +1557,24 @@ const LISTED = [
     // The Orchestrator's mode (`main/orchestrator/mode.ts`), the board
     // header's three-way control by name. Command line only.
     id: "orchestrator_full",
-    title: "Full",
-    english: "Full",
+    title: modeWords("full").label,
+    english: modeWords("full").label,
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: LINE_ONLY,
   },
   {
     id: "orchestrator_saving",
-    title: "Saving",
-    english: "Saving",
+    title: modeWords("saving").label,
+    english: modeWords("saving").label,
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: LINE_ONLY,
   },
   {
     id: "orchestrator_off",
-    title: "Off",
-    english: "Off",
+    title: modeWords("off").label,
+    english: modeWords("off").label,
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: LINE_ONLY,
@@ -1569,6 +1649,7 @@ const LISTED = [
   },
   {
     id: "show_chord_help",
+    fromTell: { does: "asks", instead: "一覧は command list で見てください。" },
     title: "キーボードショートカット",
     english: "Keyboard Shortcuts",
     needs: "nothing",
@@ -1581,6 +1662,10 @@ const LISTED = [
     // as the character `:`, so US (Shift+;) and JIS (the key beside L) both
     // reach it.
     id: "open_command_line",
+    fromTell: {
+      does: "asks",
+      instead: "command list と run <command-id> を使ってください。",
+    },
     title: "コマンドライン…",
     english: "Command Line…",
     needs: "nothing",
@@ -1666,6 +1751,11 @@ const LISTED = [
 
 export const COMMANDS: readonly CommandDefinition[] = LISTED;
 
+/** The commands `devhub --tell run` runs. */
+export const RUN_FROM_TELL: readonly CommandId[] = COMMANDS.filter(
+  (one) => one.fromTell?.does === "runs",
+).map((one) => one.id);
+
 /**
  * The commands DevHub ships with no key at all, reached from the command
  * line (`Cmd+Q :`), a binding the person adds and, for some, a row of the
@@ -1727,9 +1817,9 @@ export function isCommandId(id: string): id is CommandId {
  */
 export type PageCommandId = `show_page:${string}`;
 
-/** An id as a command names it (an extension's own command, a task's entry, a profile), and an `owner/repo`: the sources of the patterns below and the bindings'. */
+/** An id as a command names it (an extension's own command, a task's entry, a profile), and an extension's `owner/repo`: the sources of the patterns below and the bindings'. */
 export const ID_IN_COMMAND = "[A-Za-z0-9_.-]+";
-export const REPOSITORY_IN_COMMAND = `${ID_IN_COMMAND}/${ID_IN_COMMAND}`;
+export const REPOSITORY_IN_COMMAND = `${OWNER_PATTERN}/${REPOSITORY_PATTERN}`;
 
 const PAGE_COMMAND = new RegExp(`^show_page:(${REPOSITORY_IN_COMMAND})$`);
 

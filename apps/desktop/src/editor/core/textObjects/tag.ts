@@ -10,9 +10,10 @@
  */
 
 import { range } from "../types";
-import type { TextLines, TextObjectContext, TypedRange } from "../context";
+import type { TextObjectContext, TypedRange } from "../context";
 import { defineTextObject } from "../registry";
-import type { Cursor, Pos } from "../types";
+import { joinedLines } from "../search";
+import type { Cursor } from "../types";
 import { graphemes } from "../text";
 
 interface Element {
@@ -24,35 +25,6 @@ interface Element {
 
 /** A tag: `<name …>` (not `<x/>`, not `<!…>`) or `</name>`. */
 const TAG = /<(\/?)([^\s>/!][^\s>/]*)(?:\s[^>]*)?>/g;
-
-class Offsets {
-  readonly text: string;
-  private readonly starts: number[] = [0];
-
-  constructor(buffer: TextLines) {
-    const lines: string[] = [];
-    for (let n = 1; n <= buffer.getLineCount(); n++)
-      lines.push(buffer.getLineContent(n));
-    this.text = lines.join("\n");
-    for (const line of lines.slice(0, -1))
-      this.starts.push(this.starts[this.starts.length - 1] + line.length + 1);
-  }
-
-  offsetOf(p: Pos): number {
-    return this.starts[p.lineNumber - 1] + p.column - 1;
-  }
-
-  posOf(offset: number): Pos {
-    let lo = 0;
-    let hi = this.starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (this.starts[mid] <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return { lineNumber: lo + 1, column: offset - this.starts[lo] + 1 };
-  }
-}
 
 /** Every element of the text with both its tags, in the order its start tag comes. */
 function elementsOf(text: string): Element[] {
@@ -106,16 +78,16 @@ function tagObject(
   count: number,
   around: boolean,
 ): TypedRange | undefined {
-  const o = new Offsets(ctx.buffer);
-  const elements = elementsOf(o.text);
-  const a = o.offsetOf(cursor.anchor);
-  const h = o.offsetOf(cursor.head);
+  const o = joinedLines(ctx.buffer);
+  const elements = elementsOf(o.value);
+  const a = o.offset(cursor.anchor);
+  const h = o.offset(cursor.head);
   const selected = a !== h;
   const first = Math.min(a, h);
   let selection: Span | undefined;
   if (selected) {
     const last = Math.max(a, h);
-    const at = o.posOf(last);
+    const at = o.pos(last);
     const line = ctx.buffer.getLineContent(at.lineNumber);
     const g = graphemes(line).find((x) => x.index === at.column - 1);
     selection = { start: first, end: last + (g ? g.text.length : 1) };
@@ -131,8 +103,8 @@ function tagObject(
       if (!around && same(span, selection)) span = aroundOf(e);
       if (!grows(span, selection)) continue;
     }
-    const s = o.posOf(span.start);
-    const t = o.posOf(span.end);
+    const s = o.pos(span.start);
+    const t = o.pos(span.end);
     return {
       type: "char",
       range: range(s, t),

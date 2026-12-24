@@ -1,5 +1,6 @@
 /** Codex's plan limits, asked of `codex app-server`. */
 
+import { AGENT_KIND_NAMES } from "../../../../model/agentProfile.js";
 import type { UsageReading } from "../../../../model/usage.js";
 import { Refusal } from "../../../../model/refusal.js";
 import {
@@ -9,7 +10,7 @@ import {
 } from "../../../process/lineProcess.js";
 import type { UsageSource } from "../usageSource.js";
 import { accountResponse, decodeLine, rateLimits } from "./decode.js";
-import { codexInitialize } from "./initialize.js";
+import { codexInitialize, INITIALIZED } from "./initialize.js";
 import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
 import { Reader } from "./reader.js";
 
@@ -45,7 +46,7 @@ export class CodexUsageSource implements UsageSource {
 
 	async open(): Promise<void> {
 		await this.#call("initialize", codexInitialize(this.clientVersion));
-		this.child.send({ method: "initialized" });
+		this.child.send(INITIALIZED);
 	}
 
 	async read(): Promise<UsageReading | undefined> {
@@ -59,9 +60,8 @@ export class CodexUsageSource implements UsageSource {
 				"Codex にサインインしていないため、上限を読めません。ターミナルで `codex login` を実行してください。",
 			);
 		}
-		// Only a ChatGPT sign-in has plan limits: an API key or Bedrock is
-		// refused by the read ("chatgpt authentication required").
-		if (account.account !== "chatgpt") return { kind: "no_plan_limits" };
+		// Any other is refused by the read ("chatgpt authentication required").
+		if (!account.onPlan) return { kind: "no_plan_limits" };
 		// `GetAccountRateLimitsParams` is not among the vendored types; the
 		// one field is the protocol's, and leaves out the list of reset
 		// credits, which DevHub does not show.
@@ -83,7 +83,7 @@ export class CodexUsageSource implements UsageSource {
 		if (!outcome.ok)
 			throw new Refusal(
 				`codex refused ${method}: ${outcome.error}`,
-				`Codex が使用量の問い合わせを断りました${saidBy("Codex", outcome.error)}。`,
+				`Codex が使用量の問い合わせを断りました${saidBy(AGENT_KIND_NAMES.codex, outcome.error)}。`,
 			);
 		return outcome.result;
 	}

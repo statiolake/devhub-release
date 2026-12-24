@@ -15,13 +15,8 @@ import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/config.testKit.js";
 import { TaskStore } from "./taskStore.js";
 import { EVENT_TYPES, type OrchestratorEvent } from "./events.js";
-import {
-	LAUNCH_MODE,
-	OrchestratorModeControl,
-	savingNotice,
-	usageOver,
-	type UsageOver,
-} from "./mode.js";
+import { LAUNCH_MODE, OrchestratorModeControl, savingNotice } from "./mode.js";
+import { usageOver, type UsageOver } from "../../model/usageClis.js";
 
 const NOW = Date.UTC(2026, 10, 10, 12, 0);
 const HOUR = 3_600_000;
@@ -64,7 +59,7 @@ describe("the window over the threshold", () => {
 				limits([
 					{ window: "5-hour", used: 81, resetsAt: NOW + HOUR },
 					{ window: "7-day", used: 90, resetsAt: NOW + 72 * HOUR },
-				]),
+				]).clis,
 				80,
 				NOW,
 			),
@@ -73,11 +68,11 @@ describe("the window over the threshold", () => {
 
 	it("counts the weekly and the 5-hour alike, and Codex's too", () => {
 		expect(
-			usageOver(limits([{ window: "7-day", used: 80 }]), 80, NOW),
+			usageOver(limits([{ window: "7-day", used: 80 }]).clis, 80, NOW),
 		).toMatchObject({ window: "7-day" });
 		expect(
 			usageOver(
-				limits([{ cli: "codex", window: "primary", used: 95 }]),
+				limits([{ cli: "codex", window: "primary", used: 95 }]).clis,
 				80,
 				NOW,
 			),
@@ -87,7 +82,7 @@ describe("the window over the threshold", () => {
 	it("reads Claude's account windows alone: a per-model week full does not save", () => {
 		expect(
 			usageOver(
-				limits([{ window: "7-day Opus", of: "Opus", used: 100 }]),
+				limits([{ window: "7-day Opus", of: "Opus", used: 100 }]).clis,
 				80,
 				NOW,
 			),
@@ -97,7 +92,7 @@ describe("the window over the threshold", () => {
 				limits([
 					{ window: "7-day Opus", of: "Opus", used: 100 },
 					{ window: "5-hour", used: 85 },
-				]),
+				]).clis,
 				80,
 				NOW,
 			),
@@ -106,16 +101,16 @@ describe("the window over the threshold", () => {
 
 	it("is none below it, or once the window's reset has passed", () => {
 		expect(
-			usageOver(limits([{ window: "5-hour", used: 79.9 }]), 80, NOW),
+			usageOver(limits([{ window: "5-hour", used: 79.9 }]).clis, 80, NOW),
 		).toBeUndefined();
 		expect(
 			usageOver(
-				limits([{ window: "5-hour", used: 99, resetsAt: NOW - 1 }]),
+				limits([{ window: "5-hour", used: 99, resetsAt: NOW - 1 }]).clis,
 				80,
 				NOW,
 			),
 		).toBeUndefined();
-		expect(usageOver({ clis: [] }, 80, NOW)).toBeUndefined();
+		expect(usageOver([], 80, NOW)).toBeUndefined();
 	});
 });
 
@@ -218,7 +213,7 @@ describe("the mode's transitions", () => {
 function needsAction(n: number): OrchestratorEvent {
 	return {
 		type: "agent.untasked",
-		agent: { id: `${String(n).padStart(8, "0")}-0000`, name: "a" },
+		agent: { id: anAgentId(`${String(n).padStart(8, "0")}-0000`), name: "a" },
 		text: "どのタスクにも紐づいていない",
 		conditions: [],
 	};
@@ -380,7 +375,7 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 function agentLine(id: string): OrchestratorEvent {
 	return {
 		type: "agent.untasked",
-		agent: { id, name: id },
+		agent: { id: anAgentId(id), name: id },
 		ws: "web",
 		text: "どのタスクにも紐づいていない",
 		conditions: [],
@@ -429,11 +424,11 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 	},
 	"person.changed_priority": {
 		type: "person.changed_priority",
-		pairs: [[2, 1]],
+		pairs: [[taskId(2), taskId(1)]],
 	},
 	"person.manage_agent": {
 		type: "person.manage_agent",
-		agent: { id: "w2", name: "x" },
+		agent: { id: anAgentId("w2"), name: "x" },
 		ws: "web",
 		status: "idle",
 	},
@@ -661,7 +656,7 @@ describe("the service's mode", () => {
 	it("is off at launch: nothing is delivered, init included, until turned on", () => {
 		const { run, sent } = service();
 		expect(run.modes.mode).toBe("off");
-		expect(run.board.wire()).toMatchObject({ mode: "off", paused: true });
+		expect(run.board.wire()).toMatchObject({ mode: "off" });
 		run.leaderTurns.assign(anAgentId("orch"));
 		run.observe();
 		expect(sent).toHaveLength(0);

@@ -4,7 +4,10 @@ import { fileOf, codeOf, MINIMAL, settings } from "../config.testKit.js";
 
 describe("[browser]", () => {
   it("defaults to no grant: Agents get nothing until the person says", () => {
-    expect(parseConfig(MINIMAL).browser).toEqual({ agent_access: [] });
+    expect(parseConfig(MINIMAL).browser).toEqual({
+      agent_access: [],
+      sleep_minutes: 60,
+    });
   });
 
   it("reads and writes the grants, in their own order, each once", () => {
@@ -13,7 +16,10 @@ describe("[browser]", () => {
         '[browser]\nagent_access = ["send_files", "private", "private"]\n',
       ),
     );
-    expect(config.browser).toEqual({ agent_access: ["private", "send_files"] });
+    expect(config.browser).toEqual({
+      agent_access: ["private", "send_files"],
+      sleep_minutes: 60,
+    });
     expect(fileOf(config)).toContain(
       'agent_access = [ "private", "send_files" ]',
     );

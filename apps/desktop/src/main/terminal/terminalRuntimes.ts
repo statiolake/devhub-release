@@ -23,11 +23,14 @@
  * one adapter, not two that raced.
  */
 
-import { LIVE_DIRECTORY } from "../runtime/machineHome.js";
 import type { MachineId } from "../../model/machineId.js";
 import { TmuxTerminalRuntime } from "./tmux.js";
-import { dirname, join, posix } from "node:path";
-import { remoteCliBinDirectory, remoteProfileTag } from "./launcher.js";
+import { dirname, join } from "node:path";
+import {
+	remoteCliBinDirectory,
+	remotePaneToolsDirectory,
+	remoteProfileTag,
+} from "./launcher.js";
 import type { Runtime } from "../runtime/runtime.js";
 import type { SettingsReader } from "../shell/runningSettings.js";
 import type { SocketName, StateNames } from "./ports.js";
@@ -202,17 +205,7 @@ export class TerminalRuntimes {
 		await devhubCommand;
 		return new TmuxTerminalRuntime({
 			context: { home: await canonicalHome(host, home), environment },
-			tmux:
-				tmux.kind === "unavailable"
-					? { kind: "unavailable", reason: tmux.reason }
-					: {
-							kind: "resolved",
-							value: {
-								path: tmux.path,
-								basename: "tmux",
-							},
-						},
-			tmuxEnvironment: tmux.kind === "resolved" ? tmux.environment : {},
+			tmux,
 			// The version every server it drives must be: the one it runs.
 			serverVersion: devhubProduct().tmuxVersion,
 			shell: () => this.#options.settings.config.terminal.shell,
@@ -245,11 +238,7 @@ export class TerminalRuntimes {
 			paneTools: {
 				directory: isThisMachine(host.id)
 					? join(dirname(this.#options.controlSocketPath), "nvim-bin")
-					: posix.join(
-							home,
-							LIVE_DIRECTORY.terminal,
-							`nvim-${remoteProfileTag(this.#options.controlSocketPath)}`,
-						),
+					: remotePaneToolsDirectory(home, this.#options.controlSocketPath),
 			},
 			host,
 			historyLines: () => this.#options.settings.config.terminal.history_lines,
