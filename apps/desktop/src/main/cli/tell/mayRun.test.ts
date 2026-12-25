@@ -43,7 +43,7 @@ describe("an act and its caller's own subject", () => {
 		[
 			"a start for another",
 			worker,
-			"agent new --managed --task 7 --primary",
+			"agent new --managed --task 7",
 			{ told: true, also: true },
 		],
 		[

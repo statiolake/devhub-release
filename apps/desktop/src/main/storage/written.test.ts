@@ -21,7 +21,6 @@ import {
 import { readArchive } from "../../model/tasksStorage/archive.js";
 import { readTasksFile } from "../../model/tasksStorage/read.js";
 import { sessionId } from "../../model/ids.js";
-import { TokenIndex } from "../../model/tokenIndex.js";
 import { readStored } from "../../model/editorSessionFile.js";
 import { ACCOUNT_RECORDS } from "../agent/claudeAccounts.js";
 import { API_BILLING_RECORDS, type ApiPeriod } from "../agent/claudeBilling.js";
@@ -49,7 +48,8 @@ import { mainWindowPlace } from "../shell/mainWindowPlace.js";
 import { noticesInto } from "../shell/notices.testKit.js";
 import { takeQueuedInjections } from "../shell/queuedInjections.js";
 import { SaidNotices } from "../shell/saidNotices.js";
-import { TokenUsageService } from "../tokenUsage/tokenUsageService.js";
+import { importAsides, importIndex } from "../tokenUsage/importEarlier.js";
+import { UsageStore } from "../tokenUsage/usageStore.js";
 import { WebSessions } from "../web/webSessions.js";
 import { readFolderTrust } from "./folderTrustFile.js";
 import { JsonStateStore } from "./stateStore.js";
@@ -294,32 +294,16 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 		}),
 	],
 	[
-		"token-usage-whole",
-		"token-usage.json",
-		async (path) => {
-			const file = json(path) as { index: { files: { mtimeMs: number }[] } };
-			let value: unknown;
-			const service = new TokenUsageService({
-				sources: () => Promise.resolve([]),
-				load: () => Promise.resolve(file),
-				save: (kept) => {
-					value = JSON.parse(JSON.stringify(kept()));
-					return Promise.resolve();
-				},
-				now: () => file.index.files[0]!.mtimeMs,
-			});
-			await service.refresh();
-			await service.save();
-			return { refused: undefined, value };
-		},
-	],
-	[
 		"token-usage",
 		"token-usage.json",
-		(path) => ({
-			refused: undefined,
-			value: TokenIndex.fromJSON(json(path)).toJSON(),
-		}),
+		async (path) => {
+			const store = UsageStore.in();
+			const read = json(path) as object;
+			// One of the two is the index alone.
+			const file = "index" in read ? read : { index: read };
+			await importIndex(store, file, () => false);
+			return { refused: undefined, value: asIndexed(store, file) };
+		},
 	],
 	[
 		"pane-owners",
@@ -350,7 +334,11 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 				({ session, from, to }) => {
 					const on = (at: number) =>
 						session !== undefined &&
-						billing.apiUse.billed(session.machine, sessionId(session.id), at);
+						billing.apiFallback.billedAt(
+							session.machine,
+							sessionId(session.id),
+							at,
+						);
 					return (
 						on(from) && on(to ?? 9e12) && (to === undefined || !on(to + 1))
 					);
@@ -362,9 +350,13 @@ const READERS: readonly (readonly [name: string, at: string, Reader])[] = [
 	[
 		"api-asides",
 		"api-asides.json",
-		(_path, directory) => {
-			const { billing, said } = billingIn(directory, {});
-			return { refused: said[0], value: billing.apiUse.asides() };
+		async (path) => {
+			const store = UsageStore.in();
+			await importAsides(store, json(path));
+			return {
+				refused: undefined,
+				value: [...store.requests(0, 9e15, "api")],
+			};
 		},
 	],
 	[
@@ -448,11 +440,54 @@ const LEFT: Readonly<Record<string, readonly string[]>> = {
 	],
 	// The display it was on, and whether it filled it: asked of a window.
 	window: ["area.x", "area.y", "area.width", "area.height", ".fills"],
-	// Each transcript that is still there is read again from its start.
-	"token-usage": ["files.offset"],
-	"token-usage-whole": ["files.offset", "index.version"],
+	// Each transcript that is still there is read again from its start; who
+	// says a request besides its first only decides who paid (`billed`).
+	"token-usage": [
+		"files.session",
+		"files.path",
+		"files.offset",
+		"files.size",
+		"files.mtimeMs",
+		"files.copies",
+		"state.session",
+		"state.model",
+		"index.version",
+		"owners.at",
+	],
 	"hot-exit-": [".key", ".length", ".savedAt"],
 };
+
+/** What `store` holds of the index `file`, in that file's form. */
+function asIndexed(store: UsageStore, file: unknown): unknown {
+	const { owners = [] } = file as { owners?: readonly [string, unknown][] };
+	return {
+		owners: owners.map(([name]) => {
+			const [machine, cli, session] = name.split("\u0000");
+			return [
+				name,
+				store.ownerOf(machine as never, cli ?? "", session as never),
+			];
+		}),
+		files: [...store.requests(0, 9e15)].map((one) => ({
+			machine: one.machine,
+			cli: one.cli,
+			session: one.session,
+			subagent: one.subagent,
+			subagentLabel: one.subagentLabel,
+			state: { cwd: one.cwd },
+			records: [
+				{
+					k: one.key,
+					t: one.at,
+					m: one.model,
+					c: Object.values(one.counts),
+					f: one.fast === true ? 1 : undefined,
+					s: one.subagent,
+				},
+			],
+		})),
+	};
+}
 
 /**
  * What `value` says: each with its key, and that key under which. Text that is

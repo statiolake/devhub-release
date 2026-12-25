@@ -36,7 +36,6 @@ import { machineCalled, machineName } from "../../../model/machineName.js";
 import { Refusal } from "../../../model/refusal.js";
 import { ALLOW_ONCE, DENY } from "../../../model/requestChoices.js";
 import { cardOf, type VerbCard } from "../../../model/verbCards.js";
-import type { GateTerm } from "../../../model/gateTerms.js";
 import {
 	ASK_TIMEOUT_MS,
 	type Questions,
@@ -101,19 +100,16 @@ export function beyondHost(
 		(card.class === "read" && card.by.includes("agent"))
 	)
 		return undefined;
-	const program = runsProgram(card, command);
 	const plan = planChanged(ports, card, command);
-	if (card.onlySays === true && !program && plan === undefined)
-		return undefined;
-	const about = program ? EVERYTHING : subject(ports, call, command, plan);
+	if (card.onlySays === true && plan === undefined) return undefined;
+	const about = subject(ports, call, command, plan);
 	if (about === undefined) return undefined;
 	return {
 		machine: caller.machine,
 		agent: openAgent(ports, caller.agentId)?.name,
 		command: card.spelled,
 		about,
-		// A program run on this machine is never let with a task's plan.
-		tasks: program ? [] : tasksPlanned(ports, call, card, command, plan),
+		tasks: tasksPlanned(ports, call, card, command, plan),
 		gone: caller.gone,
 	};
 }
@@ -261,17 +257,6 @@ function agentCalled(
 	} catch {
 		return undefined;
 	}
-}
-
-/** Whether it hands DevHub a program to run on this machine (`VerbCard.runs`). */
-function runsProgram(card: VerbCard, command: TellCommand): boolean {
-	const { runs } = card;
-	return (
-		runs !== undefined &&
-		(command as { readonly [K in typeof runs]?: readonly GateTerm[] })[
-			runs
-		]?.some((one) => one.kind === "cmd") === true
-	);
 }
 
 /** What `command` is about past the caller's machine, in words. */

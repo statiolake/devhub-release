@@ -26,7 +26,7 @@ import {
 } from "../service.testKit.js";
 
 function assignTo(task: TaskId): string[] {
-	return [...FULL_ASSIGN, "--task", String(task), "--primary"];
+	return [...FULL_ASSIGN, "--task", String(task)];
 }
 
 describe("issue assign", () => {
@@ -170,11 +170,7 @@ describe("issue assign, its choices named", () => {
 		ports.prepareIssue = () =>
 			Promise.reject(new Error("no clone of o/r was found"));
 		await expect(
-			viaSocket(
-				service,
-				[...FULL_ASSIGN, "--task", "1", "--primary"],
-				coordinator,
-			),
+			viaSocket(service, [...FULL_ASSIGN, "--task", "1"], coordinator),
 		).rejects.toThrow("no clone of o/r was found");
 		expect(ports.accepted).toEqual([]);
 		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
@@ -215,7 +211,7 @@ describe("issue assign, its choices named", () => {
 		const { service, ports } = setup();
 		ports.service.tasks.newTask({ title: "T", issue: ASSIGNED_ISSUE });
 		// From the orchestrator's side a start is GUI only.
-		const args = [...FULL_ASSIGN, "--task", "1", "--primary"];
+		const args = [...FULL_ASSIGN, "--task", "1"];
 		const held = await viaSocket(service, args, coordinator);
 		expect(held.message).toMatch(
 			/^開始しました: DevHub が %1 の issue assign を実行し/u,
@@ -242,12 +238,12 @@ describe("issue assign, its choices named", () => {
 		});
 		const args = FULL_ASSIGN;
 		await expect(
-			viaSocket(service, [...args, "--task", "1", "--primary"], coordinator),
+			viaSocket(service, [...args, "--task", "1"], coordinator),
 		).rejects.toThrow(
 			/%1 には Issue がありません。タスクの Issue は作るときにだけ決まります/u,
 		);
 		await expect(
-			viaSocket(service, [...args, "--task", "2", "--primary"], coordinator),
+			viaSocket(service, [...args, "--task", "2"], coordinator),
 		).rejects.toThrow(
 			/%2 は https:\/\/github.com\/o\/r\/issues\/8 のタスクで、.* はその Issue でもその pull request でもありません/u,
 		);
@@ -257,11 +253,7 @@ describe("issue assign, its choices named", () => {
 			title: "V",
 			issue: ASSIGNED_ISSUE,
 		});
-		await viaSocket(
-			service,
-			[...args, "--task", String(own.id), "--primary"],
-			coordinator,
-		);
+		await viaSocket(service, [...args, "--task", String(own.id)], coordinator);
 		expect(ports.store.task(own.id)!.issue).toBe(ASSIGNED_ISSUE);
 	});
 
@@ -448,7 +440,6 @@ describe("issue assign, its choices named", () => {
 					"--unmanaged",
 					"--task",
 					String(task.id),
-					"--primary",
 				],
 				undefined,
 			),

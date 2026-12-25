@@ -99,7 +99,6 @@ describe("what a task holds", () => {
       made(),
       { agentId: anAgentId("a1"), name: "fix" },
       110,
-      "primary",
     );
     const said = {
       id: anAgentId("a1"),
@@ -180,7 +179,6 @@ describe("what a task holds", () => {
           made({ issue: ISSUE }),
           { agentId: anAgentId("a1"), name: "x" },
           1,
-          "primary",
         ),
         ["https://github.com/acme/app/pull/3"],
         2,

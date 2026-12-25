@@ -32,7 +32,6 @@ import type { TaskAgent } from "../model/taskAgents.js";
 import type { WorkflowReading } from "../model/projectWorkflow.js";
 import type { UnreadWait } from "../model/wait.js";
 import type { Gate, GatePlanState, NodeRef, PlanRisk } from "../model/plan.js";
-import type { UnmetRun } from "../model/gateTerms.js";
 import { family, state } from "./calls.js";
 import type { SentFields, Sent } from "./sent.js";
 import type { Reason } from "../model/refusal.js";
@@ -119,8 +118,9 @@ export interface EscalationWire
 
 /**
  * What of an escalation a command says: a page's, and whether the answer took
- * the recommendation. An Agent carries out what is left of an answer, so it
- * is told; a page draws the answer's words alone.
+ * the recommendation, and how it was sent back before. An Agent carries out
+ * what is left of an answer, so it is told; a page draws the answer's words
+ * alone.
  */
 export const ESCALATION_TOLD_FIELDS = {
 	...ESCALATION_FIELDS,
@@ -130,6 +130,8 @@ export const ESCALATION_TOLD_FIELDS = {
 /** An escalation as a command says it (`escalationTold`). */
 export interface EscalationTold extends EscalationWire {
 	readonly answer?: Sent<Escalation, typeof ESCALATION_TOLD_FIELDS>["answer"];
+	/** How it was sent back before (`Escalation.returns`). */
+	readonly returns?: Escalation["returns"];
 }
 
 /** A predecessor of a task in the plan: a task or a gate. */
@@ -188,7 +190,7 @@ export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
 		readonly short: string;
 		/**
 		 * The condition in full, as the popover says it: `short` and `words`
-		 * are cut for a node and a line (a long `external:` or `cmd:`).
+		 * are cut for a node and a line (a long `external:`).
 		 */
 		readonly full: string;
 		/** Where its target opens: an Issue, a pull request, its checks, a URL in it. */
@@ -198,12 +200,6 @@ export interface GateWire extends Sent<Gate, typeof GATE_FIELDS> {
 		 * popover names it by its title. Absent: not such a condition.
 		 */
 		readonly item?: NamedItem;
-		/**
-		 * A `cmd:` condition whose last run did not meet the gate: when, and
-		 * why (`commandRunWords`: not found, an exit code, past its time,
-		 * never ran). Absent: not run yet, or not such a condition.
-		 */
-		readonly unmet?: UnmetRun;
 	}[];
 	/** Who satisfies it. */
 	readonly by: string;
@@ -350,7 +346,7 @@ export interface TaskWire extends Sent<Task, typeof TASK_FIELDS> {
 	/** Oldest bound first. */
 	readonly agents: readonly TaskAgentWire[];
 	/**
-	 * Its primary member (主担当, `Task.primary`): the one agent `%N` names
+	 * Its member (担当, `Task.primary`): the one agent `%N` names
 	 * (`agent resume %N`, `agent send %N`) and its events go to. Absent:
 	 * none, and the leader is told to choose or start one.
 	 */

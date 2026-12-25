@@ -32,6 +32,7 @@ import {
   type EscalationScreener,
   isScreenerVerdict,
   type LeaderCopy,
+  type ScreenerReturn,
 } from "../../escalations.js";
 import { reasonFrom } from "./failure.js";
 
@@ -205,6 +206,7 @@ function ruleFieldsFrom(
     | "cause"
     | "screening"
     | "screener"
+    | "returns"
     | "summary"
     | "checks"
     | "draft"
@@ -247,6 +249,7 @@ function ruleFieldsFrom(
       : {}),
     ...reportedFrom(value),
     ...screenerFrom(value["screener"]),
+    ...returnsFrom(value["returns"]),
     ...(typeof value["summary"] === "string" && value["summary"] !== ""
       ? { summary: value["summary"] }
       : {}),
@@ -307,6 +310,21 @@ function screenerFrom(value: unknown): { screener?: EscalationScreener } {
   return isScreenerVerdict(verdict) && typeof reason === "string"
     ? { screener: { at, verdict, reason } }
     : {};
+}
+
+/** The times it was sent back, read back; one that does not read is left out. */
+function returnsFrom(value: unknown): {
+  returns?: readonly ScreenerReturn[];
+} {
+  if (!Array.isArray(value)) return {};
+  const returns = value
+    .filter(isRecord)
+    .flatMap(({ reason, reply }) =>
+      typeof reason === "string" && typeof reply === "string"
+        ? [{ reason, reply }]
+        : [],
+    );
+  return returns.length === 0 ? {} : { returns };
 }
 
 /** A `suppress_event`'s event and subject, read back; one that does not read is left out. */

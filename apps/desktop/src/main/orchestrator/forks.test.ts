@@ -15,6 +15,7 @@ import type { OrchestratorEvent } from "./events.js";
 import {
 	FAILED_HOLD_MS,
 	FORK_CAP,
+	WARMING_MS,
 	FORK_TURN_WAIT_MS,
 	ForkPool,
 	SESSION_INIT_TRIES,
@@ -56,6 +57,9 @@ describe("a quit", () => {
 		run.forks.offer(ORCH, delivery(answered(escalationId(1), taskId(1), "x")));
 		await tick();
 		run.heldStarts[0]!.reject(new Error("DevHub is quitting"));
+		await tick();
+		expect(run.forkFailures).toEqual([]);
+		run.heldStarts[1]!.reject(new Error("DevHub is quitting"));
 		await tick();
 		expect(run.forkFailures).toEqual([
 			expect.stringContaining("DevHub is quitting"),
@@ -191,16 +195,23 @@ describe("the pool", () => {
 			delivery(answered(escalationId(12), taskId(7), "はい")),
 		);
 		await tick();
-		run.forks.observe([agentAs({ id: anAgentId("fork-1"), status: "idle" })]);
-		await tick();
-		run.clock.now += FORK_TURN_WAIT_MS;
-		run.forks.observe([agentAs({ id: anAgentId("fork-1"), status: "idle" })]);
-		await tick();
+		const silent = async (id: string) => {
+			run.forks.observe([agentAs({ id: anAgentId(id), status: "idle" })]);
+			await tick();
+			run.clock.now += FORK_TURN_WAIT_MS;
+			run.forks.observe([agentAs({ id: anAgentId(id), status: "idle" })]);
+			await tick();
+		};
+		// The first time another fork takes it, and the silent one is closed.
+		await silent("fork-1");
+		expect(failed).toEqual([]);
+		expect(run.closed).toEqual(["fork-1"]);
+		await silent("fork-2");
 		expect(failed).toEqual([
 			expect.stringContaining("no turn on its delivery ended"),
 		]);
 		expect(
-			run.forks.list().find((one) => one.agentId === "fork-1"),
+			run.forks.list().find((one) => one.agentId === "fork-2"),
 		).toMatchObject({ state: "failed" });
 	});
 
@@ -547,7 +558,7 @@ describe("the pool", () => {
 		expect(run.started.at(-1)?.label).toBe("!5 の対応");
 		expect(run.forks.carrying(isAnswer)).toBe(true);
 		expect(run.overs).toEqual([[needs(taskId(1))]]);
-		await run.finish("fork-4", "ok");
+		await run.finish(`fork-${String(FORK_CAP + 1)}`, "ok");
 		// Over: told while still carried, then gone.
 		expect(run.overs.at(-1)).toEqual([
 			answered(escalationId(5), taskId(9), "B でいい"),
@@ -782,7 +793,16 @@ describe("the pool", () => {
 		]);
 		gone.forks.observe([]);
 		await tick();
-		// One that ran is held for the person, shown failed with why …
+		// Another fork takes it: neither held nor routed.
+		expect(gone.started).toHaveLength(2);
+		expect(gone.routed).toEqual([]);
+		expect(gone.forkFailures).toEqual([]);
+		gone.forks.observe([
+			agentAs({ id: anAgentId("fork-2"), status: "working" }),
+		]);
+		gone.forks.observe([]);
+		await tick();
+		// That one gone too: held for the person, shown failed with why …
 		expect(gone.routed).toEqual([]);
 		expect(gone.forks.list()).toMatchObject([
 			{
@@ -835,18 +855,18 @@ describe("the pool", () => {
 		const run = pool();
 		run.forks.offer(ORCH, delivery(answered(escalationId(3), taskId(3), "z")));
 		await tick();
-		run.forks.observe([
-			agentAs({ id: anAgentId("fork-1"), status: "working" }),
-		]);
-		run.forks.observe([
-			agentAs({
-				id: anAgentId("fork-1"),
-				status: "idle",
-				asleep: true,
-				lastTurn: { outcome: "interrupted" },
-			}),
-		]);
-		await tick();
+		for (const id of ["fork-1", "fork-2"]) {
+			run.forks.observe([agentAs({ id: anAgentId(id), status: "working" })]);
+			run.forks.observe([
+				agentAs({
+					id: anAgentId(id),
+					status: "idle",
+					asleep: true,
+					lastTurn: { outcome: "interrupted" },
+				}),
+			]);
+			await tick();
+		}
 		expect(run.forks.list()[0]).toMatchObject({
 			state: "failed",
 			failure: { message: "its agent's program ended before it summarised" },
@@ -875,14 +895,14 @@ describe("the pool", () => {
 		const one = delivery(answered(escalationId(3), taskId(3), "z"));
 		run.forks.offer(ORCH, one);
 		await tick();
-		run.forks.observe([
-			agentAs({ id: anAgentId("fork-1"), status: "working" }),
-		]);
-		run.forks.observe([agentAs({ id: anAgentId("fork-1"), status: "error" })]);
-		await tick();
+		for (const id of ["fork-1", "fork-2"]) {
+			run.forks.observe([agentAs({ id: anAgentId(id), status: "working" })]);
+			run.forks.observe([agentAs({ id: anAgentId(id), status: "error" })]);
+			await tick();
+		}
 		expect(run.forks.list()[0]).toMatchObject({
 			state: "failed",
-			agentId: "fork-1",
+			agentId: "fork-2",
 			failure: { message: "its agent failed" },
 		});
 		expect(run.forks.routeFailed("fork-1")).toBe(true);
@@ -921,7 +941,8 @@ describe("what the screen shows", () => {
 		now = 4_000;
 		forks.observe(started.map((id) => agentAs({ id, status: "working" })));
 		await tick();
-		const [first, , , last] = forks.list();
+		const listed = forks.list();
+		const [first, last] = [listed[0], listed.at(-1)];
 		expect(first).toMatchObject({
 			key: "fork-1",
 			agentId: "fork-1",
@@ -1002,7 +1023,9 @@ describe("forks of one conversation started together", () => {
 				.list()
 				.filter((one) => one.state === "queued")
 				.map((one) => one.held),
-		).toEqual([{ kind: "prompt_cache" }, { kind: "prompt_cache" }]);
+		).toEqual(
+			Array.from({ length: FORK_CAP - 1 }, () => ({ kind: "prompt_cache" })),
+		);
 		// At work, and its copy of the router's past read: a cache written
 		// before it started is the router's, not its own response.
 		run.forks.observe(agents(run, { cacheWrittenAt: run.clock.now - 60_000 }));
@@ -1013,15 +1036,31 @@ describe("forks of one conversation started together", () => {
 		run.clock.now += 5_000;
 		run.forks.observe(agents(run, { cacheWrittenAt: run.clock.now }));
 		await tick();
-		expect(run.started.map((one) => one.label)).toEqual([
-			"%1 [task.notice] の対応",
-			"%2 [task.notice] の対応",
-			"%3 [task.notice] の対応",
-		]);
+		expect(run.started.map((one) => one.label)).toEqual(
+			Array.from(
+				{ length: FORK_CAP },
+				(_, at) => `%${String(at + 1)} [task.notice] の対応`,
+			),
+		);
 		expect(run.forkFailures).toEqual([]);
 	});
 
-	it("start the rest when the first fails before its first response, its failure said as ever", async () => {
+	it("start the rest when the first says nothing for WARMING_MS", async () => {
+		const run = pool();
+		for (let n = 1; n <= 3; n++)
+			run.forks.offer(ORCH, delivery(needs(taskId(n))));
+		await tick();
+		run.clock.now += WARMING_MS - 1;
+		run.forks.observe(agents(run, {}));
+		await tick();
+		expect(run.started).toHaveLength(1);
+		run.clock.now += 1;
+		run.forks.observe(agents(run, {}));
+		await tick();
+		expect(run.started).toHaveLength(2);
+	});
+
+	it("start the next when the first fails before its first response: its own delivery, again", async () => {
 		const run = pool();
 		for (let n = 1; n <= FORK_CAP; n++)
 			run.forks.offer(ORCH, delivery(needs(taskId(n))));
@@ -1029,13 +1068,14 @@ describe("forks of one conversation started together", () => {
 		expect(run.started).toHaveLength(1);
 		run.forks.observe(agents(run, { status: "error" }));
 		await tick();
-		expect(run.forkFailures).toEqual(["its agent failed"]);
+		expect(run.forkFailures).toEqual([]);
+		expect(run.closed).toEqual(["fork-1"]);
 		expect(run.started.map((one) => one.label).slice(1)).toEqual([
-			"%2 [task.notice] の対応",
+			"%1 [task.notice] の対応",
 		]);
 	});
 
-	it("start the rest when the first could not start: the router has its delivery at once", async () => {
+	it("start the rest when the first could not start twice: the router has its delivery at once", async () => {
 		const run = pool({ startHeld: true });
 		for (let n = 1; n <= 2; n++)
 			run.forks.offer(ORCH, delivery(needs(taskId(n))));
@@ -1043,9 +1083,12 @@ describe("forks of one conversation started together", () => {
 		expect(run.heldStarts).toHaveLength(1);
 		run.heldStarts[0]!.reject(new Error("the launch failed"));
 		await tick();
+		expect(run.routed).toEqual([]);
+		run.heldStarts[1]!.reject(new Error("the launch failed"));
+		await tick();
 		expect(run.forkFailures).toEqual(["it could not start: the launch failed"]);
 		expect(run.routed).toHaveLength(1);
-		expect(run.heldStarts).toHaveLength(2);
+		expect(run.heldStarts).toHaveLength(3);
 	});
 
 	it("hold nothing of a fresh session's: a gate check reads no cache of the router's", async () => {
@@ -1349,7 +1392,7 @@ describe("the person's pictures in a delivery (docs/orchestrator.md, 「Pictures
 // last words — a remark or a question it ends with was read by no one.
 describe("a fork's last words, read for the master", () => {
 	const NOTE_HEAD =
-		"システム: この番の最後に書いた次の言葉は、マスターに届いていません";
+		"システム: この番の最後の次の言葉には、マスターの答えか行動を待つもの";
 
 	it("tells a fork whose words are for the master once, keeps it open for its reply, then closes it with both", async () => {
 		const read: string[] = [];

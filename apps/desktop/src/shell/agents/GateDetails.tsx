@@ -72,7 +72,7 @@ function NodeLinks({
 
 /**
  * A gate in full: its note, every condition uncut (`full`: a node's label
- * and a line cut a long `external:` or `cmd:`), who satisfies it, when,
+ * and a line cut a long `external:`), who satisfies it, when,
  * its checks, what is before it and what it holds — each a way there.
  */
 export function GateDetails({
@@ -132,20 +132,6 @@ export function GateDetails({
       {/* Who satisfies it, and for one DevHub cannot check itself, when it
           was last checked and when it will be next: said as words. */}
       <p className="orchestrator-popover-line">担当: {gate.by}</p>
-      {/* A command that ran and did not meet it: when, and why. */}
-      {gate.conditions.flatMap((one) =>
-        one.unmet === undefined
-          ? []
-          : [
-              <p
-                key={`unmet:${one.words}`}
-                className="orchestrator-popover-line"
-                data-unmet=""
-              >
-                {`${one.short} — ${dateTime(one.unmet.at)} の実行では満たされていない: ${one.unmet.words}`}
-              </p>,
-            ],
-      )}
       {gate.check === undefined ? null : (
         <p className="orchestrator-popover-line" data-check="">
           {checkWords(gate.check, now, dateTime, true)}

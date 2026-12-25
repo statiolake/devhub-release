@@ -43,7 +43,6 @@ import {
 	type ApiKeySource,
 	type KeyProbe,
 } from "../agent/apiKeySource.js";
-import { ApiAsides, apiAsidesOf } from "../agent/apiAsides.js";
 import { apiAllowance, type ApiSpend } from "../agent/apiSpend.js";
 import { ApiKeyPool } from "../agent/apiKeyPool.js";
 import {
@@ -59,8 +58,7 @@ import { extraUsageRemains, type UsageWindow } from "../../model/usage.js";
 import type { ConfiguredAgentProfile } from "../../model/configTables/agentProfiles.js";
 import type { Config } from "../../model/config.js";
 import { secretRef } from "../../model/secretRef.js";
-import type { UsedTokens } from "../../model/tokenIndex.js";
-import type { ApiUse } from "../../model/tokenReport.js";
+import type { UsedTokens } from "../../model/tokenRequest.js";
 import type { UsageLimitsWire } from "../../ipc/usageLimits.js";
 import {
 	AgentRecords,
@@ -103,8 +101,14 @@ export interface AgentBillingPorts {
 	/** This month's spend on the API, as DevHub tracks it. */
 	readonly apiSpend: Pick<
 		ApiSpend,
-		"current" | "read" | "exhausted" | "creditExhausted" | "invalidate"
+		"current" | "read" | "exhausted" | "creditExhausted"
 	>;
+	/** A side question of an Agent's was answered beside its CLI: what that used, and whether the API key paid. */
+	readonly asideUsed: (
+		agentId: AgentId,
+		used: Omit<UsedTokens, "at">,
+		api: boolean,
+	) => void;
 	/** What each CLI's plan has left, as last read. */
 	readonly usageLimits: Pick<UsageLimits, "wire" | "report">;
 	/** The readout is to be drawn again. */
@@ -133,14 +137,6 @@ export class AgentBilling {
 	readonly apiKeys: ApiKeyPool;
 	readonly #apiBilling: AgentRecords<ApiBillingRecord>;
 	readonly #accountRecords: AgentRecords<AccountRecord>;
-	readonly #asides: ApiAsides;
-	/** What DevHub's Agents used on the API: the one thing its spend is summed from. */
-	readonly apiUse: ApiUse = {
-		billed: (machine, session, at) =>
-			this.apiFallback.billedAt(machine, session, at),
-		asides: () => this.#asides.requests(),
-	};
-
 	/** The Agent's CLI again on its session, on what it is given now. */
 	readonly #restartAgent = async (
 		agentId: string,
@@ -185,17 +181,6 @@ export class AgentBilling {
 		);
 		this.#accountRecords = accountRecords.records;
 		this.#ports.notices.fileSaid(accountRecords.refused);
-		const asides = new KeptFile<readonly UsedTokens[]>(
-			join(this.#ports.stateFolder, STATE_FILES.apiAsides),
-			{
-				empty: [],
-				decode: apiAsidesOf,
-				text: JSON.stringify,
-				lost: "横の質問の API の使用量は空から数えます",
-			},
-		);
-		this.#ports.notices.fileSaid(asides.refused);
-		this.#asides = new ApiAsides(asides);
 		const periods = new KeptFile<readonly ApiPeriod[]>(
 			join(this.#ports.stateFolder, STATE_FILES.apiPeriods),
 			{
@@ -417,7 +402,13 @@ export class AgentBilling {
 				? this.claudeAccountEnv(agentId, profile)
 				: undefined;
 		if (!this.apiFallback.onApi(agentId))
-			return { env, apiKey: undefined, ended: () => Promise.resolve() };
+			return {
+				env,
+				apiKey: undefined,
+				ended: async ({ used }) => {
+					if (used !== undefined) this.#ports.asideUsed(agentId, used, false);
+				},
+			};
 		await this.#ports.apiSpend.read();
 		const allowance = this.#apiAllowance();
 		if (!allowance.allowed) {
@@ -477,9 +468,7 @@ export class AgentBilling {
 					);
 					return;
 				}
-				this.#asides.add({ ...used, at: Date.now() });
-				this.#ports.apiSpend.invalidate();
-				this.#ports.usageLimitsChanged(this.#ports.usageLimits.wire());
+				this.#ports.asideUsed(agentId, used, true);
 			},
 		};
 	}

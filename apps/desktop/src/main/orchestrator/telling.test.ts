@@ -84,7 +84,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// A member bound: the condition is gone, never asked again, and the
 		// report with it, with a line in its task's history.
 		const [trouble] = troubles();
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
@@ -171,7 +171,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				issue: ISSUE_URL,
 			});
 			if (unbound) {
-				first.service.tasks.bindTask(task.id, [WORKER], "primary");
+				first.service.tasks.bindTask(task.id, WORKER);
 				first.agents.splice(
 					first.agents.findIndex((one) => one.id === WORKER),
 					1,
@@ -423,7 +423,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("in direct talk: kept, not said, no trouble raised", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.status(WORKER, "working");
 			run.status(WORKER, "idle");
 			await tick();
@@ -479,7 +479,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.service.memberWords.runBackground(task.id, newAgent(task.id)),
 		).toThrow(/にはもう始めているもの/u);
 		// It came up and is bound: still no ask.
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		finish!("started");
 		await settle();
 		run.status(WORKER, "working");
@@ -489,7 +489,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("no_progress climbs its ladder once a rung: the member, then the leader's audit, then a rule-raised blocking trouble; a move is a new event", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		await tick();
 		run.status(WORKER, "idle");
@@ -552,7 +552,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("the ladder run out, its report carries the member's and the leader's last words, as theirs: each the end of the turn that took what it was told; a long one cut, whole at the end", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		await tick();
 		run.status(WORKER, "idle");
@@ -603,7 +603,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("the ladder run out, its report carries what each agent did after it was told, up to the raise: the member's turn, what the leader then did about it (its calls and words), and what the member did on the leader's words", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		await tick();
 		run.status(WORKER, "idle");
@@ -714,7 +714,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		});
 		const lastWords = async (kind: string, end: () => Promise<void>) => {
 			const task = run.service.tasks.newTask({ title: kind });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.status(WORKER, "working");
 			run.status(WORKER, "idle");
 			await settle();
@@ -769,7 +769,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			});
 		const run = world({ ports: { lastWords } });
 		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		await tick();
 		run.status(WORKER, "idle");
@@ -859,7 +859,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("no_progress", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await toTheMaster(run);
 			await tick();
 			expect(asks(run, task.id)).toHaveLength(1);
@@ -871,7 +871,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("over once its member is at work again: its card reads 処理中; the turn moving nothing, the event is told from its first responder, not raised at once", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await toTheMaster(run);
 			await tick();
 			const [report] = raisedOn(run, "no_progress");
@@ -893,7 +893,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("handled by 「再試行」: closed at once, nothing for the leader; the event, standing still, is told again from its first responder", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await toTheMaster(run);
 			await tick();
 			const [report] = raisedOn(run, "no_progress");
@@ -918,7 +918,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("an agent's report's 「再試行」 closes it and asks its task to try again; one report stands on a task at a time", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await toTheMaster(run);
 			await tick();
 			const [report] = raisedOn(run, "no_progress");
@@ -963,7 +963,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				},
 			});
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await toTheMaster(run);
 			await tick();
 			const [report] = raisedOn(run, "no_progress");
@@ -1007,7 +1007,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("closed quietly, a separate report's task of its own closes as when handled, with no agent turn", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "続ける" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			const report = run.service.troubles.fileTrouble({
 				taskId: task.id,
 				blocking: false,
@@ -1038,7 +1038,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("the master's words on a task its blocking report holds go by the task's own bar to its member at once; the report is over once it works on them", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await toTheMaster(run);
 			await tick();
 			const [report] = raisedOn(run, "no_progress");
@@ -1158,7 +1158,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				run.service.observe();
 			};
 			const task = run.service.tasks.newTask({ title: "止まる" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.status(WORKER, "working");
 			await tick();
 			run.status(WORKER, "idle");
@@ -1193,7 +1193,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// reads the nag back reads it idle, with its draft written.
 		const run = world({ drafts: true });
 		const task = run.service.tasks.newTask({ title: "仕上げ" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		await tick();
 		run.status(WORKER, "idle");
@@ -1246,7 +1246,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			raisedBy: FORK,
 		});
 		// Its member bound at rest, then a turn of its own over.
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		for (let i = 0; i < 3; i += 1) {
@@ -1269,7 +1269,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("nags again, not stalled, when the task moved since the nag", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "進む" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "idle");
 		await tick();
 		expect(nags(run)).toHaveLength(1);
@@ -1288,7 +1288,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const dir = makeTempDir("nag-");
 		const first = world({ store: TaskStore.load(dir).store });
 		const task = first.service.tasks.newTask({ title: "止まる" });
-		first.service.tasks.bindTask(task.id, [WORKER], "primary");
+		first.service.tasks.bindTask(task.id, WORKER);
 		first.status(WORKER, "working");
 		first.status(WORKER, "idle");
 		await settle();
@@ -1324,7 +1324,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				Promise.resolve(Object.fromEntries(names.map((name) => [name, head]))),
 		});
 		const task = run.service.tasks.newTask({ title: "コミットする" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		await settle();
@@ -1352,7 +1352,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		const branchHeads = () => Promise.resolve({ HEAD: "a".repeat(40) });
 		const run = world({ branchHeads });
 		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		await settle();
@@ -1377,7 +1377,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("a member whose turn on the notice was cut is not said to have ignored it", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "切れる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		await settle();

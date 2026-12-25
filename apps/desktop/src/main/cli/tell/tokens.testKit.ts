@@ -7,7 +7,7 @@
 import { sessionId } from "../../../model/ids.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TokenIndex } from "../../../model/tokenIndex.js";
+import { UsageStore } from "../../tokenUsage/usageStore.js";
 import { buildTokenReport, resolveRange } from "../../../model/tokenReport.js";
 import { claudeUsage, codexUsage } from "../../../model/tokenTranscripts.js";
 import type { TokenReportWire } from "../../../ipc/tokenUsage.js";
@@ -28,44 +28,43 @@ const fixture = (name: string) => {
 export function fixtureReport(
 	by: "agent" | "model" = "agent",
 ): TokenReportWire {
-	const index = new TokenIndex();
+	const store = UsageStore.in();
 	const claude = claudeUsage(fixture("claude-session.jsonl"), {});
-	index.ingest(
+	store.read(
 		{
 			machine: THIS_MACHINE,
 			cli: "claude",
 			path: "/c/projects/-work-app/s.jsonl",
 			session: sessionId("s"),
 		},
-		{ start: 0, consumed: 1, size: 1, mtimeMs: NOW, ...claude },
-		NOW,
+		{ readTo: 1, mtimeMs: NOW, ...claude },
+		() => false,
 	);
 	const sub = claudeUsage(fixture("claude-subagent.jsonl"), {});
-	index.ingest(
+	store.read(
 		{
 			machine: THIS_MACHINE,
 			cli: "claude",
 			path: "/c/projects/-work-app/s/subagents/agent-abc123.jsonl",
 			session: sessionId("s"),
 			subagent: "abc123",
-			subagentLabel: "Survey the parser",
 		},
-		{ start: 0, consumed: 1, size: 1, mtimeMs: NOW, ...sub },
-		NOW,
+		{ readTo: 1, mtimeMs: NOW, label: "Survey the parser", ...sub },
+		() => false,
 	);
 	const codex = codexUsage(fixture("codex-rollout.jsonl"), {});
-	index.ingest(
+	store.read(
 		{
 			machine: machineOfHost("box"),
 			cli: "codex",
 			path: "/x/rollout.jsonl",
 			session: sessionId("t"),
 		},
-		{ start: 0, consumed: 1, size: 1, mtimeMs: NOW, ...codex },
-		NOW,
+		{ readTo: 1, mtimeMs: NOW, ...codex },
+		() => false,
 	);
 	return buildTokenReport({
-		records: index.records(),
+		records: store.requests(0, NOW),
 		ownerOf: (_machine, cli) =>
 			cli === "claude"
 				? {

@@ -1,10 +1,9 @@
 /**
- * Who used how many tokens: the token index's requests, added up by Agent,
+ * Who used how many tokens: the requests kept, added up by Agent,
  * task, Workspace, role or model, over a time range.
  *
- * **Who a request is.** A request belongs to the transcript file that said it
- * first, a file to a CLI session (a subagent's file to the session that
- * started it), and a session to whoever ran it (`SessionOwner`): an Agent of
+ * **Who a request is.** A request belongs to the CLI session that said it
+ * first (a subagent's to the session that started it), and a session to whoever ran it (`SessionOwner`): an Agent of
  * DevHub's, by what DevHub has known of it — the session an Agent runs now,
  * the sessions a task's binding recorded, the sessions DevHub wrote metadata
  * for. A session none of those name was run outside DevHub (or before it kept
@@ -39,11 +38,7 @@ import type {
   TokenTotalsWire,
 } from "../ipc/tokenUsage.js";
 import type { TokenGrouping } from "./tokenGroupings.js";
-import {
-  type IndexedRecord,
-  type UsedTokens,
-  TOKEN_RETENTION_MS,
-} from "./tokenIndex.js";
+import type { UsageRecord, UsedTokens } from "./tokenRequest.js";
 import {
   allTokens,
   canonicalModel,
@@ -110,7 +105,7 @@ export interface TokenWorkspace
 }
 
 export interface TokenReportInput {
-  readonly records: Iterable<IndexedRecord>;
+  readonly records: Iterable<UsageRecord>;
   readonly ownerOf: (
     machine: MachineId,
     cli: string,
@@ -220,16 +215,12 @@ export function resolveRange(
       };
     case "custom": {
       const to = Math.min(custom?.to ?? now, now);
-      const earliest = now - TOKEN_RETENTION_MS;
-      const from = Math.max(custom?.from ?? to - DAY_MS, earliest);
+      const from = custom?.from ?? to - DAY_MS;
       return {
         kind,
         from: Math.min(from, to),
         to,
-        source:
-          (custom?.from ?? from) < earliest
-            ? { word: "askedKept", of: [String(TOKEN_RETENTION_MS / DAY_MS)] }
-            : { word: "asked" },
+        source: { word: "asked" },
       };
     }
   }
@@ -433,30 +424,29 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
 
   for (const record of input.records) {
     if (record.at < range.from || record.at > range.to) continue;
-    const { file } = record;
     const one = weigh(record);
     add(all, one);
-    const owner = input.ownerOf(file.machine, file.cli, file.session);
-    const cwd = file.state.cwd;
-    const machine = sshHostOf(file.machine);
+    const owner = input.ownerOf(record.machine, record.cli, record.session);
+    const { cwd } = record;
+    const machine = sshHostOf(record.machine);
     const placed =
       owner?.workspaceId === undefined
-        ? workspaceAt(input.workspaces, file.machine, cwd)
+        ? workspaceAt(input.workspaces, record.machine, cwd)
         : undefined;
     const agentHead: GroupHead =
       owner === undefined
         ? {
-            id: `outside:${file.machine}:${cwd ?? file.session}`,
+            id: `outside:${record.machine}:${cwd ?? record.session}`,
             kind: "agent",
             label:
               cwd === undefined
-                ? { word: "session", of: [file.session.slice(0, 8)] }
+                ? { word: "session", of: [record.session.slice(0, 8)] }
                 : baseName(cwd),
             detail: [
               { word: "outside" },
               machine === undefined
-                ? file.cli
-                : { word: "cliOn", of: [file.cli, machine] },
+                ? record.cli
+                : { word: "cliOn", of: [record.cli, machine] },
               ...(cwd === undefined ? [] : [cwd]),
             ],
             role: "outside",
@@ -464,7 +454,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
         : {
             id:
               owner.agentId === undefined
-                ? `named:${file.machine}:${owner.name}`
+                ? `named:${record.machine}:${owner.name}`
                 : `agent:${owner.agentId}`,
             kind: "agent",
             label: owner.name,
@@ -521,7 +511,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
             ];
           return [
             {
-              id: `folder:${file.machine}:${cwd ?? "?"}`,
+              id: `folder:${record.machine}:${cwd ?? "?"}`,
               kind: "workspace",
               label:
                 cwd === undefined ? { word: "unknownFolder" } : baseName(cwd),
@@ -538,7 +528,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
           const matched = input.tasks.filter((task) =>
             task.agents.some(
               (entry) =>
-                (entry.sessions.includes(file.session) ||
+                (entry.sessions.includes(record.session) ||
                   (owner?.agentId !== undefined &&
                     entry.agentId === owner.agentId)) &&
                 record.at >= entry.boundAt &&
@@ -564,7 +554,7 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
     })();
     for (const head of heads) {
       const row = group(groups, head);
-      put(row, one, file.machine);
+      put(row, one, record.machine);
       // Agents break their usage out by conversation; every other row
       // by the Agents in it.
       const subagent = record.subagent;
@@ -579,16 +569,14 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
             : {
                 id: `${head.id}/sub:${subagent}`,
                 kind: "subagent",
-                label: (file.subagent === subagent
-                  ? file.subagentLabel
-                  : undefined) ?? {
+                label: record.subagentLabel ?? {
                   word: "subagentNamed",
                   of: [subagent.slice(0, 8)],
                 },
                 detail: [{ word: "subagent" }],
               }
           : { ...agentHead, id: `${head.id}/${agentHead.id}` };
-      put(group(row.children, child), one, file.machine);
+      put(group(row.children, child), one, record.machine);
     }
   }
 
@@ -635,7 +623,6 @@ export function buildTokenReport(input: TokenReportInput): TokenReportWire {
       })),
     },
     sources: input.sources ?? [],
-    retentionMs: TOKEN_RETENTION_MS,
   };
 }
 
@@ -648,63 +635,16 @@ export function heaviestFirst(rows: readonly TokenRowWire[]): TokenRowWire[] {
   );
 }
 
-/**
- * Whether a request of `session` on `machine` at `at` was API-billed: the
- * periods an Agent ran on API, each with the session it ran
- * (`main/agent/claudeBilling.ts`).
- */
-export type ApiBilled = (
-  machine: MachineId,
-  session: SessionId,
-  at: number,
-) => boolean;
-
-/** What DevHub's own Agents used on API billing. */
-export interface ApiUse {
-  /** Which requests of the transcripts. */
-  readonly billed: ApiBilled;
-  /** The side questions', which are in no transcript (`main/agent/apiAsides.ts`). */
-  readonly asides: () => Iterable<UsedTokens>;
-}
-
-interface ApiBilledAsk {
-  readonly records: Iterable<IndexedRecord>;
-  readonly use: ApiUse;
-  readonly from: number;
-  readonly to: number;
-}
-
-/**
- * The requests DevHub's own Agents ran on API billing between `from` and
- * `to`: each Claude request whose session `billed` says was on API at its
- * time (`[claude] api_switch`), and each side question answered on it. One
- * that several sessions' files hold (one gone on with, a fork) was asked by
- * one of them: it counts once, whichever that was. The session is the period's own record, so a
- * request counts whether or not its Agent is still open or was ever seen by
- * a report.
- */
-function* apiBilledRecords(ask: ApiBilledAsk): Generator<UsedTokens> {
-  const within = ({ at }: UsedTokens) => at >= ask.from && at <= ask.to;
-  for (const record of ask.records) {
-    if (!within(record) || record.file.cli !== "claude") continue;
-    if (
-      [record.file, ...(record.copies ?? [])].some(({ machine, session }) =>
-        ask.use.billed(machine, session, record.at),
-      )
-    )
-      yield record;
-  }
-  for (const aside of ask.use.asides()) if (within(aside)) yield aside;
-}
-
-/** Those requests added up. */
-export function apiBilledTotals(ask: ApiBilledAsk): TokenTotalsWire {
+/** Requests added up. */
+export function apiBilledTotals(
+  records: Iterable<UsedTokens>,
+): TokenTotalsWire {
   const all = tally();
-  for (const record of apiBilledRecords(ask)) add(all, weigh(record));
+  for (const record of records) add(all, weigh(record));
   return totalsOf(all);
 }
 
-/** What those requests cost, in US dollars. */
+/** What the requests DevHub's API key paid for cost, in US dollars. */
 export interface BilledCost {
   /** The priced ones'. */
   readonly cost: number;
@@ -726,10 +666,10 @@ export type SpendUnread =
   | { readonly kind: "reading" }
   | { readonly kind: "failed"; readonly why: string };
 
-export function apiBilledCost(ask: ApiBilledAsk): BilledCost {
+export function apiBilledCost(records: Iterable<UsedTokens>): BilledCost {
   const all = tally();
   let countedCost = 0;
-  for (const record of apiBilledRecords(ask)) {
+  for (const record of records) {
     add(all, weigh(record));
     const { model, counts } = record;
     countedCost += costOf(

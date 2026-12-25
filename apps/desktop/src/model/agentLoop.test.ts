@@ -90,7 +90,7 @@ describe("what is refused", () => {
     const why = (over: Partial<SetRequest>) =>
       loopRefused(set(over), undefined, PERSON, CAPS);
     expect(why({})).toBeUndefined();
-    expect(why({ every: 30_000 })).toContain("1 分");
+    expect(why({ every: 20_000 })).toContain("30 秒");
     expect(why({ every: 8 * 24 * 60 * MINUTE })).toContain(
       "「繰り返しの日数の上限」",
     );
@@ -126,7 +126,7 @@ describe("what is refused", () => {
     expect(next(20 * MINUTE, loop())).toContain("10 分");
     expect(next(20 * MINUTE, loop({ paced: "agent" }))).toBeUndefined();
     expect(next(61 * MINUTE, loop({ paced: "agent" }))).toContain("1h");
-    expect(next(1000, loop({ paced: "agent" }))).toContain("1m");
+    expect(next(1000, loop({ paced: "agent" }))).toContain("30s");
   });
 });
 

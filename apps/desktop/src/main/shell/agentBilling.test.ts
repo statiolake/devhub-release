@@ -548,13 +548,14 @@ describe("a side question of an Agent", () => {
 	});
 
 	it("is the CLI's on the account the Agent is on, though that is out", async () => {
+		const asideUsed = vi.fn();
 		const { billing, said } = billingIn(
 			dir,
 			{
 				claude: { accounts: ["a", "b"] },
 				profiles: [claudeProfile("a", "~/.claude-a"), claudeProfile("b")],
 			},
-			here(),
+			{ ...here(), asideUsed },
 		);
 		billing.claudeAccounts.reading("a", [full()]);
 		const beside = await billing.claudeBeside(AGENT, "a", THIS_MACHINE);
@@ -563,33 +564,28 @@ describe("a side question of an Agent", () => {
 		});
 		expect(beside.apiKey).toBeUndefined();
 		await beside.ended({ used, creditRefused: false });
-		expect([...billing.apiUse.asides()]).toEqual([]);
+		expect(asideUsed.mock.calls).toEqual([[AGENT, used, false]]);
 		expect(billing.claudeAccount(AGENT, "a")).toBe("a");
 		expect(said).toEqual([]);
 	});
 
 	it("is given a key of its own on the API, and counts what it used", async () => {
-		const { billing, did } = onApi();
+		const asideUsed = vi.fn();
+		const { billing } = onApi({}, { asideUsed });
 		const before = kept();
 		const beside = await billing.claudeBeside(AGENT, "claude", THIS_MACHINE);
 		expect(placed.mock.calls[0]?.[1]).toBe(`${AGENT}-aside.ANTHROPIC_API_KEY`);
 		expect(beside.apiKey).toEqual({ keyFile: join(dir, "key") });
 		await beside.ended({ used, creditRefused: false });
-		expect([...billing.apiUse.asides()]).toEqual([
-			{ ...used, at: expect.any(Number) },
-		]);
-		expect(did).toEqual(["spend", "readout"]);
+		expect(asideUsed.mock.calls).toEqual([[AGENT, used, true]]);
 		expect(kept()).toEqual(before);
-		// Kept across a restart of DevHub.
-		const again = billingIn(dir, { claude: KEYED }, here()).billing;
-		expect([...again.apiUse.asides()]).toHaveLength(1);
 	});
 
 	it("counts nothing that says nothing, and takes its key's file away however it ended", async () => {
-		const { billing, ran } = onApi();
+		const { billing, ran, did } = onApi();
 		const beside = await billing.claudeBeside(AGENT, "claude", THIS_MACHINE);
 		await beside.ended({ used: undefined, creditRefused: false });
-		expect([...billing.apiUse.asides()]).toEqual([]);
+		expect(did).toEqual([]);
 		expect(ran).toEqual([["rm", "-f", "--", join(dir, "key")]]);
 	});
 
@@ -632,7 +628,6 @@ describe("a side question of an Agent", () => {
 					read: async () => undefined,
 					exhausted: false,
 					creditExhausted: () => undefined,
-					invalidate: () => undefined,
 				},
 			},
 		);
@@ -689,7 +684,6 @@ describe("what is kept", () => {
 		const files = [
 			"claude-backend.json",
 			"claude-accounts.json",
-			"api-asides.json",
 			"api-periods.json",
 		];
 		for (const file of files) writeFileSync(join(dir, file), "not JSON");

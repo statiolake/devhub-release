@@ -81,6 +81,15 @@ export const CONTACT_RULE =
  */
 export const RAISE_NEW = `escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (${raiseFlags()}。${raiseConstraints()})。前の本文の画像は、escalation show <id> --body に出るパスのまま本文に置けます`;
 
+/**
+ * How an escalation the screener sent back goes up again, its raiser's reply
+ * with it: the words as they were where the reason does not hold, or new ones.
+ * Said by the notice of the return (`sent_back`) and by every refusal.
+ */
+export function sentBackWays(id: string): string {
+  return `理由が当たらないなら (例: マスターに必ず確認するよう指示されている)、文面はそのままで escalation reraise ${id} --reply "<なぜマスターが要るか>" と返事を付けて上げ直します。スクリーナーは返事を読んで考え直します。理由が当たるなら書き直し、--returned ${id} --reply "<何を直したか>" も付けて、${RAISE_NEW}。返事はスクリーナーだけが読み、マスターには見えません: 判断に要ることは本文に書きます。`;
+}
+
 /** The flags `escalation new` carries over from nothing, as `RAISE_NEW` lists them. */
 function raiseFlags(): string {
   const kindFlags = ASKED_KINDS.flatMap((kind) => ASKED_KIND_FLAG[kind] ?? []);
@@ -353,7 +362,7 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
       ja: `自己完結していない (対象が特定できないものを含む)、エスカレーションに値しない、または工程の承認を工程なしで求めている (基準 4)。マスターにしか決められない内容を含んでいても、こちらが先。理由には何が足りないか、なぜ値しないかを書く。${SEND_BACK_ASKS.ja} (前の文面に書き足した形なら、1 つの問いとして書き直し escalation new で新しく上げるよう書く。工程の承認なら escalation new --task <タスク> --step <工程> … で上げ直すよう書く)`,
       en: `not self-contained (its subject not identifiable among them), not worth escalating, or a step's approval asked without the step (named in its reason, raised again with \`escalation new … --step S\`, which \`reraise\` cannot add) — first, even when it also asks what only the master can decide (\`SCREENER_ORDER\`); ${SEND_BACK_ASKS.en}`,
     },
-    then: "withdrawn; its reason goes to the raiser (a member's `instruction`, the leader's `report_withdrawn`), which writes it again whole as a new escalation (`escalation new`: the earlier information and what is asked now in one ask, never the old text with something appended; `escalation reraise` raises one again only as it was) or goes on by itself",
+    then: "withdrawn; its reason goes to the raiser (a member's `instruction`, the leader's `report_withdrawn`), which writes it again whole as a new escalation (`escalation new`: the earlier information and what is asked now in one ask, never the old text with something appended; or, where the reason does not hold, `escalation reraise` as it was), its reply to the reason with it (`--reply`), or goes on by itself",
   },
   master: {
     verdict: "master",

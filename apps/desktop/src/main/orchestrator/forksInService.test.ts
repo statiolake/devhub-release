@@ -447,7 +447,7 @@ describe("the service with forks", () => {
 			presentation: "gui",
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = raiseShown(run.service, {
 			origin: "leader",
 			kind: "question",
@@ -462,9 +462,7 @@ describe("the service with forks", () => {
 		expect(run.service.leaderTurns.isFork(anAgentId("fork-1"))).toBe(true);
 		const other = run.service.tasks.newTask({ title: "別件" });
 		for (const leader of [ORCH, anAgentId("fork-1")]) {
-			expect(() =>
-				run.service.tasks.bindTask(other.id, [leader], "primary"),
-			).toThrow(
+			expect(() => run.service.tasks.bindTask(other.id, leader)).toThrow(
 				/はリーダー \(リーダーかその fork\) で、タスクのエージェントにはなりません/u,
 			);
 			expect(run.store.task(other.id)?.agents).toEqual([]);
@@ -484,7 +482,7 @@ describe("the service with forks", () => {
 			presentation: "gui",
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = raiseShown(run.service, {
 			origin: "leader",
 			kind: "question",
@@ -502,7 +500,11 @@ describe("the service with forks", () => {
 		expect(run.started).toHaveLength(1);
 		const fork = run.agents.findIndex((one) => one.id === "fork-1");
 		// The fork works on it for half an hour: no stall, however long.
-		run.agents[fork] = { ...run.agents[fork]!, status: "working" };
+		run.agents[fork] = {
+			...run.agents[fork]!,
+			status: "working",
+			sending: false,
+		};
 		run.service.observe();
 		run.clock.now += 30 * 60_000;
 		run.service.observe();
@@ -535,7 +537,7 @@ describe("the service with forks", () => {
 			presentation: "gui",
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		// The nag at its bind taken: shown while the member is stopped and
 		// nothing is on its way to it (none is shown while it runs).

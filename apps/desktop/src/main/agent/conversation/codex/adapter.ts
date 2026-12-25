@@ -64,6 +64,7 @@
  * DevHub's bug, not Codex's, and the caller's root reports it.
  */
 
+import { emptyCounts } from "../../../../model/tokenTranscripts.js";
 import { ASIDE_NOTHING_YET } from "../aside.js";
 import type { JsonValue } from "../../../../model/jsonValue.js";
 import { AsideThreads } from "./asideThreads.js";
@@ -136,6 +137,7 @@ import {
 	threadRevertResponse,
 	threadStarted,
 	tokenUsage,
+	type CodexTokenUsage,
 	turnNotification,
 	userInputRequest,
 	warning,
@@ -697,6 +699,33 @@ export class CodexAdapter implements ProtocolAdapter {
 	// Call plumbing.
 
 	/**
+	 * A request of the main thread, or of a side question's, was answered:
+	 * keyed as the thread's rollout has it (`codexUsage`). Codex says no time,
+	 * so one read back is left to the rollout; so is a child thread's, whose
+	 * model Codex does not say here.
+	 */
+	private requestUsed({ threadId, total, last }: CodexTokenUsage): void {
+		const { model } = this.writer.current.session;
+		const { lineAt } = this.writer;
+		if (this.mainThread === undefined || lineAt === undefined) return;
+		const counts = {
+			input: Math.max(0, last.inputTokens - last.cachedInputTokens),
+			output: last.outputTokens,
+			cacheRead: last.cachedInputTokens,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+		};
+		if (emptyCounts(counts)) return;
+		this.writer.used({
+			key: `${threadId}:${String(total.totalTokens)}`,
+			at: lineAt,
+			model: model.current ?? "codex",
+			session: this.mainThread,
+			counts,
+		});
+	}
+
+	/**
 	 * The MCP servers as they stand (`TranscriptWriterOptions.mcp`).
 	 * A reload DevHub asked for and Codex has not answered is working on
 	 * every server, since it reconnects them all.
@@ -917,7 +946,11 @@ export class CodexAdapter implements ProtocolAdapter {
 				);
 			}
 			case "notification": {
-				if (this.asides.notified(message.method, message.params)) return;
+				if (this.asides.notified(message.method, message.params)) {
+					if (message.method === "thread/tokenUsage/updated")
+						this.requestUsed(tokenUsage(this.reader, message.params));
+					return;
+				}
 				const route = Object.hasOwn(this.notifications, message.method)
 					? this.notifications[message.method as NotificationMethod]
 					: undefined;
@@ -1966,6 +1999,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		"thread/tokenUsage/updated": (params) => {
 			const usage = tokenUsage(this.reader, params);
 			if (usage.threadId !== this.mainThread) return;
+			this.requestUsed(usage);
 			this.writer.usage({
 				inputTokens: usage.total.inputTokens,
 				outputTokens: usage.total.outputTokens,

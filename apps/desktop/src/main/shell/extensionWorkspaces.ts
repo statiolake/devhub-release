@@ -99,23 +99,23 @@ export class ExtensionWorkspaces {
 		const id = model.agentBeside(parseWorkspaceId(workspaceId));
 		const agent = id === undefined ? undefined : model.agent(id);
 		if (agent === undefined) return undefined;
-		// A task's agent: what is sent to it goes to the task's primary
-		// (`sendToAgent`), so the page names the primary — its open agent
+		// A task's agent: what is sent to it goes to the task's member
+		// (`sendToAgent`), so the page names the member — its open agent
 		// when it runs here, else its name on this agent's handle.
 		const recipient = this.#ports.memberWords().extensionRecipient(agent.id);
 		if (recipient === undefined) return { id: agent.id, name: agent.name };
-		const primary =
+		const member =
 			recipient.id === undefined
 				? undefined
 				: model.agent(parseAgentId(recipient.id));
 		if (
-			primary !== undefined &&
-			model.workspaceForAgent(primary.id)?.id === parseWorkspaceId(workspaceId)
+			member !== undefined &&
+			model.workspaceForAgent(member.id)?.id === parseWorkspaceId(workspaceId)
 		)
-			return { id: primary.id, name: primary.name };
+			return { id: member.id, name: member.name };
 		return {
 			id: agent.id,
-			name: recipient.name ?? "リーダー（主担当なし）",
+			name: recipient.name ?? "リーダー（担当なし）",
 		};
 	}
 

@@ -4,12 +4,19 @@
 /* --------------------------------------------------- Back to the end */
 
 /* Shown whenever the transcript is not following the end, whatever moved it
-   (the person, a find match, a Clip closing). A row of its own under the
-   transcript, centred: the transcript is that much shorter while it shows, so
-   it lies over no line. A chip (`mac-button`, small) that pops in. */
+   (the person, a find match, a Clip closing). It floats over the transcript's
+   foot, centred, so the transcript keeps its height as it comes and goes. A
+   small `mac-button`, whose fill is thin, on a float's own ground. */
 .conversation-latest {
-  align-self: center;
-  margin: var(--space-1) 0;
+  position: absolute;
+  inset-inline: 0;
+  bottom: var(--space-3);
+  z-index: var(--z-raised);
+  width: fit-content;
+  margin-inline: auto;
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  box-shadow: var(--elevation-float);
   transform-origin: 50% 100%;
   animation: conversation-pop-in var(--motion-slower) var(--ease-pop);
 }

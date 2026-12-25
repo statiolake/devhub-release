@@ -29,11 +29,7 @@ describe("escalations", () => {
 			issue: "https://github.com/acme/app/issues/1",
 		});
 		const task = ports.store.syncPulls(fresh.id, [PR], fresh.updatedAt);
-		ports.service.tasks.bindTask(
-			task.id,
-			[anAgentId("aaaa1111-0000")],
-			"primary",
-		);
+		ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
 		// What it mutes stands on the task: its pull request's CI failing.
 		ports.store.setRows(
 			() => false,

@@ -264,7 +264,7 @@ describe("the invariant", () => {
 			needsAction: "agent_untasked",
 		});
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		// Bound and idle: the loop nagged it (a member's run on its way).
 		expect(run.service.board.wire().agentStates[WORKER]).toEqual({
@@ -479,7 +479,7 @@ describe("quiescence: nothing is told while anyone works on the task (docs/orche
 			cards("failing");
 		};
 		cards("passing");
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "idle");
 		// The main leader's first turn (its init) over.
 		run.routerDone();

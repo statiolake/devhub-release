@@ -1,11 +1,7 @@
 import { CREDIT_RECHECK_MS } from "../../model/tokenPrices.js";
-import { describe, expect, it } from "vitest";
-import type { IndexedRecord } from "../../model/tokenIndex.js";
-import {
-	apiBilledCost,
-	apiBilledTotals,
-	type SpendUnread,
-} from "../../model/tokenReport.js";
+import { describe, expect, it, vi } from "vitest";
+import type { UsedTokens } from "../../model/tokenRequest.js";
+import { apiBilledCost, type SpendUnread } from "../../model/tokenReport.js";
 import {
 	ApiSpend,
 	SPEND_KEPT_MS,
@@ -13,7 +9,6 @@ import {
 	apiAllowance,
 } from "./apiSpend.js";
 import { billingChoice } from "./claudeBilling.js";
-import { THIS_MACHINE } from "../../model/machineId.js";
 
 const NOW = Date.UTC(2026, 10, 21, 12);
 const MONTH = Date.UTC(2026, 10, 1);
@@ -30,6 +25,8 @@ function tracked(
 ) {
 	const asked: [number, number][] = [];
 	const clock = { now: NOW };
+	/** What a reading brings, and how often the sum was said to have moved. */
+	const reading = { refresh: async () => undefined as void, moved: 0 };
 	const spend = new ApiSpend({
 		limit: () => limit,
 		spend: (from, now) => {
@@ -41,12 +38,16 @@ function tracked(
 				...(usd.unread === undefined ? {} : { unread: usd.unread }),
 			};
 		},
+		refresh: () => reading.refresh(),
+		moved: () => {
+			reading.moved += 1;
+		},
 		read: async () => {
 			usd.unread = undefined;
 		},
 		now: () => clock.now,
 	});
-	return { spend, asked, clock };
+	return { spend, asked, clock, reading };
 }
 
 describe("DevHub's tracked API spend", () => {
@@ -67,62 +68,44 @@ describe("DevHub's tracked API spend", () => {
 		expect(spend.current().spendUsd).toBe(5);
 	});
 
-	it("sums only the requests of Agents on API (the periods)", () => {
-		const record = (session: string, at: number): IndexedRecord => ({
-			key: `${session}:${String(at)}`,
-			at,
-			model: "claude-opus-5",
-			counts: {
-				input: 1_000_000,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite5m: 0,
-				cacheWrite1h: 0,
-			},
-			file: {
-				machine: THIS_MACHINE,
-				cli: "claude",
-				path: `/s/${session}`,
-				session,
-			} as never,
-		});
-		const aside = (at: number) => {
-			const { model, counts } = record("a side question", at);
-			return { at, model, counts };
+	it("is summed again once the transcripts are read on, and says so when it moved", async () => {
+		const usd = { value: 4 };
+		const { spend, clock, reading } = tracked(usd);
+		reading.refresh = async () => {
+			usd.value = 5;
 		};
-		const periods = [
-			{ session: { machine: THIS_MACHINE, id: "s1" }, from: MONTH, to: NOW },
-		];
-		const totals = apiBilledTotals({
-			records: [
-				record("s1", NOW - 1000), // s1 on API: counted
-				record("s2", NOW - 1000), // s2 on the subscription: not
-				record("s1", MONTH - 1000), // last month: not
-			],
-			use: {
-				billed: (machine, session, at) =>
-					periods.some(
-						(one) =>
-							one.session.machine === machine &&
-							one.session.id === session &&
-							one.from <= at &&
-							at <= one.to,
-					),
-				asides: () => [
-					aside(NOW - 1000), // answered on API: counted
-					aside(MONTH - 1000), // last month: not
-				],
-			},
-			from: MONTH,
-			to: NOW,
+		expect(spend.current().spendUsd).toBe(4);
+		await vi.waitFor(() => {
+			expect(reading.moved).toBe(1);
 		});
-		expect(totals.requests).toBe(2);
-		expect(totals.cost).toBeCloseTo(10);
+		expect(spend.current().spendUsd).toBe(5);
+		// A reading that brought nothing new redraws nothing.
+		clock.now += SPEND_KEPT_MS;
+		spend.current();
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(reading.moved).toBe(1);
+	});
+
+	it("is summed again at a request the API key paid for, with no reading of the transcripts", async () => {
+		const usd = { value: 4 };
+		const { spend, reading } = tracked(usd);
+		let readings = 0;
+		reading.refresh = async () => {
+			readings += 1;
+		};
+		// Nobody asked for the spend yet: there is none to sum again.
+		spend.used();
+		expect(reading.moved).toBe(0);
+		spend.current();
+		usd.value = 5;
+		spend.used();
+		expect(reading.moved).toBe(1);
+		expect(spend.current().spendUsd).toBe(5);
+		expect(readings).toBe(1);
 	});
 
 	it("keeps a request with no price out of the cost, and counts it at the dearest", () => {
-		const record = (model: string): IndexedRecord => ({
-			key: model,
+		const record = (model: string): UsedTokens => ({
 			at: NOW - 1000,
 			model,
 			counts: {
@@ -132,23 +115,12 @@ describe("DevHub's tracked API spend", () => {
 				cacheWrite5m: 1_000_000,
 				cacheWrite1h: 1_000_000,
 			},
-			file: {
-				machine: THIS_MACHINE,
-				cli: "claude",
-				path: "/s/s1",
-				session: "s1",
-			} as never,
 		});
-		const billed = apiBilledCost({
-			records: [
-				record("claude-opus-5-6"),
-				record("claude-opus-5-99"),
-				record("unknown"),
-			],
-			use: { billed: () => true, asides: () => [] },
-			from: MONTH,
-			to: NOW,
-		});
+		const billed = apiBilledCost([
+			record("claude-opus-5-6"),
+			record("claude-opus-5-99"),
+			record("unknown"),
+		]);
 		const priced = 4 + 20 + 0.2 + 5 + 8;
 		expect(billed.cost).toBeCloseTo(priced);
 		expect(billed.countedCost).toBeCloseTo(

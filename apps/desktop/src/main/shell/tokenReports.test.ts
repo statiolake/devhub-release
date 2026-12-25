@@ -70,8 +70,12 @@ function world(config: Config = defaultConfig()) {
 		resetsAt: RESET,
 	});
 	const billedAt = vi.fn(() => true);
+	const billedTo = vi.fn((id: string) => id === OWN);
+	const heard = vi.fn();
+	const used = vi.fn();
 	const reports = new TokenReports({
 		userDataPath: "/scratch-test/devhub",
+		stateFolder: () => "/scratch-test/devhub/devhub",
 		notices: { fileSaid: () => undefined },
 		config: () => config,
 		model: () => model,
@@ -80,11 +84,12 @@ function world(config: Config = defaultConfig()) {
 				orchestratorAgentId: ORCHESTRATOR,
 			},
 			tasks: { tasks: () => TASKS },
-			billing: { apiUse: { billed: billedAt, asides: () => [] } },
+			billing: { apiFallback: { billedAt, billedTo } },
+			tokenUsage: { heard },
 		}),
 		usage: {
 			limits,
-			spend: { current: () => ({ spendUsd: 3 }) },
+			spend: { current: () => ({ spendUsd: 3 }), used },
 		} as unknown as TokenReportsPorts["usage"],
 		sessionNow: async (id) => (id === OWN ? sessionId("live-1") : undefined),
 		recordOf: (_cli, session) =>
@@ -95,7 +100,7 @@ function world(config: Config = defaultConfig()) {
 				: undefined,
 	});
 	reports.start();
-	return { ports: started.at(-1)!, model, billedAt };
+	return { ports: started.at(-1)!, model, billedAt, heard, used, reports };
 }
 
 beforeEach(() => {
@@ -173,9 +178,58 @@ describe("a token report", () => {
 		});
 		const context = ports.context();
 		expect(context.api?.credit).toEqual({ spendUsd: 3 });
-		expect(context.api?.use.billed(THIS_MACHINE, sessionId("live-1"), 5)).toBe(
-			true,
-		);
+		expect(ports.billed(THIS_MACHINE, sessionId("live-1"), 5)).toBe(true);
 		expect(billedAt).toHaveBeenCalledWith("local", "live-1", 5);
+	});
+
+	it("keeps what an Agent's CLI was answered as that Agent's, with whether the API key paid", async () => {
+		const { reports, heard, used, model } = world();
+		const counts = {
+			input: 1,
+			output: 2,
+			cacheRead: 0,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+		};
+		const request = {
+			key: "msg_1",
+			at: 5,
+			model: "claude-opus-5-6",
+			session: sessionId("live-1"),
+			counts,
+		};
+		reports.heard(ORCHESTRATOR, [request]);
+		expect(heard).toHaveBeenLastCalledWith([
+			expect.objectContaining({ cli: "claude", request, api: false }),
+		]);
+		expect(used).not.toHaveBeenCalled();
+		reports.heard(OWN, [request]);
+		expect(heard).toHaveBeenLastCalledWith([
+			expect.objectContaining({
+				request,
+				api: true,
+				owner: expect.objectContaining({
+					agentId: OWN,
+					workspaceId: model.scratchWorkspaceId,
+				}),
+			}),
+		]);
+		expect(used).toHaveBeenCalledTimes(1);
+		// One of no CLI that is counted, and one that is closed.
+		heard.mockClear();
+		reports.heard(SHELL, [request]);
+		reports.heard(agentId(GONE), [request]);
+		expect(heard).not.toHaveBeenCalled();
+		// A side question is on the session its Agent runs.
+		await reports.asideUsed(OWN, { model: "claude-opus-5-6", counts }, true);
+		expect(heard).toHaveBeenLastCalledWith([
+			expect.objectContaining({
+				api: true,
+				request: expect.objectContaining({
+					key: expect.stringMatching(/^aside:/u),
+					session: "live-1",
+				}),
+			}),
+		]);
 	});
 });

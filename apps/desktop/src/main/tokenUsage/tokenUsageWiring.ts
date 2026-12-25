@@ -9,8 +9,9 @@
  * - **Who**: each reading first writes down the session every Agent runs now
  *   (asked of its CLI no more often than `SESSION_EVERY_MS` per Agent), so
  *   the tokens are its after it is gone.
- * - **The index**: `token-usage.json` in DevHub's user data folder, written
- *   off main's thread (`storage/coalescedFile.ts`).
+ * - **The requests**: `token-usage.db` in DevHub's user data folder
+ *   (`usageStore.ts`), with what an earlier DevHub kept taken in once
+ *   (`importEarlier.ts`).
  */
 
 import { isThisMachine, type MachineId } from "../../model/machineId.js";
@@ -37,16 +38,30 @@ import {
 	type TokenSource,
 } from "./tokenUsageService.js";
 import type { FileSaid } from "../storage/fileSaid.js";
-import { CoalescedFile } from "../storage/coalescedFile.js";
-import { readJsonFileAsync, refuseNewer } from "../storage/jsonFile.js";
-import { TOKEN_INDEX_VERSION } from "../../model/tokenIndex.js";
+import {
+	goneOnWithout,
+	readJsonFileAsync,
+	setAside,
+} from "../storage/jsonFile.js";
 import { USER_DATA_FILES } from "../storage/recordFiles.js";
+import { importAsides, importIndex, type Billed } from "./importEarlier.js";
+import { UsageStore } from "./usageStore.js";
+
+/** What an earlier DevHub kept of the transcripts, and of the side questions answered on the API. */
+const EARLIER_INDEX = "token-usage.json";
+const EARLIER_ASIDES = "api-asides.json";
+const EARLIER_LOST =
+	"前の DevHub が記録したトークンのうち、トランスクリプトが残っていない分は数えません";
 
 /** A running Agent's session is asked of its CLI again after this long. */
 export const SESSION_EVERY_MS = 30_000;
 
 export interface TokenUsagePorts {
 	readonly userDataPath: string;
+	/** The folder of the state file, where an earlier DevHub kept the side questions'. */
+	readonly stateFolder: string;
+	/** Which requests of a transcript the API key paid for. */
+	readonly billed: Billed;
 	profiles(): readonly ConfiguredAgentProfile[];
 	/** This Mac, and every SSH host a Workspace is open on. */
 	machines(): readonly { readonly id: MachineId; readonly runtime: Runtime }[];
@@ -59,7 +74,7 @@ export interface TokenUsagePorts {
 	/** The CLI session an Agent runs, as its CLI says; undefined: not yet. */
 	sessionOf(agentId: string): Promise<SessionId | undefined>;
 	context(): TokenReportContext;
-	/** The index did not read, for the person to be told. */
+	/** A file of it did not read, for the person to be told. */
 	fileSaid(said: FileSaid): void;
 }
 
@@ -69,9 +84,12 @@ export interface TokenUsage {
 		query: TokenQueryWire,
 		options?: { readonly remote?: "due" | "now"; readonly deadlineMs?: number },
 	): Promise<TokenReportWire>;
-	save(): Promise<void>;
-	/** DevHub's own API-billed cost from `from` to `to`, from what is read so far, starting the next reading (`TokenUsageService.apiBilledCost`). */
+	/** An Agent's CLI was answered: kept at once (`TokenUsageService.heard`). */
+	heard: TokenUsageService["heard"];
+	/** DevHub's own API-billed cost from `from` to `to`, from what is kept so far (`TokenUsageService.apiBilledCost`). */
 	apiBilledCost: TokenUsageService["apiBilledCost"];
+	/** Read the transcripts on, the hosts' when they are due: over once they are. */
+	refresh(): Promise<void>;
 	/** Once that is whole, or cannot be (`TokenUsageService.spendRead`). */
 	spendRead(): Promise<void>;
 }
@@ -87,35 +105,40 @@ const sessionProfile = (profile: ConfiguredAgentProfile): SessionProfile => ({
 });
 
 export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
-	const path = join(ports.userDataPath, USER_DATA_FILES.tokenUsage);
 	const machines = new Map<MachineId, TranscriptMachine>();
 	const sessions = new Map<string, { session?: SessionId; at: number }>();
-	let index: () => unknown = () => undefined;
-	const file = new CoalescedFile(path, () => JSON.stringify(index()));
+	const path = join(ports.userDataPath, USER_DATA_FILES.tokenUsage);
+	const { store, refused } = UsageStore.open(path);
+	if (refused !== undefined) ports.fileSaid(refused);
 	const service = new TokenUsageService({
 		now: Date.now,
-		// An index that does not read is set aside and said, never
-		// written over unseen (`storage/jsonFile.ts`): what it held is read
-		// again from the transcripts.
-		load: async () => {
-			const read = await readJsonFileAsync(
-				path,
-				(value) => {
-					refuseNewer(
-						(value as { index?: unknown } | null)?.index,
-						TOKEN_INDEX_VERSION,
-					);
-					return value;
-				},
-				"トークン使用量はトランスクリプトから読み直します",
-			);
-			if (read.refused !== undefined) ports.fileSaid(read.refused);
-			return read.value;
-		},
-		save: (value) => {
-			index = value;
-			file.changed();
-			return file.written();
+		store,
+		path,
+		billed: ports.billed,
+		earlier: async (into) => {
+			for (const [file, take] of [
+				[
+					join(ports.userDataPath, EARLIER_INDEX),
+					(value: unknown) => importIndex(into, value, ports.billed),
+				],
+				[
+					join(ports.stateFolder, EARLIER_ASIDES),
+					(value: unknown) => importAsides(into, value),
+				],
+			] as const) {
+				const read = await readJsonFileAsync(
+					file,
+					(value) => value,
+					EARLIER_LOST,
+				).catch((error: unknown) => ({
+					value: undefined,
+					refused: goneOnWithout(file, error, EARLIER_LOST),
+				}));
+				if (read.refused !== undefined) ports.fileSaid(read.refused);
+				if (read.value === undefined) continue;
+				await take(read.value);
+				setAside(file, "imported");
+			}
 		},
 		sources: async () => {
 			const counted = ports
@@ -208,8 +231,9 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			]);
 			return service.report(query, ports.context());
 		},
-		save: () => service.save(),
-		apiBilledCost: (from, to, use) => service.apiBilledCost(from, to, use),
+		heard: (uses) => service.heard(uses),
+		apiBilledCost: (from, to) => service.apiBilledCost(from, to),
+		refresh: () => service.refresh(),
 		spendRead: () => service.spendRead(),
 	};
 }

@@ -194,4 +194,54 @@ describe("a side question", () => {
 			{ type: "aside-answer", id: "aside-1", outcome: outcome() },
 		]);
 	});
+
+	it("is heard as a request of its Agent's session, as the main thread's own are", () => {
+		const { harness } = asked();
+		const told = (threadId: string, totalTokens: number) =>
+			harness.adapter.received(
+				JSON.stringify({
+					method: "thread/tokenUsage/updated",
+					params: {
+						threadId,
+						turnId: "t",
+						tokenUsage: {
+							total: {
+								totalTokens,
+								inputTokens: 900,
+								cachedInputTokens: 600,
+								outputTokens: 100,
+							},
+							last: {
+								totalTokens: 500,
+								inputTokens: 450,
+								cachedInputTokens: 300,
+								outputTokens: 50,
+							},
+							modelContextWindow: 200_000,
+						},
+					},
+				}),
+				7,
+			).used;
+		harness.receive(forked);
+		harness.receive(started);
+		const request = {
+			at: 7,
+			session: MAIN,
+			counts: {
+				input: 150,
+				output: 50,
+				cacheRead: 300,
+				cacheWrite5m: 0,
+				cacheWrite1h: 0,
+			},
+		};
+		expect(told(MAIN, 1000)).toEqual([
+			expect.objectContaining({ ...request, key: `${MAIN}:1000` }),
+		]);
+		expect(told(FORK, 1000)).toEqual([
+			expect.objectContaining({ ...request, key: `${FORK}:1000` }),
+		]);
+		expect(told("00000000-0000-7000-8000-0000000000cc", 1000)).toBeUndefined();
+	});
 });

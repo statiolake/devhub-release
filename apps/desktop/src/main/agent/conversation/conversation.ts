@@ -208,6 +208,7 @@
  * never let go: the CLI it meant to stop is still there.
  */
 
+import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { Clock } from "../../../model/clock.js";
 import type { SessionId } from "../../../model/ids.js";
 import { agentAtPrompt } from "../../../model/agentStatus.js";
@@ -358,6 +359,8 @@ export interface ConversationPorts {
 	readonly publish: ConversationPublish;
 	/** What it reads as (`facts`) may have changed by something no event says. */
 	readonly changed: () => void;
+	/** Its CLI was answered: what each request used (`AdapterStep.used`). */
+	readonly used: (requests: readonly LiveRequest[]) => void;
 	readonly settings: () => ConversationSettings;
 	/** The Orchestrator sends the Agent on after a usage limit (`LimitOthers`). */
 	readonly orchestrators: () => boolean;
@@ -403,6 +406,7 @@ export class AgentConversation {
 	readonly #host: ConversationHost;
 	readonly #adapter: ProtocolAdapter;
 	readonly #publish: ConversationPublish;
+	readonly #used: ConversationPorts["used"];
 	readonly #changed: () => void;
 	readonly #mayWrite: MayWrite;
 	/** A held message waits for what its CLI runs on (`#mayWrite`). */
@@ -495,6 +499,7 @@ export class AgentConversation {
 		this.#fold = adapter.fold;
 		this.#fold.apply({ type: "restoring", restoring: true });
 		this.#publish = ports.publish;
+		this.#used = ports.used;
 		this.#changed = ports.changed;
 		this.#clock = ports.clock;
 		this.#mayWrite = ports.mayWrite;
@@ -1774,6 +1779,7 @@ export class AgentConversation {
 									live ? this.#clock.now() : undefined,
 								);
 								this.#take(step.events);
+								if (step.used !== undefined) this.#used(step.used);
 								replies = step.replies;
 							}
 						}

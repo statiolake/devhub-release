@@ -488,7 +488,7 @@ describe("the plan: optional deadlines, scope conflicts refused, deadlines at ri
 			title: "goal",
 			deadline: run.clock.now + 20 * MIN,
 		});
-		run.service.tasks.bindTask(goal.id, [WORKER], "primary");
+		run.service.tasks.bindTask(goal.id, WORKER);
 		run.status(WORKER, "working");
 		// The leader at its turns throughout: what it is sent is its, never
 		// late (a router never seen at work is a DevHub bug).
@@ -837,7 +837,7 @@ describe("the plan review's skip", () => {
 			run.status(ORCH, "working");
 		};
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		review();
 		expect(run.of("timer.review_plan")).toHaveLength(1);
@@ -848,7 +848,7 @@ describe("the plan review's skip", () => {
 		// The work moved (a task added, a member at work on it): the next
 		// goes, with the queue.
 		const added = run.service.tasks.newTask({ title: "B" });
-		run.service.tasks.bindTask(added.id, [OTHER], "primary");
+		run.service.tasks.bindTask(added.id, OTHER);
 		run.status(OTHER, "working");
 		review();
 		const reviews = run.of("timer.review_plan");
@@ -886,7 +886,7 @@ describe("the plan review's skip", () => {
 			return run.of("timer.review_plan").map((one) => one.event);
 		};
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		// Already talking with it: the talk's start is no change of its own.
 		run.service.directTalk.setDirectTalk(WORKER, true);
@@ -924,7 +924,7 @@ describe("the plan review over a quiet six hours", () => {
 			title: "goal",
 			deadline: run.clock.now + 40 * H,
 		});
-		run.service.tasks.bindTask(goal.id, [WORKER], "primary");
+		run.service.tasks.bindTask(goal.id, WORKER);
 		run.status(WORKER, "working");
 		// Behind once half its time is gone; well before it is overdue.
 		run.clock.sleep(
@@ -964,7 +964,7 @@ describe("a plan review on a router turn that failed", () => {
 				agent === ORCH && lose ? Promise.resolve(false) : undefined,
 		});
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.pass(31 * MIN);
 		run.later(0);

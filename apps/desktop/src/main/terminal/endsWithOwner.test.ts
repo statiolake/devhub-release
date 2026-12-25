@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { beforeAll, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../model/temp.testKit.js";
+import { WATCH } from "./endsWithOwner.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = makeTempDir("devhub-ends-with-owner-");
@@ -75,6 +76,25 @@ beforeAll(async () => {
 		platform: "node",
 		packages: "external",
 		logLevel: "silent",
+	});
+});
+
+describe("what the watcher is told to end", () => {
+	it("is a set: one let go that was never held, or held twice, leaves it as it should be", () => {
+		const told = [
+			"+ 11",
+			...Array.from({ length: 30 }, () => "- 99"),
+			"+ -12",
+			"+ 11",
+			"- 11",
+			"+ 13",
+		];
+		const said = execFileSync(
+			"/bin/sh",
+			["-c", WATCH.replace(/^for id .*$/mu, 'printf "%s" "$held"')],
+			{ input: `${told.join("\n")}\n`, encoding: "utf8", timeout: 5_000 },
+		);
+		expect(said.trim().split(/\s+/u)).toEqual(["-12", "13"]);
 	});
 });
 

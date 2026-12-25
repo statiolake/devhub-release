@@ -74,7 +74,7 @@ import {
 } from "./pageKinds.js";
 import { NO_META, type AgentMeta } from "./agentMeta.js";
 import { turnReadable } from "./turns.js";
-import { isOwnSession, PARENT_KEY } from "./ownSessions.js";
+import { isChildAgent, isOwnSession, PARENT_KEY } from "./ownSessions.js";
 import type { IntentFocus, NavigationReason, TogglePlace } from "./intents.js";
 import {
   copySpot,
@@ -1370,7 +1370,8 @@ export class AppModel {
    *
    * The one rule: a session DevHub started for itself (`isOwnSession`) is
    * shown in the conversation of the Agent it was started for, or, that one
-   * gone (a leader started again), of the orchestrator agent there is now.
+   * gone (a leader started again), of the orchestrator agent there is now;
+   * an Agent's child is closed with its parent, and nobody else's meanwhile.
    * With neither there it is an Agent of its own, so it is always somewhere.
    * An Agent that an Agent started for the person (`agent new`), whatever its
    * `parent` pair says, is one of its own.
@@ -1415,6 +1416,7 @@ export class AppModel {
     const parent = this.workspaceList
       .flatMap((workspace) => workspace.agents)
       .find((one) => one.id === named);
+    if (isChildAgent(agent.meta)) return parent?.id;
     return parent === undefined || isOwnSession(parent.meta)
       ? this.orchestratorAgentId
       : parent.id;

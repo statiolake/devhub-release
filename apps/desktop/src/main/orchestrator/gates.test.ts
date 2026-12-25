@@ -12,18 +12,13 @@ import {
 	tasksJson,
 } from "../../model/tasksStorage/current/file.js";
 import {
-	observeAll,
 	filed,
-	WORKER,
 	ISSUE_URL,
-	tick,
 	closeInStore,
 	world,
 	issue,
 	H,
-	followed,
 } from "./orchestratorWorld.testKit.js";
-import { machineOfHost } from "../../model/machineId.js";
 
 describe("the plan: waiting is derived, a gate names its satisfier", () => {
 	it("makes a task after another wait until it is done, then says what freed it as task.idle's onset", async () => {
@@ -174,90 +169,6 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		expect(filed(run.service, task.id)).toBe("waiting");
 		run.service.gates.passGate(gate.id, "Slack で OK が来た");
 		expect(filed(run.service, task.id)).toBe("in_progress");
-	});
-
-	it("runs a cmd gate on its satisfier's machine, and stops it when met or removed", async () => {
-		const run = world();
-		const owner = run.service.tasks.newTask({ title: "deploy" });
-		run.service.tasks.bindTask(owner.id, [WORKER], "primary");
-		observeAll(run, [followed(WORKER)], {
-			machine: machineOfHost("box"),
-			folder: "/srv",
-		});
-		const task = run.service.tasks.newTask({ title: "確認" });
-		run.service.gates.newGate({
-			conditions: [
-				{ kind: "cmd", command: "curl -fsS https://x", everyMs: 60_000 },
-			],
-			by: { kind: "task", task: owner.id },
-			before: [taskRef(task.id)],
-		});
-		run.pass(61_000);
-		expect(run.commands).toHaveLength(1);
-		expect(run.commands[0]).toMatchObject({
-			machine: machineOfHost("box"),
-			folder: "/srv",
-		});
-		run.commands[0]!.settle(1);
-		await tick();
-		run.pass(61_000);
-		expect(run.commands).toHaveLength(2);
-		run.commands[1]!.settle(0);
-		await tick();
-		expect(filed(run.service, task.id)).toBe("in_progress");
-		expect(run.service.gates.commandsRunning).toBe(0);
-	});
-});
-
-describe("a cmd gate's last run, said", () => {
-	it("says on the gate why its command did not meet it — not found, another exit — and logs it once per change", async () => {
-		const run = world();
-		const task = run.service.tasks.newTask({ title: "確認" });
-		const gate = run.service.gates.newGate({
-			conditions: [{ kind: "cmd", command: "gh pr checks 9", everyMs: 60_000 }],
-			by: { kind: "party", name: "CI" },
-			before: [taskRef(task.id)],
-		});
-		const unmet = () =>
-			run.service.board.gateWire(
-				run.service.gates.all().find((one) => one.id === gate.id)!,
-			).conditions[0]!.unmet;
-		run.pass(61_000);
-		expect(unmet()).toBeUndefined();
-		run.commands[0]!.settle({
-			kind: "exited",
-			code: 127,
-			stderr: "sh: 1: gh: not found",
-		});
-		await tick();
-		expect(unmet()).toEqual({
-			at: run.clock.now,
-			words: "コマンドが見つからない（終了コード 127）「sh: 1: gh: not found」",
-		});
-		const logged = () =>
-			run.logs.filter((line) => line.startsWith(`[gate] g${String(gate.id)} `));
-		expect(logged()).toHaveLength(1);
-		// The same again: kept, not logged again.
-		run.pass(61_000);
-		run.commands[1]!.settle({
-			kind: "exited",
-			code: 127,
-			stderr: "sh: 1: gh: not found",
-		});
-		await tick();
-		expect(logged()).toHaveLength(1);
-		// Another reason replaces it.
-		run.pass(61_000);
-		run.commands[2]!.settle({ kind: "timed_out" });
-		await tick();
-		expect(unmet()?.words).toBe("60 秒で終わらず止めた");
-		expect(logged()).toHaveLength(2);
-		// Met: the gate is gone, its command with it.
-		run.pass(61_000);
-		run.commands[3]!.settle(0);
-		await tick();
-		expect(filed(run.service, task.id)).toBe("in_progress");
-		expect(run.service.gates.commandsRunning).toBe(0);
 	});
 });
 
@@ -484,16 +395,16 @@ describe("a gate's targets, as links", () => {
 			before: [taskRef(task.id)],
 		});
 		run.service.gates.newGate({
-			conditions: [{ kind: "cmd", command: "make check", everyMs: 600_000 }],
+			conditions: [{ kind: "external", what: "make check" }],
 			by: { kind: "party", name: "human" },
 			before: [taskRef(task.id)],
 		});
-		const [items, command] = run.service.gates.all();
+		const [items, word] = run.service.gates.all();
 		expect(
 			run.service.board.gateWire(items!).conditions.map((one) => one.urls),
 		).toEqual([[PULL]]);
 		expect(
-			run.service.board.gateWire(command!).conditions[0]!.urls,
+			run.service.board.gateWire(word!).conditions[0]!.urls,
 		).toBeUndefined();
 		const after = run.service.board.taskWire(run.store.task(task.id)!).plan
 			.after;

@@ -75,6 +75,7 @@ describe("what closing a tab says", () => {
 			control: {
 				act: (_what: string, run: () => unknown) => run(),
 				offReason: () => undefined,
+				takeWords: () => undefined,
 			},
 			audit: { record: () => undefined },
 			tabs: () => [...tabs],

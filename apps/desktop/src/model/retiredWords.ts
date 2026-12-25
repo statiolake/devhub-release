@@ -157,6 +157,7 @@ export const RETIRED_WORDS = {
   },
   /** The kind of a gate's condition (`task gate new --until`). */
   "gate --until": {
+    cmd: "cmd: はなくなりました。DevHub が自動でコマンドを実行して待つことはしません。ほかのタスクの完了を待つなら計画の辺 (task after)、Issue か PR の変化なら changed:、時刻なら time:、それ以外は external:'<何を>' を使ってください。",
     "lane-left":
       'lane-left: はなくなりました。Issue のワークフローの状態が待ち (work = "waiting") のタスクはゲートを待ち、一時停止の状態のタスクはゲートなしでそれ自体が待ちです。',
     "checks-passed": `checks-passed: はなくなりました。${CHECKS_ARE_TOLD}`,

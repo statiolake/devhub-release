@@ -105,7 +105,7 @@ read the card.
 - **A synopsis is made from the signature** (`model/verbForms.ts`). It was
   text on the card, since `--help` shows what a signature does not say: names
   a person knows (`<t>`, `<node>,...`) and what goes with what
-  (`--primary | --secondary`). Two texts of one fact came apart all the same:
+  (`--managed | --unmanaged`). Two texts of one fact came apart all the same:
   words an argument may be stood in the synopsis alone, or in both and
   different. So an argument says what its value is called and which words it
   may be, and an entry says only how its arguments stand together (`form`),

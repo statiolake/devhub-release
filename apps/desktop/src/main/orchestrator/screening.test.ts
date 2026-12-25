@@ -30,7 +30,7 @@ import {
 describe("screening: the leader's turn, its verdicts and the named wrong turns", () => {
 	const report = (run: ReturnType<typeof world>, markdown = BODY) => {
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		return run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -189,7 +189,7 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 describe("a worker's escalation: the router judges it before the person sees it", () => {
 	const raised = (run: ReturnType<typeof world>) => {
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		return run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -602,7 +602,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const lines = () =>
 			run.to.filter((one) => one.text.includes("[devhub.screening]")).length;
 		const task = run.service.tasks.newTask({ title: "移行", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const held = run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -776,7 +776,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("is answered by the screening leader turn itself; its words go to the member as the task's instruction", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -818,7 +818,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("leaves a question alone while the person has an unsent answer to it", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -852,7 +852,7 @@ describe("the screener's reason, with every routed escalation", () => {
 	const screened = async (reply: string) => {
 		const run = world({ screener: () => Promise.resolve(reply) });
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -912,9 +912,57 @@ describe("the screener's reason, with every routed escalation", () => {
 			.join("\n");
 		expect(told).toContain("システム: ");
 		expect(told).toContain("実行結果がない");
-		// Changed words are a new escalation, never a reraise.
+		// The reason is answered: the words as they were, or new ones.
 		expect(told).toContain("escalation new で新しいエスカレーションとして");
-		expect(told).not.toContain(`escalation reraise ${String(id)}`);
+		expect(told).toContain(`escalation reraise ${String(id)} --reply`);
+		expect(told).toContain(`--returned ${String(id)} --reply`);
+	});
+
+	it("sent back, answered and raised again as it was: the screener reads its reason and the reply, not the earlier escalation, and may take it back", async () => {
+		const asked: string[] = [];
+		const replies = [
+			"return\n自分で決められる\n要約:\n移行",
+			"master\n確認する決まりがある\n要約:\n移行",
+		];
+		const run = world({
+			screener: (prompt) => {
+				asked.push(prompt);
+				return Promise.resolve(replies[asked.length - 1]);
+			},
+		});
+		const task = run.service.tasks.newTask({ title: "A" });
+		run.service.tasks.bindTask(task.id, WORKER);
+		const one = run.service.escalations.raise({
+			origin: "member",
+			kind: "question",
+			taskId: task.id,
+			title: "本番の移行",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		run.service.observe();
+		await tick();
+		expect(asked).toHaveLength(1);
+		run.status(WORKER, "idle");
+		const again = run.service.escalations.reraiseEscalation(
+			one.id,
+			WORKER,
+			"必ず確認する決まりです",
+		);
+		for (let pass = 0; pass < 3; pass += 1) {
+			run.later(1_000);
+			await tick();
+		}
+		expect(asked).toHaveLength(2);
+		expect(asked[1]).toContain("- スクリーナー: 自分で決められる");
+		expect(asked[1]).toContain("- メンバー: 必ず確認する決まりです");
+		expect(asked[1]).not.toContain(`!${String(one.id)}`);
+		expect(run.service.escalations.byId(again.id)?.screener).toMatchObject({
+			verdict: "master",
+		});
+		expect(escalationState(run.service.escalations.byId(again.id)!)).toBe(
+			"open",
+		);
 	});
 
 	it("to the master with a pre-check's suspicion: released all the same — the suspicion went to the screener in its question, which decided", async () => {
@@ -928,7 +976,7 @@ describe("the screener's reason, with every routed escalation", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -960,7 +1008,7 @@ describe("the screener's reason, with every routed escalation", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "検索が遅い" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.escalations.raise({
 			origin: "member",
 			kind: "question",

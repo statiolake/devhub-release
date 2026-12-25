@@ -22,7 +22,7 @@ import type { RequestSubject } from "../../../../model/conversation.js";
 import { requestName } from "./request.js";
 import { taskLine } from "./task.js";
 import { agoWords, dateTime } from "../../../../model/clockTime.js";
-import { PRIMARY_MEMBER } from "../../../../model/primaryMember.js";
+import { TASK_MEMBER } from "../../../../model/taskMember.js";
 import type { NeedsActionKind } from "../../../../model/condition.js";
 import { STATE_KINDS } from "../../../orchestrator/events.js";
 import type { TaskAgentPick } from "../../../../model/taskAgents.js";
@@ -411,7 +411,7 @@ export function brokenRow(agent: Agent): boolean {
 }
 
 /**
- * Which of a task's agents `%T` named (its primary), and how to name
+ * Which of a task's agents `%T` named (its member), and how to name
  * another, as the first lines of a reply; empty when it named one itself.
  */
 export function pickedWords(
@@ -420,9 +420,9 @@ export function pickedWords(
 ): string {
 	if (pick === undefined) return "";
 	const agent = pick.agent;
-	const head = `agent=${shortId(agent.agentId)} (${agent.name}) ${verb}: ${PRIMARY_MEMBER}。`;
+	const head = `agent=${shortId(agent.agentId)} (${agent.name}) ${verb}: ${TASK_MEMBER}。`;
 	if (pick.others.length === 0) return `${head}\n`;
-	return `${head}タスクのほかのエージェント (指定するなら id で): ${pick.others.map((one) => `agent=${shortId(one.agentId)} (${one.name})`).join(", ")} (agent resume <id> か agent send <id> --text "…")。\n`;
+	return `${head}タスクの前のエージェント (指定するなら id で): ${pick.others.map((one) => `agent=${shortId(one.agentId)} (${one.name})`).join(", ")} (agent resume <id> か agent send <id> --text "…")。\n`;
 }
 
 /**

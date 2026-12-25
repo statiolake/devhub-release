@@ -15,6 +15,7 @@
  * which are left with nothing to answer them is read here (`dropUnanswered`).
  */
 
+import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { SessionId } from "../../../model/ids.js";
 import { standingOf, clearOf } from "../../../model/conversationStanding.js";
 import { isJsonObject, type JsonValue } from "../../../model/jsonValue.js";
@@ -136,6 +137,7 @@ export class TranscriptWriter {
 	// What the current call produced.
 	private events: ConversationEvent[] = [];
 	private writes: string[] = [];
+	private requests: LiveRequest[] = [];
 
 	constructor(private readonly options: TranscriptWriterOptions) {}
 
@@ -206,12 +208,17 @@ export class TranscriptWriter {
 		this.spent = true;
 		this.events = [];
 		this.writes = [];
+		this.requests = [];
 		this.lineAt = at;
 		work();
 		this.publishMcp();
 		this.publishAsked();
 		this.spent = false;
-		return { events: this.events, replies: this.writes };
+		return {
+			events: this.events,
+			replies: this.writes,
+			...(this.requests.length === 0 ? {} : { used: this.requests }),
+		};
 	}
 
 	/**
@@ -250,6 +257,11 @@ export class TranscriptWriter {
 			);
 		}
 		return this.writes;
+	}
+
+	/** A request the CLI's line says was answered, if it says one. */
+	used(request: LiveRequest | undefined): void {
+		if (request !== undefined) this.requests.push(request);
 	}
 
 	/** A line for DevHub to write to the CLI. */

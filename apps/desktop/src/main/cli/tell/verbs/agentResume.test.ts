@@ -94,7 +94,7 @@ describe("resuming the agent that did a task's work", () => {
 			title: "ログイン修正",
 			...(issue ? { issue: ISSUE } : {}),
 		});
-		ports.service.tasks.bindTask(task.id, [live.id], "primary");
+		ports.service.tasks.bindTask(task.id, live.id);
 		observeAll(ports, [agentAs(live)], BRANCHED);
 		observeAll(ports, []);
 		return task;
@@ -207,16 +207,15 @@ describe("resuming the agent that did a task's work", () => {
 			}),
 		];
 		const task = ports.service.tasks.newTask({ title: "二人" });
-		ports.service.tasks.bindTask(
+		ports.store.bind(
 			task.id,
-			[anAgentId("cccc3333-0000")],
-			"primary",
+			{ agentId: anAgentId("cccc3333-0000"), name: "b" },
+			ports.clock.now,
 		);
-		// Bound last: the member %T names.
-		ports.service.tasks.bindTask(
+		ports.store.bind(
 			task.id,
-			[anAgentId("aaaa1111-0000")],
-			"primary",
+			{ agentId: anAgentId("aaaa1111-0000"), name: "a" },
+			ports.clock.now,
 		);
 		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
 		ports.conversations.set("cccc3333-0000", new FakeConversation());
@@ -256,17 +255,9 @@ describe("resuming the agent that did a task's work", () => {
 			}),
 		];
 		const busy = ports.service.tasks.newTask({ title: "C" });
-		ports.service.tasks.bindTask(
-			busy.id,
-			[anAgentId("cccc3333-0000")],
-			"primary",
-		);
+		ports.service.tasks.bindTask(busy.id, anAgentId("cccc3333-0000"));
 		const idle = ports.service.tasks.newTask({ title: "止まっている" });
-		ports.service.tasks.bindTask(
-			idle.id,
-			[anAgentId("aaaa1111-0000")],
-			"primary",
-		);
+		ports.service.tasks.bindTask(idle.id, anAgentId("aaaa1111-0000"));
 		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
 		for (const [who, words] of [
 			["cccc", "次へ"],
@@ -305,9 +296,8 @@ describe("resuming the agent that did a task's work", () => {
 		// Bound before a terminal was refused (the store kept it).
 		ports.store.bind(
 			task.id,
-			[{ agentId: anAgentId("aaaa1111-0000"), name: "A" }],
+			{ agentId: anAgentId("aaaa1111-0000"), name: "A" },
 			0,
-			"primary",
 		);
 		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
 		await expect(
@@ -349,9 +339,8 @@ describe("resuming the agent that did a task's work", () => {
 		const task = ports.service.tasks.newTask({ title: "管理外" });
 		ports.store.bind(
 			task.id,
-			[{ agentId: anAgentId("aaaa1111-0000"), name: "A" }],
+			{ agentId: anAgentId("aaaa1111-0000"), name: "A" },
 			0,
-			"primary",
 		);
 		ports.service.leaderTurns.assign(anAgentId("bbbb2222-0000"));
 		// Its agent is open, but not managed (`followOf`): the member the
@@ -448,11 +437,7 @@ describe("resuming the agent that did a task's work", () => {
 	it("names the agent by its id or name too, and says when there is nothing to resume", async () => {
 		const { service, ports } = setup();
 		const task = ports.service.tasks.newTask({ title: "ログイン修正" });
-		ports.service.tasks.bindTask(
-			task.id,
-			[anAgentId("aaaa1111-0000")],
-			"primary",
-		);
+		ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
 		observeAll(
 			ports,
 			[agentAs({ ...live, id: anAgentId("aaaa1111-0000") })],
@@ -492,7 +477,7 @@ describe("resuming the agent that did a task's work", () => {
 		other.ports.service.tasks.newTask({ title: "空" });
 		await expect(
 			viaSocket(other.service, ["agent", "resume", "%2"], self),
-		).rejects.toThrow(/%2 にはエージェントがいません。主担当を始めてください/u);
+		).rejects.toThrow(/%2 にはエージェントがいません。始めてください/u);
 		expect(
 			other.ports.calls.filter((call) => call.startsWith("resume")),
 		).toEqual([]);
@@ -503,17 +488,17 @@ describe("resuming the agent that did a task's work", () => {
 		const task = ports.service.tasks.newTask({ title: "ログイン修正" });
 		withAgent(ports, "aaaa1111-0000", {});
 		withAgent(ports, "bbbb2222-0000", {});
-		ports.service.tasks.bindTask(
+		ports.store.bind(
 			task.id,
-			[anAgentId("aaaa1111-0000")],
-			"primary",
+			{ agentId: anAgentId("bbbb2222-0000"), name: "b" },
+			ports.clock.now,
 		);
-		ports.service.tasks.bindTask(
+		ports.store.bind(
 			task.id,
-			[anAgentId("bbbb2222-0000")],
-			"secondary",
+			{ agentId: anAgentId("aaaa1111-0000"), name: "a" },
+			ports.clock.now,
 		);
-		// The primary member, whoever the latest escalation's contact is.
+		// The member, whoever the latest escalation's contact is.
 		ports.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -525,7 +510,7 @@ describe("resuming the agent that did a task's work", () => {
 		});
 		const open = await viaSocket(service, ["agent", "resume", "%1"], self);
 		expect(open.message).toMatch(
-			/^agent=aaaa1111 \(.*\) は開いている: 主担当。タスクのほかのエージェント \(指定するなら id で\): agent=bbbb2222 \(.*\) \(agent resume <id> か agent send <id> --text "…"\)。\n/u,
+			/^agent=aaaa1111 \(.*\) は開いている: 担当。タスクの前のエージェント \(指定するなら id で\): agent=bbbb2222 \(.*\) \(agent resume <id> か agent send <id> --text "…"\)。\n/u,
 		);
 		// agent send %T: the same one.
 		const sent = await viaSocket(
@@ -670,7 +655,7 @@ describe("agent resume %T", () => {
 			name: "128 login fix",
 			session: sessionId("c1aa-0001"),
 		};
-		ports.service.tasks.bindTask(task.id, [was.id], "primary");
+		ports.service.tasks.bindTask(task.id, was.id);
 		observeAll(ports, [agentAs(was)], BRANCHED);
 		observeAll(ports, []);
 		ports.paths.set("/src/app_128", "directory");
@@ -708,7 +693,7 @@ describe("agent resume %T", () => {
 			name: "128 login fix",
 			session: sessionId("c1aa-0001"),
 		};
-		ports.service.tasks.bindTask(task.id, [was.id], "primary");
+		ports.service.tasks.bindTask(task.id, was.id);
 		observeAll(ports, [agentAs(was)], {
 			machine: THIS_MACHINE,
 			folder,

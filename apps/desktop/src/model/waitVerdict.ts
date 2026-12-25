@@ -6,7 +6,18 @@
 
 import type { AgentId } from "./ids.js";
 
-export type WaitVerdict = "background" | "foreground" | "progress" | "unclear";
+/**
+ * - `background`, `foreground`: it waits as it must not, on background work
+ *   or in a running call.
+ * - `needed`: it waits, and rightly: on something that ends by itself and
+ *   that its work needs. Left alone, and looked at again.
+ */
+export type WaitVerdict =
+  | "background"
+  | "foreground"
+  | "needed"
+  | "progress"
+  | "unclear";
 
 /** A verdict on one Agent. */
 export interface WaitJudged {

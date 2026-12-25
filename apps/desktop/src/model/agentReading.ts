@@ -205,6 +205,12 @@ export interface AgentRoundReading {
    * (`contextKey` in `conversationReadings.ts`); absent for an Agent with none.
    */
   readonly contextKey?: string;
+  /**
+   * How much its conversation holds, in tokens (down to a whole
+   * `CONTEXT_STEP`, so it is news only now and then), and the model's window
+   * where the CLI said it; absent until its first response.
+   */
+  readonly context?: { readonly tokens: number; readonly window?: number };
   /** The model and effort a GUI Agent's session runs on (`sessionRuns`). */
   readonly runs?: SessionRuns;
   /** How a GUI Agent's last turn ended, and what it stands stopped at. */

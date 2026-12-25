@@ -31,7 +31,7 @@ const gate = (id: number, conditions: unknown[], more = {}) => ({
 const rows = (file: ReturnType<typeof readTasksFile>["file"]) =>
   file.rows.filter((one) => one.kind === "gate_removed").map((one) => one.text);
 
-describe("a gate on a pull request's checks, from before checks were told", () => {
+describe("a gate of a kind that is gone", () => {
   const LINE =
     "gate=1 (checks-passed acme/web#7; external 'Bob') を %1, %2 から外しました (checks-passed: は廃止された種類のゲート)";
 
@@ -71,6 +71,27 @@ describe("a gate on a pull request's checks, from before checks were told", () =
       ).toEqual({ file, said: [] });
     },
   );
+
+  it("one on a command DevHub ran comes off the same way", () => {
+    const { file } = readTasksFile(
+      {
+        version: 11,
+        tasks: [task(1)],
+        escalations: [],
+        gates: [
+          gate(1, [
+            { kind: "cmd", command: "gh pr checks 7", everyMs: 600_000 },
+          ]),
+        ],
+        edges: [{ from: "g1", to: "t1" }],
+      },
+      9,
+    );
+    expect(file.gates).toEqual([]);
+    expect(rows(file)).toEqual([
+      "gate=1 (cmd 'gh pr checks 7') を %1 から外しました (cmd: は廃止された種類のゲート)",
+    ]);
+  });
 
   it("kept met (version 5): its record stays, and nothing is taken off", () => {
     const { file, said } = readTasksFile(

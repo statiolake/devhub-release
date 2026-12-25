@@ -201,7 +201,7 @@ describe("the network away (docs/orchestrator.md, 「The network away」)", () =
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		net.online = false;
 		(
 			run.agents.find((one) => one.id === WORKER) as {

@@ -134,6 +134,13 @@ export interface TabViewsPorts {
 /** Whether a hidden page an Agent works on is laid in the park (rule c). */
 const PARK_HELD = process.platform !== "darwin";
 
+/**
+ * How large a page is until its pane first says (`make`): one an Agent works on
+ * without anybody having seen it still has a size to lay out and to be captured
+ * at.
+ */
+const UNSEEN = { x: 0, y: 0, width: 1280, height: 800 } as const;
+
 /** Off every screen: where the park window stands. */
 const PARK_AT = -32_000;
 
@@ -253,7 +260,9 @@ export class TabViews {
 		view.setBackgroundColor("#ffffff");
 		this.ports.window()?.contentView.addChildView(view);
 		this.stacked += 1;
-		this.pages.set(contents, { view, where: "hidden" });
+		const page: Page = { view, where: "hidden" };
+		put(page, UNSEEN, 0);
+		this.pages.set(contents, page);
 		contents.on("focus", () => {
 			this.focusedPage = contents;
 			this.ports.focusChanged(contents, true);
@@ -705,8 +714,8 @@ export class TabViews {
 			skipTaskbar: true,
 			x: PARK_AT,
 			y: PARK_AT,
-			width: 1280,
-			height: 800,
+			width: UNSEEN.width,
+			height: UNSEEN.height,
 			webPreferences: { sandbox: true, contextIsolation: true },
 		});
 		park.showInactive();
@@ -724,7 +733,7 @@ export class TabViews {
 			this.ports.focusHost();
 		}
 		const park = this.parkWindow();
-		const size = page.last ?? { x: 0, y: 0, width: 1280, height: 800 };
+		const size = page.last ?? UNSEEN;
 		const [width = 0, height = 0] = park.getContentSize();
 		if (width < size.width || height < size.height)
 			park.setContentSize(

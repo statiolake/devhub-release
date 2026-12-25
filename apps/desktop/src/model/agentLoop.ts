@@ -118,7 +118,7 @@ export const LOOP_SLASH: SlashCommand = {
 export const LOOP_USAGE =
   "/loop 10m <指示> で 10 分ごとに、/loop <指示> でエージェントが決める間隔で繰り返し、/loop stop で止めます。";
 
-export const MIN_LOOP_INTERVAL_MS = MINUTE_MS;
+export const MIN_LOOP_INTERVAL_MS = MINUTE_MS / 2;
 /** The longest the Agent may put its own loop off. */
 export const MAX_AGENT_INTERVAL_MS = 60 * MINUTE_MS;
 /** What an Agent that says nothing is sent its loop after. */

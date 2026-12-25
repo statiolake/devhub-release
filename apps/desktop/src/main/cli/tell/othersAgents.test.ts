@@ -15,7 +15,7 @@ describe("a command on another's Agent", () => {
 		["agent", "restart", "aaaa", "--profile", "claude"],
 		["agent", "manage", "aaaa"],
 		["workspace", "close", "w1"],
-		["task", "bind", "%1", "aaaa", "--secondary"],
+		["task", "bind", "%1", "aaaa"],
 		["agent", "interrupt", "aaaa"],
 		["agent", "goal", "aaaa", "--text", "finish"],
 		["agent", "answer", "aaaa", "req-1", "--option", "1"],

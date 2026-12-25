@@ -412,6 +412,9 @@ export const HOST_START_SECONDS = 30;
 /** How often a stream looks for its host's start and end: once a second. */
 export const STREAM_POLL_TENTHS = 10;
 
+/** Of how many of those looks one is whole (`STREAM_SCRIPT`): one in 30 seconds. */
+const STREAM_WHOLE_LOOK = 30;
+
 /**
  * Follow the journal from a byte offset. `$1` is the state directory, `$2`
  * the number of bytes already read, `$3` how often the two waits below look,
@@ -437,6 +440,15 @@ export const STREAM_POLL_TENTHS = 10;
  *   is read through fd 4 because an asynchronous list in a shell without job
  *   control gets `/dev/null` as its stdin.
  *
+ * There is one watchdog for every Agent, idle ones too, so a look starts no
+ * program: that the host has not written `exit`, and that its pid and `tail`'s
+ * still answer, the shell says itself. Only when one of them does not, and on
+ * one look in `STREAM_WHOLE_LOOK`, is everything looked at with programs: that
+ * the pids are still the same processes, and how long the journal is. Between
+ * looks it waits in `read -t` on the stdin above, where the shell has it (bash,
+ * which is macOS's `sh`, and busybox) and the interval is whole seconds (all
+ * that bash 3.2 takes), and in `sleep` elsewhere (dash).
+ *
  * From an offset past 0, `tail` starts one byte early, at the newline that
  * ends the last line already read: its first byte is `tail`'s own word that
  * it is following, which DevHub waits for to call a lost link found again
@@ -453,6 +465,12 @@ ${OVER_FUNCTION}
 # A whole second is said as one: a \`sleep\` that takes no fraction still takes it.
 if [ $((T % 10)) -eq 0 ]; then P=$((T / 10)); else P=$((T / 10)).$((T % 10)); fi
 nap() { sleep "$P" 2>/dev/null || sleep 1; }
+exec 4<&0
+if [ $((T % 10)) -eq 0 ]; then
+  # A shell without \`-t\` refuses the option (2); one with it reads the end (1).
+  ( read -r -t 1 x </dev/null ) 2>/dev/null
+  if [ $? -eq 1 ]; then nap() { read -r -t "$P" x <&4; }; fi
+fi
 n=0
 while [ ! -f "$D/${HOST_FILE.pid}" ] && [ ! -f "$D/${HOST_FILE.exit}" ]; do
   [ -d "$D" ] || { say "there is no host state at $D"; exit ${STREAM_EXIT.stateMissing}; }
@@ -467,7 +485,6 @@ last=$((s))
   { say "the journal $D/${HOST_FILE.out} has $last bytes, fewer than the $N already read: it was truncated or replaced"; exit ${STREAM_EXIT.truncated}; }
 if over; then exit ${STREAM_EXIT.hostOver}; fi
 if [ "$N" -gt 0 ]; then F=$N; else F=1; fi
-exec 4<&0
 tail -c +$F -f "$D/${HOST_FILE.out}" &
 t=$!
 tt=$(started "$t")
@@ -476,15 +493,19 @@ me=$(started "$$")
 w=$!
 ww=$(started "$w")
 stop() { same "$w" "$ww" && kill "$w" 2>/dev/null; same "$t" "$tt" && kill "$t" 2>/dev/null; exit "$1"; }
+n=0
 while :; do
   if over; then stop ${STREAM_EXIT.hostOver}; fi
+  h=
+  { read -r h <"$D/${HOST_FILE.pid}"; } 2>/dev/null
   s=$(wc -c <"$D/${HOST_FILE.out}") || { say "the journal $D/${HOST_FILE.out} cannot be read"; stop ${STREAM_EXIT.stateMissing}; }
   s=$((s))
   [ "$s" -ge "$last" ] ||
     { say "the journal $D/${HOST_FILE.out} went from $last to $s bytes: it was truncated or replaced"; stop ${STREAM_EXIT.truncated}; }
   last=$s
   same "$t" "$tt" || { say "tail stopped following $D/${HOST_FILE.out}"; stop ${STREAM_EXIT.tailStopped}; }
-  nap
+  n=0
+  while nap; n=$((n + 1)); [ "$n" -lt ${STREAM_WHOLE_LOOK} ] && [ ! -f "$D/${HOST_FILE.exit}" ] && kill -0 "$h" && kill -0 "$t"; do :; done 2>/dev/null
 done
 `;
 

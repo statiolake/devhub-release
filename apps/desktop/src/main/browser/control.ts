@@ -91,6 +91,8 @@ export class BrowserControl {
 	private lastActionValue: string | undefined;
 	private connectionsValue = 0;
 	private waiters: Array<() => void> = [];
+	/** What the person said with their hand-backs, no Agent told of it yet. */
+	private words: string[] = [];
 	/** Who hears an Agent switched off, by Agent. */
 	private readonly offListeners = new KeyedListeners<string, () => void>();
 
@@ -173,13 +175,23 @@ export class BrowserControl {
 	/**
 	 * `Cmd+Q Cmd+T` or the button with the person holding it: the Agent has it
 	 * again; an `ask` is answered, and held CDP commands go on in order.
+	 * `words`: what the person says with it, which the next verb answered
+	 * carries (`takeWords`) — the `ask`'s or the wait's own where one waits.
 	 */
-	handBack(): void {
+	handBack(words = ""): void {
 		if (this.holder === "agent") return;
 		this.holder = "agent";
+		if (words.trim() !== "") this.words.push(words.trim());
 		this.answer({ word: "handed-back" });
 		this.release();
 		this.changed();
+	}
+
+	/** What the person said with their hand-backs since this was last read. */
+	takeWords(): string | undefined {
+		const words = this.words;
+		this.words = [];
+		return words.length === 0 ? undefined : words.join("\n");
 	}
 
 	/** `Cmd+Q Cmd+T`: take over, or hand back. */
@@ -412,6 +424,11 @@ export class AgentControl {
 
 	handedBack(): Promise<void> {
 		return this.control.handedBack();
+	}
+
+	/** The person's words, for this Agent to be told: once. */
+	takeWords(): string | undefined {
+		return this.control.takeWords();
 	}
 
 	withdrawAsk(): void {

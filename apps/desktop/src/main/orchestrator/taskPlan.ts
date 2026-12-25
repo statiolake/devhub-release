@@ -11,10 +11,10 @@ import { type AgentId } from "../../model/ids.js";
 import { gitHubUrlKey, isPullKey, linkName } from "../../model/github.js";
 import { terminalAgentRefusal, turnReadable } from "../../model/turns.js";
 import type { PlanReview } from "./planReview.js";
-import type {
-	TaskRole,
-	TaskAgent,
-	TaskAgentPick,
+import {
+	memberInTheWay,
+	type TaskAgent,
+	type TaskAgentPick,
 } from "../../model/taskAgents.js";
 import type { Task } from "../../model/tasks.js";
 import { pullKeysOf } from "../../model/cardTree.js";
@@ -65,7 +65,6 @@ export interface TaskPlanPorts {
 	readonly store: Pick<
 		TaskStore,
 		| "bind"
-		| "choosePrimary"
 		| "createTask"
 		| "edges"
 		| "gates"
@@ -339,43 +338,38 @@ export class TaskPlan {
 	}
 
 	/**
-	 * Bind agents (by full id) to a task as `role` (`bindAgent`): each
-	 * leaves the open task it was on.
+	 * Bind an agent (by full id) to a task as its member (`bindAgent`): it
+	 * leaves the open task it was on. Refused while the task's own is open.
 	 */
-	bindTask(id: TaskId, agentIds: readonly AgentId[], role: TaskRole): Task {
+	bindTask(id: TaskId, agentId: AgentId): Task {
 		// The leader (the router and its forks) works for every task and is
 		// no task's agent: bound, it would be asked to report as a member.
-		for (const agentId of agentIds)
-			if (
-				agentId === this.ports.leader() ||
-				this.ports.leaderTurns.isFork(agentId)
-			)
-				throw new Refusal(
-					`エージェント ${shortId(agentId)} はリーダー (リーダーかその fork) で、タスクのエージェントにはなりません。`,
-				);
+		if (
+			agentId === this.ports.leader() ||
+			this.ports.leaderTurns.isFork(agentId)
+		)
+			throw new Refusal(
+				`エージェント ${shortId(agentId)} はリーダー (リーダーかその fork) で、タスクのエージェントにはなりません。`,
+			);
 		const live = this.ports.host.agents();
-		for (const agentId of agentIds) {
-			const agent = live.find((one) => one.id === agentId);
-			if (agent !== undefined && !turnReadable(agent))
-				throw new Refusal(
-					terminalAgentRefusal(
-						`${agent.name} (${shortId(agentId)}) を ${taskMark(id)} に付けていません`,
-					),
-				);
-		}
-		const names = new Map<AgentId, string>(
-			live.map((one) => [one.id, one.name]),
+		const agent = live.find((one) => one.id === agentId);
+		if (agent !== undefined && !turnReadable(agent))
+			throw new Refusal(
+				terminalAgentRefusal(
+					`${agent.name} (${shortId(agentId)}) を ${taskMark(id)} に付けていません`,
+				),
+			);
+		const inTheWay = memberInTheWay(
+			this.ports.store.requireTask(id),
+			(one) => live.some((each) => each.id === one),
+			agentId,
 		);
-		const bound = this.ports.store.bind(
+		if (inTheWay !== undefined) throw new Refusal(`${inTheWay}。`);
+		return this.ports.store.bind(
 			id,
-			agentIds.map((agentId) => ({
-				agentId,
-				name: names.get(agentId) ?? shortId(agentId),
-			})),
+			{ agentId, name: agent?.name ?? shortId(agentId) },
 			this.ports.now(),
-			role,
 		);
-		return bound;
 	}
 
 	/**
@@ -393,13 +387,6 @@ export class TaskPlan {
 			this.ports.now(),
 		);
 		return bound;
-	}
-
-	/** `task primary T <agent>`: one of its agents made its primary. */
-	choosePrimary(id: TaskId, agentId: AgentId): Task {
-		const task = this.ports.store.choosePrimary(id, agentId, this.ports.now());
-		this.ports.observe();
-		return task;
 	}
 
 	/**
@@ -425,8 +412,8 @@ export class TaskPlan {
 			if (pick === undefined)
 				throw new Refusal(
 					task.agents.length === 0
-						? `${taskMark(task.id)} にはエージェントがいません。主担当を始めてください (agent new --task ${String(task.id)} --primary … / issue assign … --task ${String(task.id)} --primary)。`
-						: `${taskMark(task.id)} には主担当がいません。エージェントから選ぶか (task primary ${String(task.id)} <agent>: ${task.agents.map((one) => `${shortId(one.agentId)} ${one.name}`).join(", ")})、id で再開してください (agent resume <agent>)。`,
+						? `${taskMark(task.id)} にはエージェントがいません。始めてください (agent new --task ${String(task.id)} … / issue assign … --task ${String(task.id)})。`
+						: `${taskMark(task.id)} には担当がいません。前のエージェントを id で再開すると担当になります (agent resume <agent>: ${task.agents.map((one) => `${shortId(one.agentId)} ${one.name}`).join(", ")})。`,
 				);
 			return { ...answer(task, pick.agent), pick };
 		}

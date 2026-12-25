@@ -99,6 +99,14 @@ export const LOOP_INSTRUCTIONS =
 	'あとで、または繰り返し: 「45 分後に確かめて」のように時間をおいてする頼みは、sleep で待ったり CLI 自身の予定 (CronCreate、ScheduleWakeup、/loop など) を使ったりせず、devhub --tell agent loop --every 45m --times 1 --text "<自分への指示>" で DevHub に自分へ送らせて番を終える (繰り返しなら --every 10m だけ、やめるのは agent loop stop)。CLI が止まっていても DevHub が起こして届ける。';
 
 /**
+ * How an Agent asks another for a part of its own work (`agent child`): said
+ * here and not only in the skill, since it is meant to come to hand as
+ * readily as its CLI's own subagents.
+ */
+export const CHILD_INSTRUCTIONS =
+	'子エージェント: 自分の作業の一部 (調べもの、レビュー、独立した修正) は、devhub --tell agent child --text "<頼むこと>" で子エージェントに頼める。CLI のサブエージェントと同じ感覚で使い、答えはコマンドの出力になる (長くなりそうなら --background を付けて先へ進む。答えはメッセージで届く)。別のモデルや別の CLI の目で見てほしいときは --profile <id> を付ける (devhub --tell profile list)。CLI 自身のサブエージェントも使ってよい。';
+
+/**
  * Everything DevHub appends to a GUI Agent's instructions, in this order:
  * Claude's `--append-system-prompt` and Codex's `developerInstructions`.
  * One line: it is a command-line argument, and an Agent host is handed its
@@ -118,5 +126,6 @@ export function guiAgentInstructions(cli: string | undefined): string {
 		BROWSER_INSTRUCTIONS,
 		SECRETS_INSTRUCTIONS,
 		LOOP_INSTRUCTIONS,
+		CHILD_INSTRUCTIONS,
 	].join(" ");
 }

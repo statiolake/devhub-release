@@ -8,7 +8,7 @@ import {
   markWorked,
   observedAgent,
   primaryOf,
-  choosePrimary,
+  memberInTheWay,
   earlierRuns,
   succeedAgent,
   withoutSuperseded,
@@ -22,8 +22,8 @@ import {
 } from "./tasksStorage/current/file.js";
 import { made } from "./tasks.testKit.js";
 
-describe("the task's primary member (primaryOf)", () => {
-  /** Task 1 with agents a (primary), b and c (secondary) bound in that order. */
+describe("the task's member (primaryOf)", () => {
+  /** Task 1 with agents a, b and c, each bound in the place of the one before. */
   function withAgents(worked: Record<string, number> = {}): Task {
     let task = made();
     for (const [index, id] of [
@@ -31,90 +31,62 @@ describe("the task's primary member (primaryOf)", () => {
       anAgentId("b"),
       anAgentId("c"),
     ].entries())
-      task = bindAgent(
-        task,
-        { agentId: id, name: `agent ${id}` },
-        110 + index,
-        index === 0 ? "primary" : "secondary",
-      );
+      task = bindAgent(task, { agentId: id, name: `agent ${id}` }, 110 + index);
     for (const [id, at] of Object.entries(worked))
       task = markWorked(task, anAgentId(id), at);
     return task;
   }
 
-  it("is the agent bound --primary, whoever worked last or was bound last", () => {
+  it("is the agent bound last, whoever worked last", () => {
     const task = withAgents({ a: 100, b: 900, c: 300 });
-    expect(task.primary).toBe("a");
+    expect(task.primary).toBe("c");
     const pick = primaryOf(task)!;
-    expect(pick.agent.agentId).toBe("a");
-    expect(pick.others.map((one) => one.agentId)).toEqual(["c", "b"]);
-    // Bound again as secondary: the primary is unchanged.
+    expect(pick.agent.agentId).toBe("c");
+    expect(pick.others.map((one) => one.agentId)).toEqual(["b", "a"]);
+    // One of them bound again is the member again.
     const again = bindAgent(
       task,
       { agentId: anAgentId("b"), name: "agent b" },
       200,
-      "secondary",
     );
-    expect(primaryOf(again)!.agent.agentId).toBe("a");
+    expect(primaryOf(again)!.agent.agentId).toBe("b");
+    expect(again.agents.map((one) => one.agentId)).toEqual(["a", "c", "b"]);
   });
 
   it("is none when none is recorded, and none when `among` does not allow it", () => {
-    const task = bindAgent(
-      made(),
-      { agentId: anAgentId("a"), name: "agent a" },
-      110,
-      "secondary",
-    );
-    expect(task.primary).toBeUndefined();
-    expect(primaryOf(task)).toBeUndefined();
     const primary = withAgents();
-    expect(primaryOf(primary, (one) => one.agentId !== "a")).toBeUndefined();
+    expect(primaryOf(primary, (one) => one.agentId !== "c")).toBeUndefined();
     expect(primaryOf(made())).toBeUndefined();
   });
 
-  it("moves with --primary: the one before stays, secondary", () => {
-    const task = bindAgent(
-      withAgents(),
-      { agentId: anAgentId("d"), name: "agent d" },
-      200,
-      "primary",
-    );
-    expect(task.primary).toBe("d");
-    expect(task.agents.map((one) => one.agentId)).toEqual(["a", "b", "c", "d"]);
-  });
-
-  it("is chosen among the task's agents (task primary), refused for another", () => {
+  it("is in the way of another while it is open, never of itself", () => {
     const task = withAgents();
-    expect(choosePrimary(task, anAgentId("c"), 300).primary).toBe("c");
-    expect(choosePrimary(task, anAgentId("a"), 300)).toBe(task);
-    expect(() => choosePrimary(task, anAgentId("zz"), 300)).toThrow(
-      /エージェント zz は %1 に付いていません/u,
+    const all = () => true;
+    expect(memberInTheWay(task, all)).toMatch(/1 体です/u);
+    expect(memberInTheWay(task, all, anAgentId("a"))).toMatch(
+      /agent stop c で止めます/u,
     );
+    expect(memberInTheWay(task, all, anAgentId("c"))).toBeUndefined();
+    expect(memberInTheWay(task, (id) => id !== "c")).toBeUndefined();
+    expect(memberInTheWay(made(), all)).toBeUndefined();
   });
 
   it("goes with its agent when it is unbound: the task has none, never another", () => {
-    const task = unbindAgent(withAgents(), anAgentId("a"), 300);
+    const task = unbindAgent(withAgents(), anAgentId("c"), 300);
     expect(task.primary).toBeUndefined();
-    expect(unbindAgent(withAgents(), anAgentId("b"), 300).primary).toBe("a");
+    expect(unbindAgent(withAgents(), anAgentId("b"), 300).primary).toBe("c");
   });
 
-  it("is never the one dropped past TASK_AGENTS_MAX", () => {
-    let task = bindAgent(
-      made(),
-      { agentId: anAgentId("p"), name: "p" },
-      100,
-      "primary",
-    );
+  it("stays when the oldest are dropped past TASK_AGENTS_MAX", () => {
+    let task = made();
     for (let at = 0; at < TASK_AGENTS_MAX + 2; at += 1)
       task = bindAgent(
         task,
         { agentId: anAgentId(`s${String(at)}`), name: "s" },
         101 + at,
-        "secondary",
       );
     expect(task.agents).toHaveLength(TASK_AGENTS_MAX);
-    expect(task.agents.some((one) => one.agentId === "p")).toBe(true);
-    expect(primaryOf(task)!.agent.agentId).toBe("p");
+    expect(primaryOf(task)!.agent).toBe(task.agents.at(-1));
   });
 
   it("follows its conversation: a resume under a new id takes the entry's place (succeedAgent)", () => {
@@ -139,11 +111,11 @@ describe("the task's primary member (primaryOf)", () => {
     expect(entry.sessions).toEqual(["s1"]);
     expect(entry.ranAs).toEqual(["a"]);
     expect(entry.stoppedAt).toBeUndefined();
-    // A secondary keeps its role too.
+    // One before the member, gone on with, is the member from then on.
     expect(
       succeedAgent(stopped, "b", { agentId: anAgentId("b2"), name: "b" }, 200)
         .primary,
-    ).toBe("a");
+    ).toBe("b2");
   });
 
   it("drops an entry provably superseded — stopped, its conversation gone on with by a later one — its role going along", () => {

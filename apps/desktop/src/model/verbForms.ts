@@ -42,7 +42,7 @@ export type Form = readonly Part[];
 
 /** What must be given. Every argument in one of the groups below is one that must be, but in a `maybe`. */
 export const all = (...parts: readonly Part[]): Part => ({ all: parts });
-/** What may be left out, and is given together: `[--task <t> --primary]`. */
+/** What may be left out, and is given together: `[--branch <b> --worktree-name <folder>]`. */
 export const maybe = (...parts: readonly Part[]): Part => ({ maybe: parts });
 /** One of them: `a | b`. */
 export const either = (...parts: readonly Part[]): Part => ({

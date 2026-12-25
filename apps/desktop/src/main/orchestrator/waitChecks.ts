@@ -141,11 +141,12 @@ export class WaitChecks {
 	 * of it until a look finds nothing new since the one before,
 	 * `backgroundWatched`). Never an idle member with nothing running (the nag's), nor a turn waiting on the person (a
 	 * permission prompt, its CLI's question); an escalation of its task
-	 * does not exempt it (`agentWorks`). On BACKGROUND or FOREGROUND DevHub acts, then tells: it
+	 * does not exempt it (`agentWorks`). On NEEDED — a wait its work needs — it
+	 * is left alone, and judged again at the next look. On BACKGROUND or FOREGROUND DevHub acts, then tells: it
 	 * interrupts the member's turn when one runs (`interruptTurn`; its
 	 * background work is never stopped), then gives it the task's
 	 * `instruction` (`illegal_wait`): stop waiting, go on with other work or
-	 * end the turn, a wait that is needed being a 困りごと. One outstanding
+	 * end the turn. One outstanding
 	 * per member; found waiting the same way again once it took a turn on
 	 * it, DevHub files the 困りごと itself (`#waitAgain`). The verdict is said
 	 * with the task (`verdictOf`). Not while the mode is off (but a pinned task's
@@ -215,7 +216,13 @@ export class WaitChecks {
 			void (async () => {
 				try {
 					const excerpt = await read(agent.id);
-					if (excerpt === undefined || excerpt === before.excerpt) {
+					// A needed wait is judged at every look, nothing new or not: what
+					// it waits for may have died meanwhile.
+					if (
+						excerpt === undefined ||
+						(excerpt === before.excerpt &&
+							this.#verdicts.get(agent.id)?.verdict !== "needed")
+					) {
 						const is = this.ports.host.agent(agent.id);
 						this.#waitChecks.set(agent.id, {
 							...before,
@@ -269,9 +276,10 @@ export class WaitChecks {
 						// Working again: the row of the earlier telling is over.
 						if (told !== undefined) this.ports.ledger.waitOver(agent.id);
 						judged(verdict);
-						// Its background work goes on: the step waits on something
-						// that moves, and is counted from here (`StalledTasks.step`).
-						if (verdict === "progress") this.ports.stalls.moved(task.id);
+						// It works, or waits on something that moves: the step is
+						// counted from here (`StalledTasks.step`).
+						if (verdict === "progress" || verdict === "needed")
+							this.ports.stalls.moved(task.id);
 						this.ports.publish();
 						return;
 					}
@@ -283,7 +291,6 @@ export class WaitChecks {
 					this.ports.ledger.waitFound(
 						agent.id,
 						{
-							to: "member",
 							marks: digestOf(excerpt),
 							text: verdict.toUpperCase(),
 							since: this.ports.now(),

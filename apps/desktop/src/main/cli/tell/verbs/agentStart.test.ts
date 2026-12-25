@@ -150,7 +150,7 @@ describe("agent new", () => {
 					profile: "claude",
 					managed,
 					name: "worker",
-					...(managed ? { task: task.id, role: "primary" as const } : {}),
+					...(managed ? { task: task.id } : {}),
 				},
 				caller ?? undefined,
 			);
@@ -214,7 +214,6 @@ describe("agent new", () => {
 				prompt: "fix the API",
 				managed: true,
 				task: task.id,
-				role: "primary",
 			},
 			coordinator,
 		);
@@ -273,7 +272,6 @@ describe("a start's task and its model", () => {
 				"1",
 				"--prompt",
 				"始めて",
-				"--primary",
 			],
 			self,
 		);
@@ -302,7 +300,6 @@ describe("a start's task and its model", () => {
 				"--managed",
 				"--task",
 				String(work.id),
-				"--primary",
 				"--model",
 				"haiku",
 			],
@@ -335,7 +332,6 @@ describe("a start's task and its model", () => {
 				"--managed",
 				"--model",
 				"claude-sonnet-4-5",
-				"--primary",
 			],
 			self,
 		);
@@ -423,7 +419,6 @@ describe("a member's profile: the leader's choice at every start", () => {
 		"--managed",
 		"--task",
 		"1",
-		"--primary",
 		"--name",
 		"worker",
 		...(profile === undefined ? [] : ["--profile", profile]),
@@ -660,7 +655,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 		await carriedOut(
 			ports,
 			service,
-			start("--profile", "claude", "--task", String(task.id), "--primary"),
+			start("--profile", "claude", "--task", String(task.id)),
 			coordinator,
 		);
 		expect(ports.calls).toContain("create w1 claude gui name worker");
@@ -762,7 +757,6 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		...(where === "w1"
 			? ["--branch", "investigate", "--worktree-name", "app_investigate"]
 			: []),
-		"--primary",
 	];
 
 	const assign = (url: string, repo: string, task: TaskId, branch: string) =>
@@ -779,7 +773,6 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			action: "issue_assignment",
 			managed: true,
 			task,
-			role: "primary",
 		}) as const;
 
 	const assigned = (ports: ClonePorts) => {
@@ -796,17 +789,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await expect(
 			viaSocket(service, agentNew(task.id), coordinator),
 		).rejects.toThrow(
-			/は Issue https:\/\/github\.com\/o\/app\/issues\/123 をリンクしています。メンバーは issue assign で始めてください.*--task 1 --primary --repo https:\/\/github\.com\/o\/app --workspace w1 --branch <branch> --worktree-name <folder> --name <name> /u,
-		);
-		// The Issue's one agent is the primary: a secondary one is the pull request's.
-		await expect(
-			viaSocket(
-				service,
-				agentNew(task.id).with(-1, "--secondary"),
-				coordinator,
-			),
-		).rejects.toThrow(
-			/副担当は PR に付けます.*issue assign <その PR の URL> --task 1 --secondary --repo /u,
+			/は Issue https:\/\/github\.com\/o\/app\/issues\/123 をリンクしています。メンバーは issue assign で始めてください.*--task 1 --repo https:\/\/github\.com\/o\/app --workspace w1 --branch <branch> --worktree-name <folder> --name <name> /u,
 		);
 		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
 	});
@@ -869,7 +852,6 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 					profile: "claude",
 					managed: true,
 					task: task.id,
-					role: "primary",
 				},
 				caller: coordinator,
 				asker: "leader",
@@ -1040,7 +1022,6 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				profile: "claude",
 				managed: true,
 				task: task.id,
-				role: "primary",
 				name: "worker",
 				branch: "investigate",
 				worktreeName: "app_investigate",
@@ -1066,7 +1047,6 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 				profile: "claude",
 				managed: true,
 				task: task.id,
-				role: "primary",
 			},
 			undefined,
 		);
@@ -1227,7 +1207,6 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			"--name",
 			"worker",
 			...more,
-			"--primary",
 		];
 		/** A world where a folder opened by its path becomes the Workspace `w9`. */
 		function pathWorld() {

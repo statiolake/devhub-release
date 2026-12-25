@@ -37,6 +37,8 @@ import type { SettingsProblem } from "../../../model/settingsProblems.js";
 import type { TaskStore } from "../../orchestrator/taskStore.js";
 import type { EndedTaskAgents } from "../../shell/endedTaskAgents.js";
 import type { OrchestratorForks } from "../../shell/orchestratorForks.js";
+import type { ChildAgents } from "../../shell/childAgents.js";
+import type { SessionMetaKeeper } from "../../shell/sessionMetaKeeper.js";
 import type { EscalationFolders } from "../../shell/escalationFolders.js";
 import type { OrchestratorHome } from "../../shell/orchestratorHome.js";
 import type { OrchestratorService } from "../../orchestrator/orchestratorService.js";
@@ -111,6 +113,10 @@ export interface TellPorts
 	 * asks as the leader, never as the person.
 	 */
 	readonly forks: Pick<OrchestratorForks, "isFork">;
+	/** The Agents an Agent starts for a part of its own work (`agent child`). */
+	readonly children: Pick<ChildAgents, "start" | "tellParent">;
+	/** The model an Agent was given over its profile's own. */
+	readonly modelOf: SessionMetaKeeper["modelOf"];
 	/**
 	 * The tasks and what is recorded with them, and what they are written with
 	 * where the plan has no rule about it; what it has one about goes through
@@ -328,7 +334,6 @@ export type TellOrchestrator = Pick<
 			| "unlinkPull"
 			| "bindTask"
 			| "succeedTaskAgent"
-			| "choosePrimary"
 			| "placementProblem"
 			| "plan"
 			| "setPriorityOrder"
@@ -351,6 +356,7 @@ export type TellOrchestrator = Pick<
 			| "withdraw"
 			| "screen"
 			| "reraiseEscalation"
+			| "returnsAnswered"
 			| "recheck";
 		answers: "answerFor" | "acknowledge";
 		endings: "finishTask" | "dropTask" | "cleanupTask";
@@ -369,7 +375,7 @@ export type TellOrchestrator = Pick<
 			| "dropFork"
 			| "dropWaitingForks";
 		lines: "tellLeader" | "emit" | "eventLog";
-		members: "agentsOf" | "beginStart" | "taskHeldBy" | "taskOf";
+		members: "agentsOf" | "beginStart" | "starting" | "taskHeldBy" | "taskOf";
 		memberWords: "runBackground" | "instructAgent";
 		cardReads: "readCards";
 		cards: "cardState";

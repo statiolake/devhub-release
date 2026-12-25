@@ -433,6 +433,7 @@ export function answerFrom(value: unknown): AnswerDelivery | undefined {
     ...(typeof value["passed"] === "string" ? { passed: value["passed"] } : {}),
     ...(value["others"] === undefined ? {} : { others }),
     ...(value["othersFollow"] === true ? { othersFollow: true as const } : {}),
+    ...(value["sifting"] === true ? { sifting: true as const } : {}),
   };
 }
 

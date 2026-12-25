@@ -380,64 +380,30 @@ describe("devhub --tell's arguments", () => {
 			expect(refusal(...verb, "--unmanaged", "--task", "3")).toBe(
 				"--unmanaged と --task は一緒に使えません。タスクに付けるなら --managed、マスターのものにするなら --task を外してください。",
 			);
-		expect(
-			told("agent", "new", "--managed", "--task", "3", "--primary"),
-		).toEqual({
+		expect(told("agent", "new", "--managed", "--task", "3")).toEqual({
 			verb: "agent-new",
 			managed: true,
 			task: 3,
-			role: "primary",
 		});
 	});
 
-	it("requires --primary or --secondary with a task, never choosing one", () => {
-		expect(
-			told("agent", "new", "--managed", "--task", "3", "--secondary"),
-		).toMatchObject({ task: 3, role: "secondary" });
-		expect(refusal("agent", "new", "--managed", "--task", "3")).toMatch(
-			/^agent new --task には --primary か --secondary を付けてください/u,
+	it("binds one Agent to a task, with no role to give", () => {
+		expect(refusal("agent", "new", "--task", "3", "--secondary")).toMatch(
+			/--secondary/u,
 		);
-		expect(refusal("agent", "new", "--managed", "--primary")).toMatch(
-			/--task <t> を一緒に付けるか/u,
-		);
-		expect(
-			refusal("agent", "new", "--task", "3", "--primary", "--secondary"),
-		).toMatch(/一緒に使えません/u);
-		expect(refusal("issue", "assign", "u", "--task", "3")).toMatch(
-			/^issue assign --task には --primary か --secondary を付けてください/u,
-		);
-		expect(refusal("issue", "assign", "u", "--secondary")).toMatch(
-			/--task <t> を一緒に付けるか/u,
-		);
-		expect(told("task", "bind", "3", "A", "--primary")).toEqual({
+		expect(told("task", "bind", "3", "A")).toEqual({
 			verb: "task-bind",
-			id: 3,
-			agents: ["A"],
-			role: "primary",
-		});
-		expect(told("task", "bind", "3", "A", "B", "--secondary")).toMatchObject({
-			agents: ["A", "B"],
-			role: "secondary",
-		});
-		expect(refusal("task", "bind", "3", "A")).toMatch(
-			/--primary.*--secondary/u,
-		);
-		expect(refusal("task", "bind", "3", "A", "B", "--primary")).toMatch(
-			/主担当は 1 体/u,
-		);
-		expect(told("task", "primary", "3", "A")).toEqual({
-			verb: "task-primary",
 			id: 3,
 			agent: "A",
 		});
-		expect(refusal("task", "primary", "3")).toMatch(
-			/^task primary には <task> <agent> を付けてください/u,
+		expect(refusal("task", "bind", "3", "A", "B")).toMatch(
+			/task bind には <task> <agent>/u,
 		);
 	});
 
 	it("refuses agent keep, saying the task way of parking an agent", () => {
 		expect(refusal("agent", "keep", "A", "--note", "x")).toMatch(
-			/task bind T A --primary.*task after T.*task gate new --before T/u,
+			/task bind T A.*task after T.*task gate new --before T/u,
 		);
 	});
 
@@ -536,16 +502,7 @@ describe("devhub --tell's arguments", () => {
 
 	it("reads agent new and issue assign with --task", () => {
 		expect(
-			told(
-				"agent",
-				"new",
-				"--workspace",
-				"w",
-				"--managed",
-				"--task",
-				"task=4",
-				"--primary",
-			),
+			told("agent", "new", "--workspace", "w", "--managed", "--task", "task=4"),
 		).toMatchObject({ verb: "agent-new", task: 4 });
 		expect(
 			told(
@@ -555,10 +512,9 @@ describe("devhub --tell's arguments", () => {
 				"--root",
 				"--task",
 				"#5",
-				"--primary",
 			),
 		).toMatchObject({ verb: "issue-assign", task: 5 });
-		expect(refusal("agent", "new", "--task", "x", "--primary")).toMatch(
+		expect(refusal("agent", "new", "--task", "x")).toMatch(
 			/はタスクの id ではありません/u,
 		);
 	});
@@ -1222,14 +1178,8 @@ describe("devhub --tell task", () => {
 			estimate: "S",
 			scope: [],
 		});
-		expect(told("task", "bind", "3", "a", "b", "--secondary")).toEqual({
-			verb: "task-bind",
-			id: 3,
-			agents: ["a", "b"],
-			role: "secondary",
-		});
-		expect(refusal("task", "bind", "3", "a", "b")).toMatch(
-			/task bind には <task> <agent> --primary/u,
+		expect(refusal("task", "bind", "3")).toMatch(
+			/task bind には <task> <agent>/u,
 		);
 		expect(told("task", "unbind", "3", "a")).toEqual({
 			verb: "task-unbind",
@@ -1661,7 +1611,7 @@ describe("devhub --tell task gate", () => {
 				"--until",
 				"external:Bob の返事",
 				"--until",
-				"cmd:'curl -fsS https://x/health' every=10m",
+				"changed:acme/web#9",
 				"--until",
 				"time:2026-11-20T09:00",
 				"--by",
@@ -1675,11 +1625,7 @@ describe("devhub --tell task gate", () => {
 			after: ["t2"],
 			until: [
 				{ kind: "external", what: "Bob の返事" },
-				{
-					kind: "cmd",
-					command: "curl -fsS https://x/health",
-					everyMs: 600_000,
-				},
+				{ kind: "changed", item: "https://github.com/acme/web/issues/9" },
 				{ kind: "time", at: Date.parse("2026-11-20T09:00") },
 			],
 			by: "upstream maintainer",
@@ -1804,10 +1750,10 @@ describe("devhub --tell task gate", () => {
 		).toContain("--until time:2026-12-20T18:00");
 	});
 
-	it("refuses an unknown kind with the list, a bad item, a short interval, a gate that holds nothing", () => {
+	it("refuses an unknown kind with the list, a bad item, a command, a gate that holds nothing", () => {
 		const gate = (...rest: string[]) =>
 			refusal("task", "gate", "new", "--before", "3", ...rest);
-		expect(gate("--until", "deployed:x")).toMatch(/cmd:、.*external:/u);
+		expect(gate("--until", "deployed:x")).toMatch(/time:、external:/u);
 		expect(gate("--until", "changed:#12")).toMatch(
 			/は Issue でも PR でもありません/u,
 		);
@@ -1821,12 +1767,12 @@ describe("devhub --tell task gate", () => {
 			/は Issue でも PR でもありません/u,
 		);
 		expect(gate("--until", "cmd:true every=10s")).toMatch(
-			/1m 以上にしてください/u,
+			/cmd: はなくなりました/u,
 		);
 		expect(gate("--until", "time:soon")).toMatch(/ISO の日時/u);
 		expect(gate("--until", "task-done:7")).toMatch(/計画の辺です/u);
 		expect(gate()).toMatch(/には --until/u);
-		expect(refusal("task", "gate", "new", "--until", "cmd:true")).toMatch(
+		expect(refusal("task", "gate", "new", "--until", "external:x")).toMatch(
 			/には --before/u,
 		);
 	});

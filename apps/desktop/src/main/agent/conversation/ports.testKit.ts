@@ -44,6 +44,7 @@ export function conversationWith(
 		adapter: given.adapter,
 		publish: given.publish ?? (() => undefined),
 		changed: given.changed ?? (() => undefined),
+		used: given.used ?? (() => undefined),
 		clock: given.clock ?? SYSTEM_CLOCK,
 		held: given.held ?? HELD_IN_MEMORY,
 		asides: given.asides ?? NO_FORK,

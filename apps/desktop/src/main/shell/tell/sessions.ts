@@ -25,7 +25,7 @@ export interface TellSessionsParts {
 	readonly profiles: Pick<AgentProfiles, "configured">;
 	/** What the CLIs keep of the sessions that ran in a folder. */
 	readonly past: Pick<PastSessions, "listed" | "kept">;
-	readonly meta: Pick<SessionMetaKeeper, "known" | "set">;
+	readonly meta: Pick<SessionMetaKeeper, "known" | "modelOf" | "set">;
 	readonly folderOpens: Pick<FolderOpens, "ask">;
 	/** How a session is gone on with. */
 	readonly goOn: Pick<WorktreeResume, "resumeUnfocused">;

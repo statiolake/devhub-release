@@ -5,7 +5,6 @@
  * are its command is not here.
  */
 
-import { onePrimary } from "../../../model/taskAgents.js";
 import { conditionsChecked, beforeChecked } from "../../../model/gateRules.js";
 import { readFilePosition } from "../../../model/devhubLink.js";
 import { PENDING_STATES } from "../../../model/escalations.js";
@@ -32,7 +31,6 @@ import {
 	type PaneCommandName,
 } from "../../../model/paneCommands.js";
 import { askHow, RAISE_NEW } from "../../../model/ruleCards.js";
-import type { TaskRole } from "../../../model/taskAgents.js";
 import {
 	typedAgentName,
 	count,
@@ -77,39 +75,6 @@ import {
 import { parseSince, parseUntil } from "./tokens.js";
 import { Refusal } from "../../../model/refusal.js";
 import { isEnvironmentName } from "../../../model/agentProfile.js";
-
-/** `--primary` / `--secondary`: the role, or undefined when neither is given. */
-function roleFlag(
-	line: Flagged<"primary" | "secondary">,
-): TaskRole | undefined {
-	const primary = line.has("primary");
-	const secondary = line.has("secondary");
-	if (primary && secondary)
-		throw new Refusal(
-			"--primary と --secondary は一緒に使えません (タスクの主担当は 1 体で、ほかは副担当)。どちらかにしてください。",
-		);
-	return primary ? "primary" : secondary ? "secondary" : undefined;
-}
-
-/**
- * `--primary` / `--secondary` beside `--task` (`agent new`): required with
- * it, refused without it — never chosen for the caller.
- */
-function roleOnTask(
-	line: Flagged<"primary" | "secondary" | "task">,
-	verb: string,
-): TaskRole | undefined {
-	const role = roleFlag(line);
-	if (line.has("task") && role === undefined)
-		throw new Refusal(
-			`${verb} --task には --primary か --secondary を付けてください: --primary は主担当にし (イベントとマスターの言葉が届く。前の主担当は副担当として残る)、--secondary は主担当の横に付けます (並行の検証役など)。`,
-		);
-	if (!line.has("task") && role !== undefined)
-		throw new Refusal(
-			`--primary / --secondary はタスクでのエージェントの役割です。--task <t> を一緒に付けるか、外してください。`,
-		);
-	return role;
-}
 
 /**
  * `--managed` / `--unmanaged`: true, false, or undefined when neither is
@@ -310,7 +275,6 @@ export const LINES: {
 			meta: line.value("meta"),
 			managed: managedOnTask(line),
 			task: line.value("task"),
-			role: roleOnTask(line, "agent new"),
 			model: line.value("model"),
 			branch: line.value("branch"),
 			worktreeName: line.value("worktree-name"),
@@ -612,7 +576,6 @@ export const LINES: {
 				name: line.value("name"),
 				managed: managedOnTask(line),
 				task: line.value("task"),
-				role: roleOnTask(line, "issue assign"),
 				model: line.value("model"),
 			}),
 		};
@@ -903,6 +866,12 @@ export const LINES: {
 		}
 		if (body === undefined)
 			problems.push("--body を付けてください (Markdown、標準入力なら -)。");
+		const returned = line.value("returned");
+		const reply = line.value("reply");
+		if ((returned === undefined) !== (reply === undefined))
+			problems.push(
+				"--returned <差し戻されたエスカレーション> と --reply <差し戻しの理由への返事> は一緒に付けます。",
+			);
 		if (
 			title === undefined ||
 			task === undefined ||
@@ -919,6 +888,9 @@ export const LINES: {
 			kind,
 			task,
 			...defined({ step, options: line.value("option") }),
+			...(returned === undefined || reply === undefined
+				? {}
+				: { returned: { id: returned, reply } }),
 			...(event === undefined
 				? {}
 				: { suppress: { event, ...defined({ pr }) } }),
@@ -966,7 +938,11 @@ export const LINES: {
 			throw new Refusal(
 				`escalation reraise は文面を変えません: ${escalationRef(id)} を同じ文面のまま上げ直すだけです (--title、--body は付けない)。文面を変えるなら、上げ直さず ${RAISE_NEW} (前の文面は escalation show ${String(id)} で読めます)。`,
 			);
-		return { verb: "escalation-reraise", id };
+		return {
+			verb: "escalation-reraise",
+			id,
+			...defined({ reply: line.value("reply") }),
+		};
 	},
 	"escalation-list": (line) => {
 		if (line.has("class"))
@@ -1280,16 +1256,6 @@ export const LINES: {
 				"タスクのリンクにはもうラベルがありません。task link には <task> <pull request> を URL だけで付けてください。何もリンクしていません。",
 			);
 		return { verb: "task-link", id: line.value("id")!, url };
-	},
-	"task-bind": (line) => {
-		const agents = line.rest("agents");
-		const role = roleFlag(line);
-		if (agents.length === 0 || role === undefined)
-			throw new Refusal(
-				"task bind には <task> <agent> --primary (タスクの主担当: 1 体) か <task> <agent>... --secondary (主担当の横: 並行の検証役など) を付けてください。",
-			);
-		onePrimary(agents, role);
-		return { verb: "task-bind", id: line.value("id")!, agents, role };
 	},
 	"task-done": (line) => {
 		// Done leaves nothing behind: handing on the rest is a named

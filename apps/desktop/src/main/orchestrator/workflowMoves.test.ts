@@ -108,7 +108,7 @@ describe("guarded moves: a move on GitHub a guard forbids is the task's workflow
 		});
 		const task = run.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
 		// Its member, idle: a task with none has its start_member first.
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		/** Someone (an agent's `gh`, the person in GitHub's UI) moves the card. */
 		const move = async (name: string, state: "open" | "closed" = "open") => {

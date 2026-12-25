@@ -11,14 +11,13 @@ import { sessionId } from "../../model/ids.js";
 import { workspaceRoot } from "../../model/location.js";
 import { aWorkspaceId } from "../../model/ids.testKit.js";
 import { taskId } from "../../model/orchestrationIds.js";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-	TokenIndex,
-	TOKEN_RETENTION_MS,
-	type UsedTokens,
-} from "../../model/tokenIndex.js";
+import type { LiveRequest } from "../../model/tokenRequest.js";
+import { importAsides, importIndex, type Billed } from "./importEarlier.js";
+import { UsageStore } from "./usageStore.js";
 import {
 	canonicalModel,
 	costOf,
@@ -32,7 +31,6 @@ import {
 	weightedParts,
 } from "../../model/tokenPrices.js";
 import {
-	type ApiUse,
 	buildTokenReport,
 	resolveRange,
 	type SessionOwner,
@@ -40,9 +38,14 @@ import {
 } from "../../model/tokenReport.js";
 import { claudeUsage, codexUsage } from "../../model/tokenTranscripts.js";
 import type { TokenReportWire } from "../../ipc/tokenUsage.js";
+import {
+	makeScratchDir,
+	removeScratchDir,
+} from "../../model/scratch.testKit.js";
 import { WRITTEN } from "../storage/written.testKit.js";
 import {
 	TokenUsageService,
+	TRANSCRIPTS_BACK_MS,
 	transcriptOfFile,
 	type TokenSource,
 } from "./tokenUsageService.js";
@@ -126,12 +129,12 @@ function machineWithFixtures(): FakeMachine {
 function serviceOn(
 	machine: TranscriptMachine,
 	options: {
-		saved?: { value: unknown };
+		store?: UsageStore;
+		billed?: Billed;
 		remote?: TranscriptMachine;
 		now?: () => number;
 	} = {},
 ): TokenUsageService {
-	const saved = options.saved ?? { value: undefined };
 	const sources: TokenSource[] = [
 		{ root: { machine: THIS_MACHINE, cli: "claude", root: CLAUDE }, machine },
 		{ root: { machine: THIS_MACHINE, cli: "codex", root: CODEX }, machine },
@@ -150,10 +153,10 @@ function serviceOn(
 	];
 	return new TokenUsageService({
 		sources: async () => sources,
-		load: async () => saved.value,
-		save: async (value) => {
-			saved.value = JSON.parse(JSON.stringify(value()));
-		},
+		store: options.store ?? UsageStore.in(),
+		path: "/devhub/token-usage.db",
+		earlier: async () => undefined,
+		billed: options.billed ?? (() => false),
 		now: options.now ?? (() => NOW),
 	});
 }
@@ -389,26 +392,20 @@ describe("the prices", () => {
 	});
 });
 
-describe("the index", () => {
-	it("keeps a streamed response once, at the largest of each count", () => {
-		const index = new TokenIndex();
-		const { events, state } = claudeUsage(
-			fixture("claude-session.jsonl").toString("utf8"),
-			{},
-		);
-		index.ingest(
-			{ machine: THIS_MACHINE, cli: "claude", path: MAIN, session: SESSION },
-			{ start: 0, consumed: 1, size: 1, mtimeMs: NOW, state, events },
-			NOW,
-		);
-		const records = [...index.records()];
-		expect(records.map((one) => one.key)).toEqual([
+describe("the store", () => {
+	it("keeps a streamed response once, at the largest of each count", async () => {
+		const machine = new FakeMachine();
+		machine.put(MAIN, fixture("claude-session.jsonl"));
+		const service = serviceOn(machine);
+		await service.refresh();
+		const records = service.records();
+		expect(records.map((one) => one.key).sort()).toEqual([
 			"msg_1",
 			"msg_2",
-			"msg_side",
 			"msg_3",
+			"msg_side",
 		]);
-		expect(records[0]!.counts.output).toBe(200);
+		expect(records.find((one) => one.key === "msg_1")!.counts.output).toBe(200);
 	});
 
 	it("keeps a request once across files: a resumed session's copy adds nothing", async () => {
@@ -419,7 +416,7 @@ describe("the index", () => {
 		);
 		const service = serviceOn(machine);
 		await service.refresh();
-		expect(service.index.size).toBe(4 + 2 + 2);
+		expect(service.records().length).toBe(4 + 2 + 2);
 	});
 
 	it("reads a file in pieces to the same requests as whole", async () => {
@@ -439,7 +436,8 @@ describe("the index", () => {
 		machine.put(ROLLOUT, rollout);
 		await pieces.refresh();
 		const keys = (service: TokenUsageService) =>
-			[...service.index.records()]
+			service
+				.records()
 				.filter((one) => one.subagent !== "abc123")
 				.map((one) => [one.key, one.counts])
 				.sort();
@@ -448,8 +446,8 @@ describe("the index", () => {
 
 	it("reads only what was written since, and nothing after a restart", async () => {
 		const machine = machineWithFixtures();
-		const saved = { value: undefined as unknown };
-		const service = serviceOn(machine, { saved });
+		const store = UsageStore.in();
+		const service = serviceOn(machine, { store });
 		await service.refresh();
 		expect(machine.reads.find((one) => one.path === MAIN)?.offset).toBe(0);
 		const size = fixture("claude-session.jsonl").length;
@@ -475,16 +473,14 @@ describe("the index", () => {
 		expect(machine.reads.map((one) => [one.path, one.offset])).toEqual([
 			[MAIN, size],
 		]);
-		await service.save();
-		// A restart: the saved index, read from where it was.
+		// A restart: read from where it was.
 		machine.reads.length = 0;
-		const again = serviceOn(machine, { saved });
+		const again = serviceOn(machine, { store });
 		await again.refresh();
 		expect(machine.reads).toEqual([]);
-		expect(again.index.size).toBe(service.index.size);
+		expect(again.records().length).toBe(service.records().length);
 		expect(
-			[...again.index.records()].find((one) => one.key === "msg_4")?.counts
-				.input,
+			again.records().find((one) => one.key === "msg_4")?.counts.input,
 		).toBe(7);
 	});
 
@@ -496,16 +492,11 @@ describe("the index", () => {
 				fixture("claude-session.jsonl"),
 			);
 			for (const path of gone) machine.files.delete(path);
-			const kept = { value: saved };
-			const service = serviceOn(machine, { saved: kept });
+			const store = UsageStore.in();
+			await importIndex(store, saved, () => false);
+			const service = serviceOn(machine, { store });
 			await service.refresh();
-			await service.save();
-			const totals = totalsOf(service);
-			// And so after the next start, of the file as it is written now.
-			const again = serviceOn(machine, { saved: kept });
-			await again.refresh();
-			expect(totalsOf(again)).toEqual(totals);
-			return totals;
+			return totalsOf(service);
 		};
 		const totalsOf = (service: TokenUsageService) =>
 			service.report({ range: "days7", by: "role" }, context).totals;
@@ -519,13 +510,7 @@ describe("the index", () => {
 		expect((await read([ROLLOUT])).requests).toBe(whole.requests - 2);
 	});
 
-	it("leaves the saved index alone when nothing was read this run", async () => {
-		const saved = { value: { version: 1, kept: true } as unknown };
-		await serviceOn(machineWithFixtures(), { saved }).save();
-		expect(saved.value).toEqual({ version: 1, kept: true });
-	});
-
-	it("reads a rewritten file again from the start", async () => {
+	it("reads a rewritten file again from the start, and keeps what it said before", async () => {
 		const machine = machineWithFixtures();
 		const service = serviceOn(machine);
 		await service.refresh();
@@ -544,31 +529,124 @@ describe("the index", () => {
 			),
 		);
 		await service.refresh();
-		const keys = [...service.index.records()].map((one) => one.key);
+		const keys = service.records().map((one) => one.key);
 		expect(keys).toContain("msg_new");
-		expect(keys).not.toContain("msg_1");
+		expect(keys).toContain("msg_1");
 	});
 
-	it("lets go of what is older than the retention", () => {
-		const index = new TokenIndex();
-		const { events, state } = claudeUsage(
-			fixture("claude-session.jsonl").toString("utf8"),
-			{},
-		);
-		index.ingest(
-			{ machine: THIS_MACHINE, cli: "claude", path: MAIN, session: SESSION },
-			{ start: 0, consumed: 1, size: 1, mtimeMs: NOW, state, events },
-			NOW,
-		);
-		// msg_3 is from the day before: gone a retention after it, the rest not.
-		index.prune(
-			Date.parse("2026-11-12T20:00:00.000Z") + TOKEN_RETENTION_MS + 1,
-		);
-		expect([...index.records()].map((one) => one.key)).toEqual([
-			"msg_1",
-			"msg_2",
-			"msg_side",
+	it("keeps a request however old, and its transcript's reading only while that is listed", async () => {
+		const machine = machineWithFixtures();
+		let now = NOW;
+		const store = UsageStore.in();
+		const service = serviceOn(machine, { store, now: () => now });
+		await service.refresh();
+		expect(store.file(THIS_MACHINE, MAIN)).toBeDefined();
+		machine.files.clear();
+		now += TRANSCRIPTS_BACK_MS + 1;
+		await service.refresh();
+		expect(store.file(THIS_MACHINE, MAIN)).toBeUndefined();
+		expect(service.records()).toHaveLength(8);
+	});
+
+	const live = (more: Partial<LiveRequest> = {}): LiveRequest => ({
+		key: "msg_1",
+		at: NOW,
+		model: "claude-opus-5-5",
+		session: SESSION,
+		counts: {
+			input: 10,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite5m: 0,
+			cacheWrite1h: 0,
+		},
+		...more,
+	});
+	const heardOn = (machine: MachineId, request: LiveRequest, api = false) => ({
+		cli: "claude" as const,
+		owner: { ...OWNER, machine },
+		request,
+		api,
+	});
+
+	it("counts what an Agent's CLI was answered at once, on any machine, and the transcript completes it", async () => {
+		const machine = new FakeMachine();
+		const service = serviceOn(machine);
+		const box = machineOfHost("box");
+		service.heard([
+			heardOn(THIS_MACHINE, live({ subagent: "toolu_1" }), true),
+			heardOn(box, live({ key: "msg_far" }), true),
 		]);
+		expect(service.records().map((one) => [one.key, one.machine])).toEqual([
+			["msg_1", THIS_MACHINE],
+			["msg_far", box],
+		]);
+		expect(service.ownerOf(box, "claude", SESSION)?.name).toBe("Builder");
+		const before = service.apiBilledCost(0, NOW).cost;
+		machine.put(MAIN, fixture("claude-session.jsonl"));
+		await service.refresh();
+		const one = service.records().find(({ key }) => key === "msg_1")!;
+		// Once, at the most each said, and still the API's.
+		expect(one.counts.output).toBe(200);
+		expect(one.api).toBe(true);
+		expect(one.cwd).toBe("/work/app");
+		expect(service.apiBilledCost(0, NOW).cost).toBeGreaterThan(before);
+	});
+
+	it("keeps what could not be written, counts it, and writes it later", () => {
+		const store = UsageStore.in();
+		const write = vi.spyOn(store, "heard").mockImplementation(() => {
+			throw new Error("disk full");
+		});
+		const service = serviceOn(new FakeMachine(), { store });
+		service.heard([heardOn(THIS_MACHINE, live(), true)]);
+		service.heard([heardOn(THIS_MACHINE, live({ key: "msg_2" }), true)]);
+		expect(service.records()).toEqual([]);
+		const cost = service.apiBilledCost(0, NOW).cost;
+		expect(cost).toBeGreaterThan(0);
+		write.mockRestore();
+		service.flush();
+		expect(service.records()).toHaveLength(2);
+		expect(service.apiBilledCost(0, NOW).cost).toBeCloseTo(cost);
+		service.flush();
+		expect(service.records()).toHaveLength(2);
+	});
+
+	it("is a private file read again after a restart; one that is none is set aside, and a newer DevHub's left", () => {
+		const directory = makeScratchDir("token-usage");
+		const path = join(directory, "token-usage.db");
+		const first = UsageStore.open(path);
+		expect(first.refused).toBeUndefined();
+		serviceOn(new FakeMachine(), { store: first.store }).heard([
+			heardOn(THIS_MACHINE, live()),
+		]);
+		first.store.close();
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+		const again = UsageStore.open(path);
+		expect([...again.store.requests(0, NOW)]).toHaveLength(1);
+		expect(again.store.ownerOf(THIS_MACHINE, "claude", SESSION)?.name).toBe(
+			"Builder",
+		);
+		again.store.close();
+
+		const db = new DatabaseSync(path);
+		db.exec("PRAGMA user_version = 99");
+		db.close();
+		const newer = UsageStore.open(path);
+		expect(newer.refused?.summary).toContain("新しい DevHub");
+		expect([...newer.store.requests(0, NOW)]).toEqual([]);
+		expect(existsSync(`${path}.corrupt`)).toBe(false);
+
+		writeFileSync(path, "not a database, whatever its name says ".repeat(40));
+		const damaged = UsageStore.open(path);
+		expect(damaged.refused?.summary).toContain("読めませんでした");
+		expect(existsSync(`${path}.corrupt`)).toBe(true);
+		serviceOn(new FakeMachine(), { store: damaged.store }).heard([
+			heardOn(THIS_MACHINE, live()),
+		]);
+		expect([...damaged.store.requests(0, NOW)]).toHaveLength(1);
+		damaged.store.close();
+		removeScratchDir(directory);
 	});
 
 	it("reads an SSH host's folders when a report is due, not at every reading", async () => {
@@ -585,11 +663,9 @@ describe("the index", () => {
 		expect(remote.lists).toBe(1);
 		await service.refresh({ remote: "now" });
 		expect(remote.lists).toBe(2);
-		expect(
-			[...service.index.records()].every(
-				(one) => one.file.machine === "ssh:box",
-			),
-		).toBe(true);
+		expect(service.records().every((one) => one.machine === "ssh:box")).toBe(
+			true,
+		);
 	});
 });
 
@@ -603,7 +679,7 @@ describe("the report", () => {
 		service.observe([{ cli: "claude", session: SESSION, owner: OWNER }]);
 		await service.refresh();
 		return buildTokenReport({
-			records: service.index.records(),
+			records: service.records(),
 			ownerOf: (machine, cli, session) =>
 				service.ownerOf(machine, cli, session),
 			tasks,
@@ -648,7 +724,7 @@ describe("the report", () => {
 		await service.refresh();
 		const want = { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
 		const models = new Set<string>();
-		for (const one of service.index.records()) {
+		for (const one of service.records()) {
 			const at = ratesFor(one.model, one.counts, one.fast === true);
 			if (at === undefined) continue;
 			want.input += one.counts.input;
@@ -772,32 +848,23 @@ describe("the report", () => {
 });
 
 describe("DevHub's API spend", () => {
-	const billedFor = (
-		machine: MachineId,
-		session: string,
-		asides: readonly UsedTokens[] = [],
-	): ApiUse => ({
-		billed: (m, s) => m === machine && s === session,
-		asides: () => asides,
-	});
+	const billedFor =
+		(machine: MachineId, session: string): Billed =>
+		(m, s) =>
+			m === machine && s === session;
 
-	it("reads the transcripts itself: no report asked for, no Agent seen running", async () => {
-		const machine = machineWithFixtures();
-		const service = serviceOn(machine);
-		const billed = billedFor(THIS_MACHINE, SESSION);
-		// What is read so far is nothing; the sum starts a reading.
-		expect(service.apiBilledCost(0, NOW, billed).cost).toBe(0);
-		await vi.waitFor(() => {
-			expect(service.apiBilledCost(0, NOW, billed).cost).toBeGreaterThan(0);
-		});
+	it("is summed from what is kept: no report asked for, no Agent seen running", async () => {
+		const costOn = async (billed: Billed) => {
+			const service = serviceOn(machineWithFixtures(), { billed });
+			// What is read so far is nothing.
+			expect(service.apiBilledCost(0, NOW).cost).toBe(0);
+			await service.refresh();
+			return service.apiBilledCost(0, NOW).cost;
+		};
+		expect(await costOn(billedFor(THIS_MACHINE, SESSION))).toBeGreaterThan(0);
 		// Another session in the same time, or the same on another machine: none.
-		expect(
-			service.apiBilledCost(0, NOW, billedFor(THIS_MACHINE, "other")).cost,
-		).toBe(0);
-		expect(
-			service.apiBilledCost(0, NOW, billedFor(machineOfHost("box"), SESSION))
-				.cost,
-		).toBe(0);
+		expect(await costOn(billedFor(THIS_MACHINE, "other"))).toBe(0);
+		expect(await costOn(billedFor(machineOfHost("box"), SESSION))).toBe(0);
 	});
 
 	it("is not whole until this machine's Claude transcripts are read to their end, and says so when they cannot be", async () => {
@@ -808,8 +875,7 @@ describe("DevHub's API spend", () => {
 			Buffer.from(large.repeat(6)),
 		);
 		const service = serviceOn(machine);
-		const billed = billedFor(THIS_MACHINE, SESSION);
-		const unread = () => service.apiBilledCost(0, NOW, billed).unread;
+		const unread = () => service.apiBilledCost(0, NOW).unread;
 		expect(unread()).toEqual({ kind: "reading" });
 		await service.refresh();
 		expect(unread()).toEqual({ kind: "reading" });
@@ -829,48 +895,80 @@ describe("DevHub's API spend", () => {
 			machine.put(forked, fixture("claude-session.jsonl"));
 			for (const [path, file] of machine.files)
 				file.mtimeMs = path === first ? NOW : NOW - 60_000;
-			const saved = { value: undefined as unknown };
-			const service = serviceOn(machine, { saved });
+			const service = serviceOn(machine, {
+				billed: billedFor(THIS_MACHINE, SESSION),
+			});
 			await service.refresh();
-			const sum = (one: TokenUsageService) =>
-				one.apiBilledCost(0, NOW, billedFor(THIS_MACHINE, SESSION)).cost;
-			await service.save();
-			const again = serviceOn(machine, { saved });
-			await again.refresh();
-			expect(sum(again)).toBeCloseTo(sum(service));
-			return sum(service);
+			return service.apiBilledCost(0, NOW).cost;
 		};
 		const once = await cost(MAIN);
 		expect(once).toBeGreaterThan(0);
 		expect(await cost(forked)).toBeCloseTo(once);
 	});
 
-	it("counts a side question, which is in no transcript", () => {
-		const service = serviceOn(machineWithFixtures());
-		const counts = {
-			input: 1_000_000,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite5m: 0,
-			cacheWrite1h: 0,
-		};
-		const use = billedFor(THIS_MACHINE, "none", [
-			{ at: NOW - 1000, model: "claude-opus-5", counts },
+	it("counts the side questions an earlier DevHub kept, and what its index says the API paid for", async () => {
+		const store = UsageStore.in();
+		const service = serviceOn(new FakeMachine(), { store });
+		await importAsides(store, [
+			{
+				at: NOW - 1000,
+				model: "claude-opus-5",
+				counts: {
+					input: 1_000_000,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite5m: 0,
+					cacheWrite1h: 0,
+				},
+			},
 		]);
-		expect(service.apiBilledCost(0, NOW, use).cost).toBeCloseTo(5);
-		expect(service.apiBilledCost(NOW, NOW, use).cost).toBe(0);
+		expect(service.apiBilledCost(0, NOW).cost).toBeCloseTo(5);
+		expect(service.apiBilledCost(NOW, NOW).cost).toBe(0);
+		const file = (session: string, more: object) => ({
+			machine: THIS_MACHINE,
+			cli: "claude",
+			path: `/s/${session}`,
+			session,
+			state: {},
+			records: [],
+			...more,
+		});
+		// Paid for by a session that says it too, not the first that did.
+		await importIndex(
+			store,
+			{
+				index: {
+					version: 2,
+					files: [
+						file("first", {
+							records: [
+								{
+									k: "a",
+									t: NOW,
+									m: "claude-opus-5",
+									c: [1_000_000, 0, 0, 0, 0],
+								},
+							],
+						}),
+						file("fork", { copies: ["a"] }),
+					],
+				},
+			},
+			billedFor(THIS_MACHINE, "fork"),
+		);
+		expect(service.apiBilledCost(0, NOW).cost).toBeCloseTo(10);
 	});
 
 	it("says the same figure in the Task Manager's report", async () => {
-		const service = serviceOn(machineWithFixtures());
+		const service = serviceOn(machineWithFixtures(), {
+			billed: billedFor(THIS_MACHINE, SESSION),
+		});
 		await service.refresh();
-		const billed = billedFor(THIS_MACHINE, SESSION);
 		const report = service.report(
 			{ range: "days7", by: "agent" },
 			{
 				...context,
 				api: {
-					use: billed,
 					credit: {
 						from: 0,
 						spendUsd: 0,
@@ -882,7 +980,7 @@ describe("DevHub's API spend", () => {
 			},
 		);
 		expect(report.api?.devhub.cost).toBeCloseTo(
-			service.apiBilledCost(report.api!.from, NOW, billed).cost,
+			service.apiBilledCost(report.api!.from, NOW).cost,
 		);
 		expect(report.api?.devhub.cost).toBeGreaterThan(0);
 	});
@@ -903,7 +1001,7 @@ describe("the ranges", () => {
 		const today = resolveRange("today", NOW, {});
 		expect(new Date(today.from).getHours()).toBe(0);
 		const custom = resolveRange("custom", NOW, {}, { from: 0, to: NOW - 1 });
-		expect(custom.from).toBe(NOW - TOKEN_RETENTION_MS);
+		expect(custom.from).toBe(0);
 		expect(custom.to).toBe(NOW - 1);
 	});
 });

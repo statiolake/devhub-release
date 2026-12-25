@@ -69,6 +69,7 @@ import type { TellActs } from "./acts.js";
 import type { EndedTaskAgents } from "../endedTaskAgents.js";
 import type { EscalationFolders } from "../escalationFolders.js";
 import type { OrchestratorFeed } from "../orchestratorFeed.js";
+import type { ChildAgents } from "../childAgents.js";
 import type { OrchestratorForks } from "../orchestratorForks.js";
 import type { OrchestratorHome } from "../orchestratorHome.js";
 import { tellSessions, type TellSessionsParts } from "./sessions.js";
@@ -78,6 +79,7 @@ export interface TellParts extends TellSessionsParts {
 	readonly feed: Pick<OrchestratorFeed, "githubStatus">;
 	readonly home: OrchestratorHome;
 	readonly forks: OrchestratorForks;
+	readonly children: ChildAgents;
 	readonly escalationFolders: EscalationFolders;
 	readonly endedTaskAgents: EndedTaskAgents;
 	readonly services: LateServices;
@@ -137,6 +139,8 @@ export function tellPorts(parts: TellParts): TellPorts {
 			focus: () => parts.acts.focusOrchestrator(),
 		},
 		forks: parts.forks,
+		children: parts.children,
+		modelOf: (agent) => parts.meta.modelOf(agent),
 		endedTaskAgents: parts.endedTaskAgents,
 		escalationFolders: parts.escalationFolders,
 		// What `writeAgentSkill` wrote for this run, word for word.

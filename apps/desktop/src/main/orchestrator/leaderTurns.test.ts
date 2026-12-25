@@ -134,7 +134,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			cap: SAVING_FORK_CAP,
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -154,7 +154,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("tells the main leader each answer of the master's in one message: the escalation's summary, then the words verbatim under their own heading — never when it carries the answer itself", async () => {
 		const { run, started, ends } = forkWorld();
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const toRouter = () => run.to.filter((one) => one.agent === ORCH);
 		const told = (id: number) =>
 			toRouter().filter(
@@ -214,7 +214,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// so it has it there, once — no copy besides, now or on a later pass.
 		const plain = world();
 		const other = plain.service.tasks.newTask({ title: "B" });
-		plain.service.tasks.bindTask(other.id, [WORKER], "primary");
+		plain.service.tasks.bindTask(other.id, WORKER);
 		const own = plain.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -269,7 +269,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("sends the main leader an answer's copy once: the answer said again to another leader turn after a restart sends no second copy", async () => {
 		const { run, started } = forkWorld();
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -321,7 +321,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const first = run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -366,7 +366,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// escalation's title and body, saying why.
 		run.routerDone();
 		const later = run.service.tasks.newTask({ title: "告知" });
-		run.service.tasks.bindTask(later.id, [OTHER], "primary");
+		run.service.tasks.bindTask(later.id, OTHER);
 		const second = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -574,9 +574,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const { run, started, ends, firsts } = forkWorld();
 		run.status(ORCH, "working");
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
-		for (const name of ["a", "b", "c"])
+		for (const name of ["a", "b", "c", "d", "e"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
 		await settle();
 		// The first fork's first response is read: the rest start with it.
@@ -622,7 +622,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("starts the next waiting fork the moment one ends, the router in a turn", async () => {
 		const { run, started, ends } = forkWorld();
 		run.status(ORCH, "working");
-		for (const name of ["a", "b", "c", "d"])
+		for (const name of ["a", "b", "c", "d", "e", "f"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
 		await settle();
 		// The first fork's first response is read: the rest start with it.
@@ -639,13 +639,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("forks a pinned task's delivery while the router is in a turn, past the cap, as an ordinary one does", async () => {
 		const { run, started } = forkWorld();
 		run.status(ORCH, "working");
-		for (const name of ["a", "b", "c", "d"])
+		for (const name of ["a", "b", "c", "d", "e", "f"])
 			run.service.events.dispatch({ type: `custom.${name}`, text: name });
 		await settle();
 		// The first fork's first response is read: the rest start with it.
 		run.service.observe();
 		await settle();
-		// The cap is full and "d" waits.
+		// The cap is full and "f" waits.
 		expect(started).toHaveLength(FORK_CAP);
 		const pinned = run.service.tasks.newTask({ title: "P" });
 		run.service.tasks.setPinned(pinned.id, true);
@@ -915,7 +915,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 					: undefined,
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		run.service.directTalk.setDirectTalk(WORKER, false);
 		await tick();
@@ -994,7 +994,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			ready = true;
 			for (const id of started) listed(id);
 			const task = run.service.tasks.newTask({ title: "話し終えた" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.status(WORKER, "working");
 			await settle();
 			if (!hold) {

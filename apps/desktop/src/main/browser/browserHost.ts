@@ -935,7 +935,7 @@ export class BrowserHost {
 				this.takeOver(workspaceId);
 				return;
 			case "hand-back":
-				browser.control.handBack();
+				browser.control.handBack(action.words);
 				return;
 			case "decline":
 				browser.control.decline(action.words);

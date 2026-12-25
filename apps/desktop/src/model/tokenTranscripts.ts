@@ -11,7 +11,7 @@
  *   largest of each count across its lines — a stream that wrote an early
  *   block with a smaller `output_tokens` is not counted twice nor short. A
  *   resumed or forked session's file copies the earlier lines with their ids,
- *   so the id is kept across files too (`tokenIndex.ts`). Lines marked
+ *   so the id is kept across files too (`main/tokenUsage/usageStore.ts`). Lines marked
  *   `isSidechain` (a subagent's, written inline by older versions, or in its
  *   own file) are the subagent's. `<synthetic>` lines, which no request
  *   made, carry no usage.
@@ -29,6 +29,7 @@
 
 import { asRecord } from "./record.js";
 import { allTokens, type TokenCounts } from "./tokenPrices.js";
+import type { UsageEvent } from "./tokenRequest.js";
 
 /** What a message Claude Code wrote itself (an error, an interruption) names as its model. */
 export const SYNTHETIC_MODEL = "<synthetic>";
@@ -40,20 +41,6 @@ export type TokenCli = (typeof TOKEN_CLIS)[number];
 /** Whether the CLI of `kind` keeps transcripts tokens are counted from. */
 export function isTokenCli(kind: string): kind is TokenCli {
   return (TOKEN_CLIS as readonly string[]).includes(kind);
-}
-
-/** One request's usage, as a transcript says it. */
-export interface UsageEvent {
-  /** What makes it this request: duplicates share it. */
-  readonly key: string;
-  /** When, in ms since the epoch. */
-  readonly at: number;
-  readonly model: string;
-  readonly counts: TokenCounts;
-  /** Fast mode (`usage.speed`). */
-  readonly fast?: true;
-  /** A subagent's (`isSidechain`): its `agentId`, or `sidechain`. */
-  readonly subagent?: string;
 }
 
 /** What a file's lines say besides usage, kept with how far it was read. */

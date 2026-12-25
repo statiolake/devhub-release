@@ -21,6 +21,7 @@ import {
   Cross,
   External,
   Give,
+  Pencil,
   Pick,
   Plus,
   Reload,
@@ -174,6 +175,7 @@ export function BrowserToolbar({
   act,
   toPage,
   run,
+  writeWords,
   state,
   inFront,
   blankWithKeys,
@@ -188,6 +190,8 @@ export function BrowserToolbar({
    */
   readonly toPage: () => void;
   readonly run: (command: PaneCommand) => void;
+  /** Hand the browser back with words: opens the field for them. */
+  readonly writeWords: () => void;
   readonly state: BrowserState;
   /** Its tab is the browser's in front: `Cmd+L` is its. */
   readonly inFront: boolean;
@@ -294,13 +298,20 @@ export function BrowserToolbar({
       gone.has(one.leaves),
     ),
     clear,
-  ].map((one) => ({
+  ].map((one): RowMenuItem & { readonly name: string } => ({
     id: one.command,
     name: nameOf(one),
     label: labelOf(one),
     run: press(one),
     ...(can(one.command) ? {} : { enabled: false as const }),
   }));
+  if (gone.has("driving") && browser.holder === "person")
+    left.unshift({
+      id: "hand-back-with-words",
+      name: GIVE_WITH_WORDS,
+      label: GIVE_WITH_WORDS,
+      run: writeWords,
+    });
   return (
     // A browser's keys, over the page and while the toolbar has them, are
     // the binding table's (`browser_*`, `model/browserCommands.ts`).
@@ -330,7 +341,13 @@ export function BrowserToolbar({
       />
       {button(pick)}
       {button(external)}
-      <Driving browser={browser} run={run} state={state} gone={gone} />
+      <Driving
+        browser={browser}
+        run={run}
+        writeWords={writeWords}
+        state={state}
+        gone={gone}
+      />
       <span className="browser-toolbar-end">
         <NewTabSplit run={run} left={left} />
       </span>
@@ -338,10 +355,14 @@ export function BrowserToolbar({
   );
 }
 
+/** Handing back with a word for the Agent, as its button and its notice call it. */
+export const GIVE_WITH_WORDS = "ひとこと添えて返す…";
+
 /** Who has the browser, said where the eye already is. */
 function Driving({
   browser,
   run,
+  writeWords,
   state,
   gone,
 }: {
@@ -350,6 +371,8 @@ function Driving({
   readonly gone: ReadonlySet<Leaving>;
   /** Both of its buttons are `browser_take_over`, as its key is. */
   readonly run: (command: "browser_take_over") => void;
+  /** Hand back with words: opens the field for them. */
+  readonly writeWords: () => void;
   readonly state: BrowserState;
 }) {
   const keys = useKeysByLine();
@@ -360,6 +383,9 @@ function Driving({
     : state === "asked"
       ? "あなたの操作待ち"
       : "あなたが操作中";
+  // An Agent's name is as long as its task's title: the row says that one
+  // drives, and which is the tooltip's and the page's own note's.
+  const said = operated ? "操作中" : who;
   const last =
     operated && browser.lastAction !== undefined
       ? `: ${browser.lastAction}`
@@ -370,10 +396,10 @@ function Driving({
       {gone.has("who") ? null : (
         <span
           className="browser-who"
-          title={operated ? browser.lastAction : undefined}
+          title={operated ? `${who}${last}` : undefined}
         >
           <span className="browser-who-dot" />
-          {who}
+          {said}
         </span>
       )}
       <button
@@ -387,6 +413,11 @@ function Driving({
         {operated ? <Hand /> : <Give />}
         {gone.has("driving") ? null : name}
       </button>
+      {operated || gone.has("driving") ? null : (
+        <IconButton label={GIVE_WITH_WORDS} onClick={writeWords}>
+          <Pencil />
+        </IconButton>
+      )}
     </>
   );
 }

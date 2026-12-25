@@ -23,7 +23,6 @@ import type { TaskId } from "../../../model/orchestrationIds.js";
 import ts from "typescript";
 import { takeArgs } from "../../../model/commandLine.js";
 import { Refusal } from "../../../model/refusal.js";
-import type { TaskRole } from "../../../model/taskAgents.js";
 import type { TellSignature } from "../../../model/tellArguments.js";
 import {
 	VERB_CARDS,
@@ -448,7 +447,6 @@ interface Names {
 	readonly url?: string;
 	readonly repo?: string;
 	readonly task?: TaskId;
-	readonly role?: TaskRole;
 	readonly managed?: boolean;
 }
 
@@ -458,8 +456,7 @@ interface Names {
  * line starts an Agent of theirs; and all the line names is there: its
  * Workspace (a clone's own folder where it makes a worktree), profile and
  * action, and its task, with the Issue it assigns or, where it assigns a pull
- * request, the Issue that one is for. Where it adds a secondary member, the
- * primary one is at work on that Issue.
+ * request, the Issue that one is for.
  */
 async function missingOf(command: Starting): Promise<string | undefined> {
 	const names: Names = command;
@@ -480,10 +477,7 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 					repositoryUrl:
 						names.repo ?? names.url?.replace(/\/(?:issues|pull)\/.*$/u, ""),
 				},
-				agents:
-					names.role === "secondary" && issue !== undefined
-						? [{ name: "primary", meta: { issue } }]
-						: [],
+				agents: [],
 			},
 		],
 		checkoutOf: () =>
@@ -506,7 +500,11 @@ async function missingOf(command: Starting): Promise<string | undefined> {
 			orchestratorAgentId:
 				command.verb === "orchestrator-start" ? undefined : "leader",
 			tasks: { plan: () => ({ pending: () => [], preds: () => [] }) },
-			members: { agentsOf: () => [], beginStart: () => () => undefined },
+			members: {
+				agentsOf: () => [],
+				beginStart: () => () => undefined,
+				starting: () => false,
+			},
 			memberWords: { runBackground: begun },
 		},
 		taskStore: {

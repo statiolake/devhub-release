@@ -38,79 +38,57 @@ import {
 } from "./orchestratorWorld.testKit.js";
 
 describe("never swallowed: a DevHub bug is the person's, as a rule-based escalation", () => {
-	describe("the primary member (Task.primary)", () => {
-		it("sends the task's words to its primary, never to a secondary that worked or was bound later", () => {
+	describe("the task's member (Task.primary)", () => {
+		it("is the one Agent of the task: another is refused while it is open, and takes its place once it is stopped", () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [OTHER], "primary");
-			run.service.tasks.bindTask(task.id, [WORKER], "secondary");
-			run.status(WORKER, "working");
-			run.status(WORKER, "idle");
-			expect(run.store.task(task.id)!.primary).toBe(OTHER);
-			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
-				"live",
+			run.service.tasks.bindTask(task.id, OTHER);
+			expect(() => run.service.tasks.bindTask(task.id, WORKER)).toThrow(
+				/1 つのタスクのエージェントは 1 体です.*agent send .*agent child.*agent stop /u,
 			);
-			expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
-			expect(run.to.some((one) => one.agent === OTHER)).toBe(true);
-			expect(
-				run.service.board.taskWire(run.store.task(task.id)!).primaryAgentId,
-			).toBe(OTHER);
-		});
-
-		it("tells the leader at once when a task's agents have no primary, listing them with the verb to choose", async () => {
-			const run = world();
-			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [WORKER, OTHER], "secondary");
-			run.service.observe();
-			await tick();
-			const told = run.sent.join("\n");
-			expect(told).toContain("start_member");
-			expect(told).toContain(`%${String(task.id)} に動ける主担当がいません`);
-			expect(told).toContain(`task primary ${String(task.id)} <agent>`);
-			expect(told).toContain(`(${WORKER.slice(0, 8)})`);
-			expect(told).toContain(`(${OTHER.slice(0, 8)})`);
-			// Chosen: the words go to it.
-			run.service.tasks.choosePrimary(task.id, WORKER);
-			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
-				"live",
-			);
-		});
-
-		it("leaves the task with none when the primary is unbound, and never picks another", () => {
-			const run = world();
-			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
-			run.service.tasks.bindTask(task.id, [OTHER], "secondary");
-			run.store.unbind(task.id, WORKER, run.clock.now);
-			expect(run.store.task(task.id)!.primary).toBeUndefined();
-			expect(run.service.tasks.pickAgent(task.id)).toBeUndefined();
-		});
-
-		it("tells the leader of a closed secondary (stale_members), with unbind and primary", () => {
-			const run = world();
-			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
-			run.service.tasks.bindTask(task.id, [OTHER], "secondary");
+			// Bound again, it is the same one.
+			run.service.tasks.bindTask(task.id, OTHER);
 			run.agents.splice(
 				run.agents.findIndex((agent) => agent.id === OTHER),
 				1,
 			);
-			run.status(WORKER, "working");
-			run.status(WORKER, "idle");
-			run.service.observe();
-			const rows = run.store
-				.rows()
-				.filter((one) => one.kind === "stale_members");
-			expect(rows).toHaveLength(1);
-			expect(rows[0]!.marks).toBe(OTHER);
-			expect(rows[0]!.text).toContain(`task unbind ${String(task.id)} <agent>`);
+			run.service.tasks.bindTask(task.id, WORKER);
+			expect(run.store.task(task.id)!.primary).toBe(WORKER);
+			expect(run.store.task(task.id)!.agents.map((one) => one.agentId)).toEqual(
+				[OTHER, WORKER],
+			);
+			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
+				"live",
+			);
+			expect(run.to.filter((one) => one.agent === OTHER)).toEqual([]);
+			expect(run.to.some((one) => one.agent === WORKER)).toBe(true);
+			expect(
+				run.service.board.taskWire(run.store.task(task.id)!).primaryAgentId,
+			).toBe(WORKER);
 		});
 
-		it("routes an extension's message to an agent of a task to the task's primary (sendFromExtension), and leaves others' agents alone", () => {
+		it("leaves the task with none when it is unbound, never picks another, and tells the leader the ones before it", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
-			run.service.tasks.bindTask(task.id, [OTHER], "secondary");
+			run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
+			run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
+			run.store.unbind(task.id, WORKER, run.clock.now);
+			expect(run.store.task(task.id)!.primary).toBeUndefined();
+			expect(run.service.tasks.pickAgent(task.id)).toBeUndefined();
+			run.service.observe();
+			await tick();
+			const told = run.sent.join("\n");
+			expect(told).toContain("start_member");
+			expect(told).toContain(`%${String(task.id)} に動ける担当がいません`);
+			expect(told).toContain(`task bind ${String(task.id)} <agent>`);
+			expect(told).toContain(`(${OTHER.slice(0, 8)})`);
+		});
+
+		it("routes an extension's message to an agent of a task to the task's member (sendFromExtension), and leaves others' agents alone", () => {
+			const run = world();
+			const task = run.service.tasks.newTask({ title: "移行" });
+			run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
+			run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
 			expect(run.service.memberWords.extensionRecipient(OTHER)).toMatchObject({
 				task: task.id,
 				id: WORKER,
@@ -133,7 +111,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		it("keeps the primary on the entry a resume takes (succeedTaskAgent): one entry, never the old one beside it", () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			const next = run.service.tasks.succeedTaskAgent(task.id, WORKER, OTHER);
 			expect(next.primary).toBe(OTHER);
 			expect(next.agents.map((one) => one.agentId)).toEqual([OTHER]);
@@ -152,7 +130,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("open but not followed (not managed): nothing typed, no member asked for, the words wait", async () => {
 			const run = world({ worker: { status: "idle", managed: false } });
 			const task = run.service.tasks.newTask({ title: "管理外" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
 				"unfollowed",
 			);
@@ -178,7 +156,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("is reached again once followed: the words that waited go, once", async () => {
 			const run = world({ worker: { status: "idle", managed: false } });
 			const task = run.service.tasks.newTask({ title: "戻った" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			expect(run.service.memberWords.instructMember(task.id, "続けて")).toBe(
 				"unfollowed",
 			);
@@ -208,7 +186,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				mode: "off",
 			});
 			const task = run.service.tasks.newTask({ title: "管理外でオフ" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.service.observe();
 			await tick();
 			expect(run.service.states.all().get(task.id)).toEqual({
@@ -231,7 +209,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				title: "API整理",
 				issue: ISSUE1,
 			});
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.invariant.items = [
 				issueAt(ISSUE1, {
 					title: "API整理",
@@ -267,7 +245,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("closed (its agent not open): the leader is asked for a member", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "閉じた" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			// Closed, with no session to resume.
 			run.agents.splice(
 				run.agents.findIndex((one) => one.id === WORKER),
@@ -297,7 +275,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 							: Promise.resolve(anAgentId("resumed")),
 				});
 				const task = run.service.tasks.newTask({ title: "落ちる" });
-				run.service.tasks.bindTask(task.id, [WORKER], "primary");
+				run.service.tasks.bindTask(task.id, WORKER);
 				if (session !== undefined)
 					observeAll(run, [followed(WORKER, { name: "fix", session })]);
 				run.service.observe();
@@ -349,7 +327,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			});
 			for (const member of [WORKER, OTHER]) {
 				const task = run.service.tasks.newTask({ title: `作業 ${member}` });
-				run.service.tasks.bindTask(task.id, [member], "primary");
+				run.service.tasks.bindTask(task.id, member);
 				run.status(member, "working");
 			}
 			await settle();
@@ -385,12 +363,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("is the same reading for a terminal: one open holds its task from the first pass, and takes nothing", () => {
 			const first = world({ worker: { status: "idle", presentation: "tui" } });
 			const task = first.service.tasks.newTask({ title: "端末" });
-			first.store.bind(
-				task.id,
-				[{ agentId: WORKER, name: "agent w" }],
-				0,
-				"primary",
-			);
+			first.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 			const run = world({
 				worker: { status: "idle", presentation: "tui" },
 				store: TaskStore.inMemory(first.store.file),
@@ -407,7 +380,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		it("is not changed by an observe, nor by a restart through the JSON store: a followed member takes the words from the first pass, once", async () => {
 			const first = world();
 			const task = first.service.tasks.newTask({ title: "再起動" });
-			first.service.tasks.bindTask(task.id, [WORKER], "primary");
+			first.service.tasks.bindTask(task.id, WORKER);
 			observeAll(first, [worker]);
 			const holder = () => first.service.members.taskHeldBy(WORKER);
 			const before = holder();
@@ -438,7 +411,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			let read = false;
 			const first = world();
 			const task = first.service.tasks.newTask({ title: "起動直後" });
-			first.service.tasks.bindTask(task.id, [WORKER], "primary");
+			first.service.tasks.bindTask(task.id, WORKER);
 			observeAll(first, [worker]);
 			const run = world({
 				store: TaskStore.inMemory(first.store.file),
@@ -474,7 +447,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const task = run.service.tasks.newTask({
 				title: "元のリポジトリが消えた",
 			});
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			observeAll(run, [worker]);
 			run.agents.splice(
 				run.agents.findIndex((one) => one.id === WORKER),
@@ -506,7 +479,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			const told = asks(run, task.id).join("\n");
 			expect(told).toContain("start_member");
 			expect(told).toContain(
-				"- 主担当 fix は再開できません: ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
+				"- 担当 fix は再開できません: ワークツリー app_128 は削除済みで、作り直す元のリポジトリが見つかりません。元のリポジトリをワークスペースとして開くと再開できます。",
 			);
 
 			// Read again with nothing in the way: resumable again.
@@ -522,9 +495,7 @@ describe("a terminal agent", () => {
 	it("is never bound to a task: DevHub cannot read what its turns did", () => {
 		const run = world({ worker: { status: "idle", presentation: "tui" } });
 		const task = run.service.tasks.newTask({ title: "移行" });
-		expect(() =>
-			run.service.tasks.bindTask(task.id, [WORKER], "primary"),
-		).toThrow(
+		expect(() => run.service.tasks.bindTask(task.id, WORKER)).toThrow(
 			/を %1 に付けていません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません/u,
 		);
 		expect(run.store.task(task.id)!.agents).toEqual([]);
@@ -545,12 +516,7 @@ describe("a terminal agent", () => {
 			markdown: BODY,
 		});
 		// Bound before a terminal was refused (the store kept it).
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		run.to.length = 0;
 		for (let pass = 0; pass < 4; pass++) {
 			run.later(60 * 60_000);
@@ -576,7 +542,6 @@ describe("a terminal agent", () => {
 					one.agent !== WORKER && one.text.includes(`%${String(task.id)}`),
 			),
 		).toEqual([]);
-		expect(run.commands).toEqual([]);
 		expect(run.service.escalations.byId(asked.id)?.withdrawn).toBeUndefined();
 	});
 
@@ -596,12 +561,7 @@ describe("a terminal agent", () => {
 			markdown: BODY,
 		});
 		await tick();
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		run.to.length = 0;
 		run.service.observe();
 		await tick();
@@ -619,12 +579,7 @@ describe("a terminal agent", () => {
 			worker: { status: "idle", presentation: "tui" },
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		const asked = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -648,12 +603,7 @@ describe("a terminal agent", () => {
 		// Words kept for a member before any was bound: the leader's (the
 		// master's go to the leader then).
 		run.service.memberWords.instructMember(task.id, "テストを足して");
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		run.service.observe();
 		expect(run.service.states.all().get(task.id)).toEqual({
 			kind: "waiting",
@@ -689,12 +639,7 @@ describe("a terminal agent", () => {
 			markdown: BODY,
 		});
 		await tick();
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		const refused =
 			/^%1 の(指示|メンバーへの言葉)は届けられません: このタスクの agent \(agent \w+\) はターミナル \(TUI\) で動いています。伝えることは、そのターミナルに直接入力してください \(タスクの指示にはなりません\)。DevHub に任せるなら GUI のあるプロファイルで起動し直してください \(agent new、task bind\)。何も変えていません。$/u;
 		// The leader is not pointed at the terminal: typing in it is the person's.
@@ -731,12 +676,7 @@ describe("a terminal agent", () => {
 			worker: { status: "idle", presentation: "tui" },
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		const report = (await run.service.endings.finishTask(task.id, {
 			markdown: REVIEW_BODY,
 		}))!.escalation!;
@@ -773,12 +713,7 @@ describe("a terminal agent", () => {
 			worker: { status: "idle", presentation: "tui" },
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		const report = (await run.service.endings.finishTask(task.id, {
 			markdown: REVIEW_BODY,
 		}))!.escalation!;
@@ -799,12 +734,7 @@ describe("a terminal agent", () => {
 			worker: { status: "idle", presentation: "tui" },
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.store.bind(
-			task.id,
-			[{ agentId: WORKER, name: "agent w" }],
-			0,
-			"primary",
-		);
+		run.store.bind(task.id, { agentId: WORKER, name: "agent w" }, 0);
 		run.service.observe();
 		expect(run.service.states.all().get(task.id)).toMatchObject({
 			kind: "waiting",
@@ -849,7 +779,7 @@ describe("an agent going on with a member's session from the window, before obse
 	const setup = (ports: Partial<OrchestratorServicePorts> = {}) => {
 		const run = world({ ports });
 		const task = run.service.tasks.newTask({ title: "続き" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		observeAll(run, [followed(WORKER, { session: sessionId("s-1") })]);
 		run.agents.splice(
 			run.agents.findIndex((one) => one.id === WORKER),
@@ -931,7 +861,7 @@ describe("a member that takes nothing written to it and says nothing", () => {
 	it("is a blocking trouble on its task after 10 minutes: one while it stands, across a restart and the hour; over once it takes them, a new silence raises a new one", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "黙る" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			silentSince?: number;
 			/** Words written to it untaken, as the app reads a silent one (`AgentInjection.coming`). */
@@ -993,7 +923,7 @@ describe("a member that takes nothing written to it and says nothing", () => {
 	it("is raised by the pass, never by a read: the board's moment and the task states write nothing", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "黙る" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			silentSince?: number;
@@ -1013,7 +943,7 @@ describe("a member that takes nothing written to it and says nothing", () => {
 	it("handled while the silence lasts: raised again at the next pass, under a new number", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "黙る" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			silentSince?: number;
 		};
@@ -1033,8 +963,8 @@ describe("a member that takes nothing written to it and says nothing", () => {
 	it("raises each silent member of a task, not only the first: one each, both on the task", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "二人とも黙る" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
-		run.service.tasks.bindTask(task.id, [OTHER], "secondary");
+		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
+		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
 		for (const id of [WORKER, OTHER]) {
 			const agent = run.agents.find((one) => one.id === id) as {
 				silentSince?: number;

@@ -21,7 +21,7 @@ import {
 	type GateId,
 } from "../../model/orchestrationIds.js";
 import { timeLength } from "../../model/amounts.js";
-import { gitHubItemKey, type KnownItem } from "../../model/github.js";
+import { gitHubItemKey, linkName, type KnownItem } from "../../model/github.js";
 import type { Agent } from "../../model/agent.js";
 import { TASK_STATE_WORDS, type TaskStateKind } from "../../model/taskState.js";
 import {
@@ -277,10 +277,11 @@ export class PlanReview {
 					.succs(gateRef(gate.id))
 					.filter(isTaskRef)
 					.map((ref) => taskMark(refId(ref)));
+				const others = this.#tasksWaitedOn(gate);
 				return {
 					id: gate.id,
 					age: timeLength(now - gate.createdAt),
-					words: `${gate.conditions.map(termShort).join(" / ")}, by ${satisfierWords(gate.by)}${held.length === 0 ? "" : `, ${held.join(", ")} の前`}`,
+					words: `${gate.conditions.map(termShort).join(" / ")}, by ${satisfierWords(gate.by)}${held.length === 0 ? "" : `, ${held.join(", ")} の前`}${others.length === 0 ? "" : ` → ${others.map(taskMark).join(", ")} の作業`}`,
 				};
 			});
 		const inversions = orderInversions(
@@ -302,6 +303,30 @@ export class PlanReview {
 			...(inversions.length === 0 ? {} : { inversions }),
 		});
 		return true;
+	}
+
+	/**
+	 * The open tasks whose work gate `gate` waits on: its satisfier, or one an
+	 * item of its is of. Such a wait is an edge's to say (`task after`).
+	 */
+	#tasksWaitedOn({ by, conditions }: Gate): readonly TaskId[] {
+		const items = new Set(
+			conditions.flatMap((one) =>
+				one.kind === "changed" ? [linkName(one.item)] : [],
+			),
+		);
+		return this.ports.store
+			.tasks()
+			.filter(
+				(task) =>
+					task.done === undefined &&
+					((by.kind === "task" && by.task === task.id) ||
+						(by.kind === "agent" && task.primary === by.agentId) ||
+						[task.issue ?? [], task.pulls]
+							.flat()
+							.some((url) => items.has(linkName(url)))),
+			)
+			.map((task) => task.id);
 	}
 
 	/**

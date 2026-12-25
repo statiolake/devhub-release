@@ -60,7 +60,7 @@ const LEFTOVERS: readonly ((value: Stored, told: Told) => Stored)[] = [
   withoutLinkChecks,
   withoutRetiredKeys,
   withoutGateMarks,
-  withoutChecksGates,
+  withoutGoneGates,
   withoutLeadersWords,
   withoutMastersRungs,
 ];
@@ -210,25 +210,34 @@ function withoutGateMarks(value: Stored, { said }: Told): Stored {
   });
 }
 
-/** A condition on a pull request's checks: gone, checks are told and never waited on. */
-const CHECKS: readonly unknown[] = ["checks-passed", "checks-failed"];
+/**
+ * The conditions a gate no longer takes: on a pull request's checks (they are
+ * told, never waited on), and a command DevHub ran by itself.
+ */
+const GONE_TERMS: readonly unknown[] = [
+  "checks-passed",
+  "checks-failed",
+  "cmd",
+];
 
 /**
- * A gate on a pull request's checks (`CHECKS`) among its conditions, taken
- * off whole: said, and the main leader told. Read as on the item's change
- * until the file is a `TasksFile`, and taken off there as a gate is
+ * A gate with one of `GONE_TERMS` among its conditions, taken off whole: said,
+ * and the main leader told. Read as on the item's change (a command, as its
+ * words) until the file is a `TasksFile`, and taken off there as a gate is
  * (`withoutGate`). One kept met (`satisfied`, to version 5) is only read so:
- * its record is its conversion's. A 待機 task of version 1 waiting on them
+ * its record is its conversion's. A 待機 task of version 1 waiting on one
  * waits no more.
  */
-function withoutChecksGates(value: Stored, told: Told): Stored {
+function withoutGoneGates(value: Stored, told: Told): Stored {
   const gone = (conditions: unknown) =>
     list(conditions).find(
-      (one): one is Stored => isRecord(one) && CHECKS.includes(one["kind"]),
+      (one): one is Stored => isRecord(one) && GONE_TERMS.includes(one["kind"]),
     );
   const takenOff = (what: string, conditions: unknown, from: string) => {
     const words = list(conditions).map((one) => {
-      if (isRecord(one) && CHECKS.includes(one["kind"]))
+      if (isRecord(one) && one["kind"] === "cmd")
+        return `cmd '${String(one["command"])}'`;
+      if (isRecord(one) && GONE_TERMS.includes(one["kind"]))
         return `${String(one["kind"])} ${itemRef(String(one["item"])) ?? String(one["item"])}`;
       const read = conditionFrom(one);
       return read === undefined ? JSON.stringify(one) : termWords(read);
@@ -268,9 +277,11 @@ function withoutChecksGates(value: Stored, told: Told): Stored {
     return {
       ...one,
       conditions: list(one["conditions"]).map((each) =>
-        isRecord(each) && CHECKS.includes(each["kind"])
-          ? { kind: "changed", item: each["item"] }
-          : each,
+        !isRecord(each) || !GONE_TERMS.includes(each["kind"])
+          ? each
+          : each["kind"] === "cmd"
+            ? { kind: "external", what: String(each["command"]) }
+            : { kind: "changed", item: each["item"] },
       ),
     };
   });

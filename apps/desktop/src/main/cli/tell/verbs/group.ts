@@ -47,7 +47,7 @@ function groupShow(
 		"",
 		...group.log.flatMap((entry) => [
 			entry.kind === "person"
-				? `#${String(entry.n)} master → ${entry.drawn ? `everyone (order: ${entry.to.join(" → ")})` : entry.to.join(", ")}`
+				? `#${String(entry.n)} master → ${entry.to.length === 0 ? "nobody" : entry.drawn ? `everyone (order: ${entry.to.join(" → ")})` : entry.to.join(", ")}`
 				: entry.kind === "said"
 					? `#${String(entry.n)} ${entry.handle}${entry.asked.length === 0 ? "" : ` → asks ${entry.asked.join(", ")}`}`
 					: `#${String(entry.n)} DevHub`,

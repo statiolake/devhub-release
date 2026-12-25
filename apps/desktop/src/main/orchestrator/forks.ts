@@ -128,7 +128,7 @@ import { agentAtTurn } from "../../model/agentStatus.js";
 import type { Agent } from "../../model/agent.js";
 
 /** The most forks running at once; the rest wait, in order. */
-export const FORK_CAP = 3;
+export const FORK_CAP = 5;
 
 /**
  * Whom a message to the router is written for: DevHub's own account
@@ -407,6 +407,12 @@ const FORK_TURN_EVERY_MS = 2_000;
 
 /** How long a fork that broke holds its delivery for the person before the router gets it. */
 export const FAILED_HOLD_MS = 5 * 60_000;
+/**
+ * How long forks of one conversation wait for the first one's first response
+ * (`#warming`). It takes seconds; one that takes longer (compacting first,
+ * the API slow) would hold every other for a saving of one cache write.
+ */
+export const WARMING_MS = 30_000;
 /** How many finished forks the screen keeps showing. */
 const RECENT_FORKS = 10;
 /** The most often a running fork's activity is read. */
@@ -434,6 +440,8 @@ interface Waiting {
 	 * while an init turn of its router waits or runs (`#initTurn`).
 	 */
 	readonly sessionless?: true;
+	/** A fork of it failed already: the next failure goes to the router (`#fail`). */
+	readonly again?: true;
 }
 
 interface Running extends Waiting {
@@ -522,6 +530,11 @@ export interface ForkView {
 	readonly model?: string;
 	/** Queued: why it does not start now (the pump's own reason). */
 	readonly held?: ForkWait;
+}
+
+/** Whether `one` counts against the cap: a fork of the router's conversation. */
+function takesSlot(one: Pick<Waiting, "carrier" | "purpose">): boolean {
+	return one.carrier === "fork" && !isFreshSession(one.purpose);
 }
 
 export class ForkPool {
@@ -833,11 +846,9 @@ export class ForkPool {
 			return { kind: "no_profile", until: this.#heldUntil };
 		const back = this.ports.heldBack?.(next.delivery.events);
 		if (back !== undefined) return back;
-		if (fork && !this.#pinned(next)) {
-			// The router's own turns take no slot: it is not a fork.
-			const running = this.#running.filter(
-				(one) => one.carrier === "fork",
-			).length;
+		if (takesSlot(next) && !this.#pinned(next)) {
+			// The router's own turns and the short gate checks take no slot.
+			const running = this.#running.filter(takesSlot).length;
 			const cap = this.ports.cap?.(next.delivery.events) ?? FORK_CAP;
 			if (running >= cap) return { kind: "slots_taken", running, cap };
 		}
@@ -859,7 +870,8 @@ export class ForkPool {
 	 * purpose (the same model) — has forks running and none of them has had
 	 * a first response of its own yet: `next` would write the same prompt
 	 * cache again, in parallel. Once one has, the cache is there and every
-	 * fork that waited goes. A fresh session forks nothing. A fork whose CLI
+	 * fork that waited goes, as they do after `WARMING_MS` without one. A fresh
+	 * session forks nothing. A fork whose CLI
 	 * reports no cache facts (`CliFacts.saysPromptCache`) holds
 	 * nothing: no fact would ever let the others go, and they would run one
 	 * after another for no saving. Until its CLI is known, it holds.
@@ -871,6 +883,7 @@ export class ForkPool {
 				one.carrier === "fork" &&
 				one.orchestratorId === next.orchestratorId &&
 				one.purpose === next.purpose &&
+				(one.cached === true || this.#now() - one.startedAt < WARMING_MS) &&
 				this.#mayReportCache(one),
 		);
 		return (
@@ -1203,7 +1216,7 @@ export class ForkPool {
 				`[devhub] the orchestrator has no session to fork yet: init goes to it first, and ${running.label} waits for it`,
 			);
 		}
-		this.#putBack(running, true);
+		this.#putBack(running, { sessionless: true });
 		if (!this.#initTurn(id)) this.ports.needsSession?.(id);
 		this.ports.changed?.();
 		return true;
@@ -1284,9 +1297,13 @@ export class ForkPool {
 	}
 
 	/** A delivery that was running, back in its place in the queue. */
-	#putBack(running: Running, sessionless = false): void {
+	#putBack(
+		running: Running,
+		how: Pick<Waiting, "sessionless" | "again"> = {},
+	): void {
 		this.#queue.unshift({
-			...(sessionless ? { sessionless: true as const } : {}),
+			...(running.again === true ? { again: true as const } : {}),
+			...how,
 			key: running.key,
 			delivery: running.delivery,
 			orchestratorId: running.orchestratorId,
@@ -1597,16 +1614,15 @@ export class ForkPool {
 				this.#readActivity(running);
 				continue;
 			}
-			// Idle after its turn (seen at work), or with nothing left to send
-			// it: its conversation says whether its turn on the delivery ended
-			// (`#finish`). Idle and not sending alone is not it: right after
-			// its message is typed the CLI is still idle before it starts — a
-			// fork closed there summarised nothing (「(要約なし)」), and a
-			// screening was sent again for ever. A turn too short to be seen
-			// working is still over by its conversation.
+			// Idle with nothing left to send it: its conversation says whether
+			// its turn on the delivery ended (`#finish`). Idle alone is not it:
+			// right after its message is typed the CLI is still idle before it
+			// starts, and DevHub's words to a turn it stopped
+			// (`LeaderWaits`) are on their way as that turn ends. A turn too
+			// short to be seen working is still over by its conversation.
 			if (
 				agent.workStatus === "idle" &&
-				(running.worked || !agent.sending) &&
+				!agent.sending &&
 				(running.idle === undefined ||
 					now - running.idle.readAt >= FORK_TURN_EVERY_MS)
 			)
@@ -1789,8 +1805,10 @@ export class ForkPool {
 	}
 
 	/**
-	 * A fork that did not get to summarise. One that never started: the
-	 * router has the delivery at once. One that ran: it is held, shown with
+	 * A fork that did not get to summarise. The first time, its delivery goes
+	 * to another fork at once: carried by the router it would queue behind
+	 * the router's own talk and hold its subject meanwhile. That one failing
+	 * too: one that never started, the router has the delivery at once. One that ran: it is held, shown with
 	 * why, for the person to hand to the router (`routeFailed`) — and goes
 	 * there by itself after `FAILED_HOLD_MS`, so nothing waits on them.
 	 */
@@ -1800,8 +1818,15 @@ export class ForkPool {
 		// fails what it holds): nothing failed, nothing to route or hold.
 		if (this.#disposed) return;
 		this.ports.log?.(
-			`[devhub] orchestrator fork${running.id === undefined ? "" : ` ${running.id}`} (${running.label}) did not finish: ${reason.message}`,
+			`[devhub] orchestrator fork${running.id === undefined ? "" : ` ${running.id}`} (${running.label}) did not finish: ${reason.message}${running.again === true ? "" : ": another fork takes it"}`,
 		);
+		if (running.again !== true) {
+			if (running.id !== undefined) this.ports.close(running.id);
+			this.#putBack(running, { again: true });
+			this.pump();
+			this.ports.changed?.();
+			return;
+		}
 		const ended: Ended = {
 			...running,
 			endedAt: this.#now(),
@@ -1900,15 +1925,15 @@ export class ForkPool {
 	}
 
 	/**
-	 * DevHub ends a leader turn's pass that sat waiting on its own background
-	 * work (`backgroundWait.ts`): as if its turn had ended — its last message
+	 * DevHub ends a leader turn's pass whose background work it could not
+	 * stop (`leaderWaits.ts`): as if its turn had ended — its last message
 	 * is its summary, its row closed, its slot freed. Whether one was running.
 	 */
 	endStalled(agentId: AgentId): boolean {
 		const running = this.#running.find((one) => one.id === agentId);
 		if (running === undefined || running.reading) return false;
 		this.ports.log?.(
-			`[devhub] orchestrator fork ${agentId} (${running.label}) waited on its background work after DevHub's nudge: its pass is ended`,
+			`[devhub] orchestrator fork ${agentId} (${running.label}) has background work DevHub could not stop: its pass is ended`,
 		);
 		this.#finish(running, true);
 		return true;

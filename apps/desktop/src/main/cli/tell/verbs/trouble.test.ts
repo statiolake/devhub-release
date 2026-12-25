@@ -144,11 +144,7 @@ describe("trouble", () => {
 		const run = (args: string[], caller = coordinator) =>
 			viaSocket(service, args, caller);
 		await run(["task", "new", "--title", "不具合の例"]);
-		ports.service.tasks.bindTask(
-			taskId(1),
-			[anAgentId("aaaa1111-0000")],
-			"primary",
-		);
+		ports.service.tasks.bindTask(taskId(1), anAgentId("aaaa1111-0000"));
 		const worker = parsePaneOrigin("local\tscratch-id\taaaa1111-0000");
 		const raised = await run([
 			"trouble",

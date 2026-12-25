@@ -32,11 +32,9 @@
  *     `mention`, `pr_closed`, `issue_closed`, `review_approved` and
  *     `changes_requested` are one-off occurrences too, each waiting its
  *     turn in the task's queue.
- * - **A task's member is its primary** (`Task.primary`): what is the
- *   member's goes to it alone; a task with no primary it can reach has
- *   `start_member` (the leader chooses or starts one), and its closed
- *   other agents `stale_members` (the leader takes them off or makes one
- *   the primary).
+ * - **A task has one member** (`Task.primary`): what is the member's goes to
+ *   it; a task with none it can reach has `start_member` (the leader has an
+ *   earlier one go on, or starts one).
  * - **GitHub on a task's cards goes to its member**:
  *   every event observed on its Issues and pull requests (CI, reviews and
  *   their verdicts, comments, conflicts, mentions, a pull request merged or
@@ -152,10 +150,7 @@ const leaderOneOff = (title: string, via: KindRule["via"]): KindRule => ({
 
 /** Every kind's rule: the one place a kind's handling is read from. */
 export const ROW_RULES: Readonly<Record<RowKind, KindRule>> = {
-  start_member: leaderEvent("動ける主担当がいない"),
-  stale_members: leaderEvent(
-    "主担当でないエージェントが止まったまま残っている",
-  ),
+  start_member: leaderEvent("動ける担当がいない"),
   no_progress: memberEvent("前のターンから何も動いていない"),
   start_failed: { ...leaderEvent("起動に失敗した"), writer: "act" },
   usage_limit: {

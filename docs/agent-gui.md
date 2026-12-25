@@ -2706,9 +2706,9 @@ A loop (繰り返し) is the same instruction sent to an Agent again and again, 
 DevHub, for every kind of Agent alike:
 
 - `/loop 10m <指示>` in the composer sends it now and then every ten minutes
-  (`5m`, `2h`, `1d`; a minute at least);
+  (`5m`, `2h`, `1d`; 30 seconds at least);
 - `/loop <指示>` leaves the interval to the Agent: ten minutes at first, then
-  what it last said with `devhub --tell agent loop next <1m〜1h>`;
+  what it last said with `devhub --tell agent loop next <30s〜1h>`;
 - `--times <n>` ends it after that many. One time is a reminder: `/loop 45m
 --times 1 <指示>` sends once, in 45 minutes, and leaves nothing behind;
 - `/loop pause`, `/loop resume` and `/loop stop`, and the same as buttons on
@@ -2791,6 +2791,37 @@ true`. Codex's own terminal UI uses the same field to decide whether a
   `SendMessage` tool. stream-json has no input that reaches a subagent: a
   user message's `parent_tool_use_id` names where output came from, not where
   input goes, and no control request addresses a subagent.
+
+## An Agent's children
+
+An Agent hands a part of its own work to another with
+`devhub --tell agent child --text "<what>"`
+(`main/shell/childAgents.ts`), as readily as to a subagent of its CLI. It is
+an Agent like any other, of any profile, and is shown and used as a subagent
+is: in its parent's conversation, in the list of background tasks and in the
+column beside it, with a message box, and nowhere else (no row, no tab).
+
+- **Only the words are required.** It runs in its parent's Workspace, on its
+  parent's profile and model; `--profile` and `--model` say otherwise, `--name`
+  names it (else its request's first line). It may do what any Agent of its
+  profile may, editing files included.
+- **Its answer is the command's output**: the last words of its conversation
+  once its turn is over and nothing it started works on in the background.
+  Asked for with `--background`, or once the command was stopped or has waited
+  `MAX_AGENT_WAIT_SECONDS`, the answer comes to the parent as a message.
+- **Then it is closed.** Its session stays: the answer ends with the line that
+  goes on with it (`--resume <session>`), and New Agent lists it. It is closed
+  with its parent too. A restart of DevHub closes it, and tells its parent.
+- **Its questions are its parent's**: its CLI's question tool is declined
+  (`child_question`) and it says what it needs decided in its answer. What it
+  asks leave for (a tool's permission) is the person's to answer, in its
+  parent's conversation.
+- **It has none of its own**: a session shown in another's conversation starts
+  no child.
+- A task has one Agent, and what another is wanted for (a review, say) its
+  member asks of a child (`docs/orchestrator.md`, "The task's member"). A
+  child at work is the member at work
+  (`memberOf`, `model/taskMoment.ts`).
 
 ## Not signed in, and the CLI in a terminal
 

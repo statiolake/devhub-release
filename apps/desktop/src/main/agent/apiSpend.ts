@@ -2,11 +2,13 @@
  * This month's API spend, as DevHub tracks it (`docs/claude-billing.md`).
  *
  * The figure is DevHub's own: the requests its Claude Agents ran on the API
- * key this month — each request of a session at a time a
- * period in `api-periods.json` ran that session on API (`claudeBilling.ts`
- * `billedAt`), and each side question answered on it (`apiAsides.ts`) —
- * priced at list price (`model/tokenPrices.ts`). Each sum reads
- * the transcripts anew (`TokenUsageService.apiBilledCost`). It counts only DevHub's own use of the
+ * key this month, side questions among them, as each is kept
+ * (`main/tokenUsage/usageStore.ts`), priced at list price
+ * (`model/tokenPrices.ts`), on this machine and on the SSH hosts alike. An
+ * Agent's request is kept as it is answered, and the spend summed again then
+ * (`used`). Each sum also has the transcripts read on, which say what an answer
+ * came to where its CLI did not: once they are, it is summed again, and said if
+ * it moved. It counts only DevHub's own use of the
  * key: anything else spending on the same key or organization is not in it.
  *
  * Anthropic's Admin API (the cost report) is not used: it needs an Admin key
@@ -37,11 +39,22 @@ export const SPEND_READ_MS = 20_000;
 
 type Summed = BilledCost & { readonly unread?: SpendUnread };
 
+/** A sum: of the month from `from`, made at `at`. */
+interface Kept {
+	readonly from: number;
+	readonly at: number;
+	readonly billed: Summed;
+}
+
 export interface SpendOptions {
 	/** `[claude] api_monthly_limit_usd`. */
 	readonly limit: () => number;
 	/** DevHub's API-billed cost from `from` to `now`, in USD. */
 	readonly spend: (from: number, now: number) => Summed;
+	/** Read the transcripts on: over once that reading is. */
+	readonly refresh: () => Promise<void>;
+	/** The sum is another one since its transcripts were read on. */
+	readonly moved: () => void;
 	/** Over once that is whole, or cannot be. */
 	readonly read: () => Promise<void>;
 	readonly now?: () => number;
@@ -50,13 +63,7 @@ export interface SpendOptions {
 /** The month's tracked spend against the limit, summed at most every `SPEND_KEPT_MS`. */
 export class ApiSpend {
 	readonly #options: SpendOptions;
-	#kept:
-		| {
-				readonly from: number;
-				readonly at: number;
-				readonly billed: Summed;
-		  }
-		| undefined;
+	#kept: Kept | undefined;
 	/** The API refused for want of credit: when, and what the month counted then, or once that was whole. */
 	#exhausted:
 		| { readonly at: number; readonly countedUsd: number | undefined }
@@ -75,12 +82,14 @@ export class ApiSpend {
 			kept.from !== from ||
 			now - kept.at >=
 				(kept.billed.unread === undefined ? SPEND_KEPT_MS : UNREAD_KEPT_MS)
-		)
+		) {
 			this.#kept = {
 				from,
 				at: now,
 				billed: this.#options.spend(from, now),
 			};
+			void this.#readOn(this.#kept);
+		}
 		const limit = this.#options.limit();
 		const {
 			cost: spendUsd,
@@ -116,6 +125,35 @@ export class ApiSpend {
 		};
 	}
 
+	/**
+	 * Sum `kept` again once the transcripts are read on, so what is shown is
+	 * not what stood before the reading until something else redraws it. It is
+	 * kept no longer for that: a reading starts no sooner than it would have.
+	 */
+	async #readOn(kept: Kept): Promise<void> {
+		await this.#options.refresh();
+		this.#again(kept);
+	}
+
+	/** The API key paid for a request just now. */
+	used(): void {
+		if (this.#kept !== undefined) this.#again(this.#kept);
+	}
+
+	#again(kept: Kept): void {
+		if (this.#kept?.at !== kept.at) return;
+		const billed = this.#options.spend(
+			kept.from,
+			(this.#options.now ?? Date.now)(),
+		);
+		this.#kept = { ...kept, billed };
+		if (
+			billed.countedCost !== kept.billed.countedCost ||
+			billed.unread?.kind !== kept.billed.unread?.kind
+		)
+			this.#options.moved();
+	}
+
 	/** The month's spend has been read whole, or cannot be, or `SPEND_READ_MS` have passed: `current()` says which. */
 	async read(): Promise<void> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -126,11 +164,6 @@ export class ApiSpend {
 			}),
 		]).finally(() => clearTimeout(timer));
 		if (this.#kept?.billed.unread !== undefined) this.#kept = undefined;
-	}
-
-	/** Sum again at the next `current()`. */
-	invalidate(): void {
-		this.#kept = undefined;
 	}
 
 	/** The API refused a request: the organization has no credit left. */

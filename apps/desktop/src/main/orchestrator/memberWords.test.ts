@@ -37,7 +37,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("does not copy the person's instruction to a member to the main leader", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.memberWords.instruct(task.id, "先に README を直して");
 		expect(
 			run.to.filter(
@@ -89,7 +89,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.routerDone();
 			expect(run.store.task(task.id)?.instruction).toBeUndefined();
 			// A member bound later is not told the words again.
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await settle();
 			expect(open().instructTo).toBe("member");
 			expect(
@@ -179,7 +179,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("sends the person's instruction to the member even while it works, and in off", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		await tick();
 		run.service.memberWords.instruct(task.id, "先に README を直して");
@@ -223,7 +223,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				},
 			});
 			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			const told = (words: string) =>
 				run.to.filter(
 					(one) => one.agent === WORKER && one.text.includes(words),
@@ -359,10 +359,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 					: undefined,
 		});
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		await settle();
 		const header = () => run.service.board.wire().plan.run;
@@ -398,7 +398,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 					: undefined,
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.memberWords.instruct(task.id, "メモを残して");
 		const told = () =>
 			run.to.filter(
@@ -433,7 +433,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 						: undefined,
 			});
 			const task = run.service.tasks.newTask({ title: "移行" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			const told = (words: string) =>
 				run.to.filter((one) => one.agent === WORKER && one.text.includes(words))
 					.length;
@@ -494,7 +494,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 	it("keeps an instruction that was not taken, and sends it again on the next pass", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		run.service.memberWords.instructMember(task.id, "メモを残して");
@@ -525,7 +525,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		observeAll(run, [
 			followed(WORKER, {
 				name: "worker",
@@ -586,7 +586,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		// The leader answers it, binding the member again (its agent still
 		// closed): the failure is answered, its turn over, and the comment
 		// goes the same way.
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		expect(startFailedOf(run, task.id)).toBeUndefined();
 		run.status(ORCH, "working");
 		await tick();
@@ -635,7 +635,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "再開" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		observeAll(run, [
 			followed(WORKER, {
 				name: "worker",
@@ -692,7 +692,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "再開" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		observeAll(run, [
 			followed(WORKER, {
 				name: "worker",
@@ -727,7 +727,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "再開" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		observeAll(run, [
 			followed(WORKER, {
 				name: "worker",
@@ -775,7 +775,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			1,
 		);
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		await settle();
 		run.service.memberWords.instruct(task.id, "続きをやって");
@@ -822,7 +822,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			runStart: () => Promise.reject(new Error("ENOENT")),
 		});
 		const task = run.service.tasks.newTask({ title: "手伝い" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.memberWords.runBackground(task.id, newAgent(task.id));
 		await settle();
 		run.service.observe();
@@ -835,7 +835,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			runStart: () => new Promise<string>(() => undefined),
 		});
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		const task = run.service.tasks.newTask({ title: "次" });
 		const start = newAgent(task.id);
@@ -855,7 +855,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		const task = run.service.tasks.newTask({ title: "要らなくなる" });
 		run.service.memberWords.runBackground(task.id, newAgent(task.id));

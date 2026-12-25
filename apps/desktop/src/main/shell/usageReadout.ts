@@ -54,15 +54,16 @@ export class UsageReadout {
 	readonly limits = new UsageLimits();
 	/**
 	 * This month's API spend as DevHub tracks it (`apiSpend.ts`): the requests
-	 * of the sessions its Agents ran on API (the periods in `api-periods.json`)
-	 * and the side questions they answered on it, at list price. Each sum starts the next reading of the transcripts.
+	 * its Agents ran on the API key, at list price. The readout redraws when it
+	 * moves.
 	 */
 	readonly spend = new ApiSpend({
 		limit: () => this.#ports.config().claude.api_monthly_limit_usd,
 		spend: (from, now) => {
-			const { tokenUsage, billing } = this.#ports.services;
-			return tokenUsage.apiBilledCost(from, now, billing.apiUse);
+			return this.#ports.services.tokenUsage.apiBilledCost(from, now);
 		},
+		refresh: () => this.#ports.services.tokenUsage.refresh(),
+		moved: () => this.changed(this.limits.wire()),
 		read: () => this.#ports.services.tokenUsage.spendRead(),
 	});
 	/** What is known of each of Claude's API keys: cheap, cached briefly, never the key. */

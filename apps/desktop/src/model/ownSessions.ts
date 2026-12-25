@@ -1,8 +1,10 @@
 /**
- * Which Agents are DevHub's own sessions: the GUI Agents it starts for
- * itself on behalf of the orchestrator agent, not for a person or a leader
- * — a delivery's fork of it, a gate check, a `quick_text` step, the
- * screener (`main/orchestrator/ownSessions.ts` has their lifecycle).
+ * Which Agents are DevHub's own sessions: the GUI Agents that live as long as
+ * the call that started them. DevHub starts them for itself on behalf of the
+ * orchestrator agent — a delivery's fork of it, a gate check, a `quick_text`
+ * step, the screener (`main/orchestrator/ownSessions.ts` has their
+ * lifecycle) — and for any Agent that asks for a child of its own (`agent
+ * child`, `main/shell/childAgents.ts`).
  *
  * One fact says so, `purpose=<role>` among the Agent's own pairs
  * (`agentMeta.ts`), there from the Agent's first moment (`create_agent`'s
@@ -26,6 +28,7 @@ export const OWN_SESSION_ROLES = [
   "screener",
   "gate_checker",
   "delivery",
+  "child",
 ] as const;
 export type OwnSessionRole = (typeof OWN_SESSION_ROLES)[number];
 
@@ -40,6 +43,11 @@ export function isOwnSession(
   );
 }
 
+/** Whether an Agent's meta marks it as another Agent's child (`agent child`). */
+export function isChildAgent(meta: AgentMeta): boolean {
+  return meta[OWN_SESSION_KEY] === "child";
+}
+
 /** Whether an Agent's meta marks it as a leader's turn on a delivery: a fork, or a gate check. */
 export function isDeliverySession(meta: AgentMeta | undefined): boolean {
   const role = meta?.[OWN_SESSION_KEY];
@@ -48,7 +56,7 @@ export function isDeliverySession(meta: AgentMeta | undefined): boolean {
 
 /**
  * The pairs one of DevHub's own sessions is started with: its role, and the
- * orchestrator agent it is started for (absent while none is assigned).
+ * Agent it is started for (absent while no orchestrator agent is assigned).
  */
 export function ownSessionMeta(
   role: OwnSessionRole,

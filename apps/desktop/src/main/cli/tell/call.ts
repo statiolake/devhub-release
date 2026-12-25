@@ -360,7 +360,7 @@ export class TellCall {
 
 	agent(name: string): Agent {
 		const all = openAgents(this.ports);
-		// `%T`: the task's primary member (`primaryOf`), open now.
+		// `%T`: the task's member (`primaryOf`), open now.
 		const id = parseMarkedTaskId(name);
 		if (id !== undefined) {
 			const task = this.task(id);
@@ -372,10 +372,10 @@ export class TellCall {
 			if (found === undefined)
 				throw new Refusal(
 					task.agents.length === 0
-						? `${taskMark(id)} にはエージェントがいません。主担当を始めてください (agent new --task ${String(id)} --primary …)。`
+						? `${taskMark(id)} にはエージェントがいません。始めてください (agent new --task ${String(id)} …)。`
 						: primaryOf(task) === undefined
-							? `${taskMark(id)} には主担当がいません。エージェントから選ぶ (task primary ${String(id)} <agent>) か、始めてください (agent new --task ${String(id)} --primary …)。`
-							: `${taskMark(id)} の主担当はいま開いていません。devhub --tell agent resume ${taskMark(id)} で戻してください。`,
+							? `${taskMark(id)} には担当がいません。前のエージェントに続けさせる (agent resume <agent>) か、始めてください (agent new --task ${String(id)} …)。`
+							: `${taskMark(id)} の担当はいま開いていません。devhub --tell agent resume ${taskMark(id)} で戻してください。`,
 				);
 			return found;
 		}

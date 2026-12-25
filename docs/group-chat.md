@@ -1,9 +1,9 @@
 # The group chat
 
 A Workspace's GUI agents and the person, in one conversation. The person
-writes in the Workspace's group chat, a pane of its tree; the agents they address
+writes in the Workspace's group chat, a pane of its tree; the agents they mention
 answer one at a time, each seeing everything said since it last spoke, and
-an agent may hand the floor to another (`devhub --tell group ask`) within a
+an agent may hand the floor to another by mentioning it, within a
 budget the person sets.
 
 Code: the rules are pure, in `apps/desktop/src/model/group.ts` (one state,
@@ -89,7 +89,7 @@ What is refused, and how it reads:
   Orchestrator's agents (`orchestratorOwns`: every one in its Workspace, and
   the managed ones) cannot join.
 - Each member has a **handle**, unique in the group and without spaces
-  (from its name; the person can rename it). `@handle` in the person's text
+  (from its name; the person can rename it; 「全員」 is nobody's). `@handle` in the person's text
   and `group ask <handle>` name members by it.
 - A member that ends, leaves its Workspace, or becomes the Orchestrator's
   leaves the group, with a note in the log. A late joiner's first turn
@@ -122,14 +122,19 @@ What is refused, and how it reads:
 
 - **One turn at a time** (the floor). The turns due wait in a queue, at
   most one per member.
-- The person's message starts a **round**. With `@` mentions, the
-  mentioned members answer in the order mentioned. With none, every member
-  answers, in an order drawn at random once, recorded with the message in
-  the log (a restart never redraws it). An `@` naming nobody in the group
-  refuses the send: the log and a notice say which.
-- During its own group turn (and only then) a member may `devhub --tell
-group ask <handle>...` to give those members a turn after its own, in
-  the order named. Each 指名 spends one of the round's **budget**
+- **Only who is mentioned answers.** The person's message with `@` mentions
+  starts a **round**: the mentioned members answer in the order mentioned.
+  `@全員` mentions every member, in an order drawn at random once, recorded
+  with the message in the log (a restart never redraws it). With no mention
+  it is said and no more: nobody is given a turn, what is going on goes on,
+  and each member reads it with its next turn; the field says so before it is
+  sent. An `@` naming nobody in the group refuses the send: the log and a
+  notice say which.
+- A member hands the floor on the same way: whom its 発言 mentions gets a
+  turn after its own, in the order named (**指名**; an `@` that names no
+  member is only text there). `devhub --tell group ask <handle>...`, during
+  its own group turn (and only then), does the same and answers at once what
+  comes of it. Each 指名 spends one of the round's **budget**
   (`[agents] group_budget`, default 2; the number field beside the tab's
   input changes it for that group). A 指名 past the budget is **held**: the
   tab shows it with 「続ける (+N)」, which continues with the field's value

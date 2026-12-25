@@ -1,12 +1,12 @@
 import { shortId } from "../../model/idNames.js";
 import { taskRef } from "../../model/plan.js";
 import { type CardHeads } from "./cardHeads.js";
-import { READ_NOTICES, loopReads } from "../../model/taskMoment.js";
+import { READ_NOTICES } from "../../model/taskMoment.js";
 import { raiserOf } from "../../model/screening.js";
 import { escalationRef } from "../../model/raised.js";
 import { questionMarks, taskCondition } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
-import { PRIMARY_MEMBER } from "../../model/primaryMember.js";
+import { TASK_MEMBER } from "../../model/taskMember.js";
 import { noProgressFact } from "./memberMessages.js";
 import { clockTime } from "../../model/clockTime.js";
 import { escalationState } from "../../model/escalations.js";
@@ -138,36 +138,6 @@ export class LeaderNotices {
 				...taskCondition("start_member", task.id, "none"),
 				text: this.#startMemberText(task, live),
 			});
-		// Its agents other than the primary that are closed: leftovers (an
-		// agent started afresh for another model, a verifier done) until the
-		// leader takes them off or makes one the primary. Read only while the
-		// open agents' sessions are (`loopReads`).
-		if (loopReads(moment)) {
-			const roster = [...live.values()];
-			const closed = task.agents.filter(
-				(one) =>
-					one.agentId !== task.primary &&
-					presenceOf(one, roster, this.ports.orchestratorAgentId()).kind ===
-						"closed",
-			);
-			if (closed.length > 0)
-				out.push({
-					...taskCondition(
-						"stale_members",
-						task.id,
-						closed
-							.map((one) => one.agentId)
-							.sort()
-							.join(","),
-					),
-					text: injected("stale_members", {
-						TASK: String(task.id),
-						AGENTS: closed
-							.map((one) => `- ${this.#agentLine(one, live)}`)
-							.join("\n"),
-					}),
-				});
-		}
 		// Nobody moves it: its marks what moving it changes, so any move is
 		// the member reacting, and a stop after it another event.
 		if (own === "no_progress") {
@@ -205,7 +175,7 @@ export class LeaderNotices {
 				: this.ports.members.resumeObstacle(picked.agentId);
 		return picked === undefined || obstacle === undefined
 			? []
-			: [`- 主担当 ${picked.name} は再開できません: ${obstacleSaid(obstacle)}`];
+			: [`- 担当 ${picked.name} は再開できません: ${obstacleSaid(obstacle)}`];
 	}
 
 	/**
@@ -246,7 +216,7 @@ export class LeaderNotices {
 
 	/**
 	 * One of task agents as the leader chooses among them: name, handle,
-	 * whether it is the primary, its state, model and last work.
+	 * its state, model and last work.
 	 */
 	#agentLine(agent: TaskAgent, live: ReadonlyMap<string, Agent>): string {
 		const roster = [...live.values()];
@@ -275,7 +245,7 @@ export class LeaderNotices {
 	}
 
 	/**
-	 * What `start_member` names: the task's agents to choose the primary
+	 * What `start_member` names: the task's agents to choose the one to go on
 	 * among (or none: start one), what waits for it, its cards.
 	 */
 	#startMemberText(task: Task, live: ReadonlyMap<string, Agent>): string {
@@ -293,7 +263,7 @@ export class LeaderNotices {
 		];
 		const agents = task.agents.map(
 			(one) =>
-				`- ${one.agentId === task.primary ? `${PRIMARY_MEMBER} ` : ""}${this.#agentLine(one, live)}`,
+				`- ${one.agentId === task.primary ? `${TASK_MEMBER} ` : ""}${this.#agentLine(one, live)}`,
 		);
 		return injected("start_member", {
 			TASK: String(task.id),

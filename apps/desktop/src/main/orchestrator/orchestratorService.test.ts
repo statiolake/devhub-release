@@ -44,7 +44,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		// `[orchestrator] events` filters the leader's lines, never the loop.
 		const run = world({ events: ["*", "!gate.check"] });
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "idle");
 		await tick();
 		expect(troubles(run)).toHaveLength(0);
@@ -74,7 +74,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			runStart: () => Promise.reject(new Error("no such profile")),
 		});
 		const one = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(one.id, [WORKER], "primary");
+		run.service.tasks.bindTask(one.id, WORKER);
 		const two = run.service.tasks.newTask({ title: "次" });
 		run.status(WORKER, "working");
 		run.service.memberWords.runBackground(two.id, START("次をやる"));
@@ -105,7 +105,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("sends a runnable task back for assignment when its last agent disappears", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行の続き" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.agents.splice(
 			run.agents.findIndex((agent) => agent.id === WORKER),
 			1,
@@ -116,8 +116,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			/\[task\.notice\] %1「移行の続き」[\s\S]*start_member/u,
 		);
 		// The fact, with the one next step: its agents to choose among.
-		expect(run.sent.join("\n")).toContain("%1 に動ける主担当がいません");
-		expect(run.sent.join("\n")).toContain("task primary 1 <agent>");
+		expect(run.sent.join("\n")).toContain("%1 に動ける担当がいません");
+		expect(run.sent.join("\n")).toContain("task bind 1 <agent>");
 	});
 
 	it("hands a task with no member to the leader, not to the person as a trouble", () => {
@@ -125,9 +125,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const task = run.service.tasks.newTask({ title: "A" });
 		run.service.observe();
 		expect(run.service.states.all().get(task.id)?.kind).toBe("checking");
-		expect(run.sent.join("\n")).toContain("主担当がいません");
+		expect(run.sent.join("\n")).toContain("担当がいません");
 		// No agent at all: start its primary.
-		expect(run.sent.join("\n")).toContain("agent new --task 1 --primary");
+		expect(run.sent.join("\n")).toContain("agent new --task 1");
 		expect(troubles(run)).toEqual([]);
 		expect(run.service.troubles.all()).toEqual([]);
 	});
@@ -140,7 +140,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
 			[PR],
 		);
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const pull = (unresolved: number, head: string) => {
 			run.invariant.items = [
 				issueAt(ISSUE1),
@@ -210,7 +210,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("raises nothing on an ordinary run: work, a question answered, the mode switched", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		const q = await run.raiseShown({
@@ -243,7 +243,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				});
 				run.invariant.managed.add(id);
 				const task = run.service.tasks.newTask({ title: `課題 ${String(n)}` });
-				run.service.tasks.bindTask(task.id, [anAgentId(id)], "primary");
+				run.service.tasks.bindTask(task.id, anAgentId(id));
 			}
 			run.service.observe();
 			const read = vi.spyOn(run.agents, "map");
@@ -276,7 +276,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			by: { kind: "party", name: "human: review" },
 			before: [taskRef(task.id)],
 		});
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.invariant.items = [
 			theIssue,
@@ -328,7 +328,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
 			[PR],
 		);
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.invariant.items = items(2);
 		run.status(WORKER, "idle");
@@ -355,7 +355,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			fresh.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
 			[PR],
 		);
-		fresh.service.tasks.bindTask(task.id, [WORKER], "primary");
+		fresh.service.tasks.bindTask(task.id, WORKER);
 		fresh.status(WORKER, "working");
 		fresh.invariant.items = items(2, "passing");
 		fresh.status(WORKER, "idle");
@@ -403,7 +403,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
 			[PR],
 		);
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "idle");
 		await tick();
 		const asked = run.service.escalations.raise({
@@ -488,11 +488,11 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			items: [issueAt(ISSUE1)],
 		});
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		await tick();
 		const task = run.service.tasks.newTask({ title: "止まる", issue: ISSUE1 });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		await settle();
 		expect(nags(run)).toEqual([]);
@@ -537,7 +537,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 				},
 			});
 			const busy = run.service.tasks.newTask({ title: "動いている" });
-			run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+			run.service.tasks.bindTask(busy.id, OTHER);
 			run.status(OTHER, "working");
 			const task = run.service.tasks.newTask({ title: "次" });
 			run.service.memberWords.runBackground(task.id, newAgent(task.id));
@@ -573,10 +573,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			},
 		});
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		const next = run.service.tasks.newTask({ title: "次" });
-		run.service.tasks.bindTask(next.id, [WORKER], "primary");
+		run.service.tasks.bindTask(next.id, WORKER);
 		run.service.memberWords.runBackground(next.id, newAgent(next.id));
 		await settle();
 		const wire = () => run.service.board.wire();
@@ -611,10 +611,10 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			runStart: () => Promise.resolve("started"),
 		});
 		const one = run.service.tasks.newTask({ title: "一" });
-		run.service.tasks.bindTask(one.id, [OTHER], "primary");
+		run.service.tasks.bindTask(one.id, OTHER);
 		run.status(OTHER, "working");
 		const two = run.service.tasks.newTask({ title: "二" });
-		run.service.tasks.bindTask(two.id, [WORKER], "primary");
+		run.service.tasks.bindTask(two.id, WORKER);
 		run.status(WORKER, "working");
 		const held = run.service.tasks.newTask({ title: "三" });
 		run.service.memberWords.runBackground(held.id, newAgent(held.id));
@@ -720,7 +720,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			title: "API整理",
 			issue: ISSUE_URL,
 		});
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		const commented = (count: number, _body: string, devhub = false) => {
 			run.invariant.items = [
@@ -770,7 +770,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			title: "API整理",
 			issue: ISSUE_URL,
 		});
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		const commented = (count: number, author: string, _body: string) => {
 			run.invariant.items = [

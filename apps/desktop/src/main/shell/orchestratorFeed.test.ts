@@ -168,7 +168,7 @@ const ORCHESTRATOR = {
 function storeBinding(agent: AgentId): TaskStore {
 	const store = TaskStore.inMemory();
 	const task = store.createTask({ title: "移行" }, 1);
-	store.bind(task.id, [{ agentId: agent, name: "w" }], 1, "primary");
+	store.bind(task.id, { agentId: agent, name: "w" }, 1);
 	return store;
 }
 
@@ -217,12 +217,7 @@ describe("which open Agents are its tasks' work", () => {
 			{ services: { orchestrator: ORCHESTRATOR } },
 		);
 		const store = storeBinding(terminal);
-		store.bind(
-			store.tasks()[0]!.id,
-			[{ agentId: gui, name: "g" }],
-			2,
-			"primary",
-		);
+		store.bind(store.tasks()[0]!.id, { agentId: gui, name: "g" }, 2);
 		feed.adoptTaskAgents(store);
 		feed.adoptTaskAgents(store);
 		await Promise.resolve();

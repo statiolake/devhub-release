@@ -23,6 +23,7 @@
  */
 
 import type { EscalationId, TaskId } from "../../model/orchestrationIds.js";
+import type { PersonWords } from "../../model/escalations.js";
 import { cliFacts } from "../../model/cliFacts.js";
 import { injected } from "../../model/injectedTexts.js";
 
@@ -151,6 +152,24 @@ export function decidedWords(
 		TITLE: title,
 		WORDS: words,
 		REASON: reason,
+	});
+}
+
+/** The master's answer to the member's own escalation, which no leader reads: the master's instruction. */
+export function answeredWords(
+	id: EscalationId,
+	title: string,
+	answers: readonly PersonWords[],
+): string {
+	return injected("answered", {
+		ID: String(id),
+		TITLE: title,
+		ANSWER: answers
+			.flatMap(({ option, text }) => [
+				...(option === undefined ? [] : [`「${option}」`]),
+				...(text === "" || text === option ? [] : [text]),
+			])
+			.join(" "),
 	});
 }
 

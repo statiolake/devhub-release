@@ -340,7 +340,7 @@ describe("the charter, by role", () => {
 		const text = charterFor("fork", CLI);
 		for (const words of [
 			"**ささいな仕事は メンバー 1 人で終える**",
-			"agent new --workspace <w> --task T --secondary --name <名前> --profile <レビューが得意なもの> --managed",
+			"**レビューは見合うときだけ、担当に子エージェントで受けさせる**",
 			"**調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**",
 			"メンバー は終わったことを返答で言い、リーダーはそれを見る",
 			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new … --step <工程> を上げ",

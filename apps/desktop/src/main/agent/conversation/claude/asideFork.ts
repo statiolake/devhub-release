@@ -30,7 +30,7 @@ import { creditRefusal } from "../../../../model/providerWords.js";
 import { withArgument, withModel } from "../../../../model/agentModel.js";
 import { inlineSettings } from "../../../../model/commandAsk.js";
 import { Refusal } from "../../../../model/refusal.js";
-import type { UsedTokens } from "../../../../model/tokenIndex.js";
+import type { UsedTokens } from "../../../../model/tokenRequest.js";
 import {
 	SYNTHETIC_MODEL,
 	claudeCounts,

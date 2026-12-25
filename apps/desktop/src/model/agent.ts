@@ -566,7 +566,7 @@ export class Agent extends Closable {
 
   /**
    * A round read it; whether that is news to the window, which is told no
-   * `contextKey`. What reads the same is kept as it
+   * `contextKey` nor `context`. What reads the same is kept as it
    * was: a prompt or a question is one request, the same id the same one.
    */
   observe(next: AgentRoundReading): boolean {
@@ -592,7 +592,10 @@ export class Agent extends Closable {
     if (!this.inUpkeep) this.workStatusValue = this.statusValue;
     return (
       Object.keys({ ...was, ...now }) as (keyof AgentRoundReading)[]
-    ).some((one) => one !== "contextKey" && was[one] !== now[one]);
+    ).some(
+      (one) =>
+        one !== "contextKey" && one !== "context" && was[one] !== now[one],
+    );
   }
 
   /** The actions ticked as automatic for it. See `automaticActionsValue`. */

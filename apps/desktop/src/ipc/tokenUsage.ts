@@ -200,8 +200,6 @@ export interface TokenReportWire {
 		readonly rows: readonly TokenPriceWire[];
 	};
 	readonly sources: readonly TokenSourceWire[];
-	/** How far back the index keeps requests, in ms. */
-	readonly retentionMs: number;
 	/** This month's API credit and DevHub's API-billed requests; absent: not asked. */
 	readonly api?: ApiMonthWire;
 	/** Claude's extra usage this month, from its usage endpoint (`UsageLimitsWire`). */

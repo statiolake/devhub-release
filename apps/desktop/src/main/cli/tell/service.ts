@@ -41,6 +41,7 @@ import { sessionVerbs } from "./verbs/session.js";
 import { issueVerbs } from "./verbs/issue.js";
 import { observe } from "./agents.js";
 import { agentVerbs } from "./verbs/agent.js";
+import { agentChildVerbs } from "./verbs/agentChild.js";
 import { agentResumeVerbs } from "./verbs/agentResume.js";
 import {
 	goOnWithTaskAgent,
@@ -83,6 +84,7 @@ function nounVerbs(
 		...sessionVerbs(ports, clock),
 		...issueVerbs(ports, clock),
 		...agents,
+		...agentChildVerbs(ports, clock),
 		...agentResumeVerbs(ports),
 		...agentStartVerbs(ports, clock),
 		...agentTalkVerbs(ports, memory),

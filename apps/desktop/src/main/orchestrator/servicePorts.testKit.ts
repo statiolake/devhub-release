@@ -104,9 +104,6 @@ export function serviceWith(
 		transcript: () => Promise.resolve(undefined),
 		lastWords: () => "gone",
 		acknowledged: nothing,
-		runWaitCommand: () => {
-			throw new Error("this test gives no runWaitCommand");
-		},
 		// On: a launch starts off (`LAUNCH_MODE`), and most tests are about
 		// what an Orchestrator that runs does.
 		mode: "full",
@@ -130,6 +127,8 @@ export function serviceWith(
 		relatedEscalations: () => Promise.resolve(undefined),
 		purposesActive: () => [],
 		interruptTurn: () => Promise.resolve(),
+		runningWork: () => Promise.resolve([]),
+		stopWork: () => Promise.resolve(),
 		attachmentCount: () => 0,
 		screener: () => Promise.resolve(undefined),
 		finishTaskWork: () => Promise.resolve([]),

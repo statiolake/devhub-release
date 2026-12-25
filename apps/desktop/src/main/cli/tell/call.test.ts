@@ -66,7 +66,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("is an open task's member while it is bound to one, and nothing in particular after", () => {
 		const { ports, b } = world();
-		ports.service.tasks.bindTask(b.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(b.id, anAgentId("aaaa1111-0000"));
 		const caller = tellCaller("local\tw1\taaaa1111-0000", THIS_MACHINE);
 		expect(new TellCall(ports, caller).sessionContext()).toMatchObject({
 			role: "worker",
@@ -89,7 +89,7 @@ describe("the session context: live first, its rules and its records", () => {
 		const first = anAgentId("aaaa1111-0000");
 		const next = anAgentId("eeee5555-0000");
 		expect(who(first)).toBe("agent");
-		ports.service.tasks.bindTask(a.id, [first], "primary");
+		ports.service.tasks.bindTask(a.id, first);
 		expect(who(first)).toBe("member");
 		open({ id: first, presentation: "tui" });
 		expect(who(first)).toBe("member");
@@ -116,11 +116,7 @@ describe("the session context: live first, its rules and its records", () => {
 		const { service, ports, a } = world();
 		const names = ["aaaa1111-0000", "aaaa1111"];
 		for (const name of names) {
-			ports.service.tasks.bindTask(
-				a.id,
-				[anAgentId("aaaa1111-0000")],
-				"primary",
-			);
+			ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 			ports.spaces = ports.spaces.map((one) => ({ ...one, agents: [] }));
 			await viaSocket(
 				service,
@@ -169,7 +165,7 @@ describe("the session context: live first, its rules and its records", () => {
 		);
 		expect(ports.store.task(a.id)).toBeDefined();
 		// Bound to an open task, it is that task's worker: the live state wins.
-		ports.service.tasks.bindTask(a.id, [anAgentId("eeee5555-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("eeee5555-0000"));
 		const made = await viaSocket(
 			service,
 			[
@@ -206,7 +202,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("a member raises unconstrained: a title and a body go to the screener; only an empty body is refused", async () => {
 		const { service, ports, a } = world();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		const made = await viaSocket(
 			service,
 			[
@@ -351,7 +347,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("says who raised it truthfully: a member's call whose session says nothing of its context is still the member's, held for screening", async () => {
 		const { service, ports, a } = world();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		const made = await viaSocket(
 			service,
 			[
@@ -378,7 +374,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("a leader turn screening cannot read the member's transcript, and gives its verdict", async () => {
 		const { service, ports, a } = world();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		await viaSocket(
 			service,
 			[
@@ -442,7 +438,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("release --incomplete is a decoy: answered, and nothing is released", async () => {
 		const { service, ports, a } = world();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		await viaSocket(
 			service,
 			[
@@ -490,7 +486,7 @@ describe("the session context: live first, its rules and its records", () => {
 	it("a report withdrawn, the member reraises it as it was", async () => {
 		const { service, ports, a } = world();
 		await tick();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		const router = parsePaneOrigin("local\tw1\tbbbb2222-0000");
 		await viaSocket(
 			service,
@@ -601,7 +597,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("a worker's act on another task or the leader's upkeep runs, and the leader is told", async () => {
 		const { service, ports, a, b } = world();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		const told: { task: TaskId; text: string }[] = [];
 		ports.service.lines.tellLeader = (task: TaskId, text: string) => {
 			told.push({ task, text });
@@ -629,7 +625,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("a worker's task drop is not run: it is a request to the leader", async () => {
 		const { service, ports, a } = world();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		const told: { task: TaskId; text: string }[] = [];
 		ports.service.lines.tellLeader = (task: TaskId, text: string) => {
 			told.push({ task, text });
@@ -653,7 +649,7 @@ describe("the session context: live first, its rules and its records", () => {
 
 	it("a worker is refused the master's own verbs, told how to ask and how to report a wrong refusal", async () => {
 		const { service, ports, a } = world();
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
 		await expect(
 			service.run({ verb: "secrets-list" } as never, WORKER),
 		).rejects.toThrow(
@@ -707,7 +703,6 @@ describe("the session context: live first, its rules and its records", () => {
 				"investigate",
 				"--worktree-name",
 				"app_investigate",
-				"--primary",
 			],
 			HANDLER,
 		);
@@ -742,7 +737,6 @@ describe("the session context: live first, its rules and its records", () => {
 					`investigate-${String(task)}`,
 					"--worktree-name",
 					`app_investigate-${String(task)}`,
-					"--primary",
 					...extra,
 				],
 				HANDLER,
@@ -773,7 +767,16 @@ describe("the session context: live first, its rules and its records", () => {
 			title: "Kanban 9",
 			issue: "https://github.com/o/kanban/issues/9",
 		});
-		ports.service.tasks.bindTask(a.id, [anAgentId("aaaa1111-0000")], "primary");
+		ports.service.tasks.bindTask(a.id, anAgentId("aaaa1111-0000"));
+		// It is stopped: the one assigned now takes its place.
+		const [space] = ports.spaces;
+		ports.store.observe(
+			[agentAs({ id: anAgentId("aaaa1111-0000"), name: "a" })],
+			() => ({ machine: space!.machine, folder: space!.root }),
+			ports.clock.now,
+			new Set(),
+		);
+		ports.spaces = ports.spaces.map((one) => ({ ...one, agents: [] }));
 		await carriedOut(
 			ports,
 			service,
@@ -789,7 +792,6 @@ describe("the session context: live first, its rules and its records", () => {
 				action: "issue_assignment",
 				managed: true,
 				task: a.id,
-				role: "primary",
 			},
 			WORKER,
 		);

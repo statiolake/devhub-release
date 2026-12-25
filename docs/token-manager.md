@@ -2,7 +2,7 @@
 
 Token Manager in the menu bar's ウインドウ menu, or in the command line
 (`Cmd+Q :`, `open_token_manager`), opens a window that says who used how many
-tokens, from the Agents' own transcripts, on this Mac or an SSH host: the same
+tokens, on this Mac or an SSH host, on a plan or on the API key: the same
 numbers whether the CLI ran in DevHub or not.
 `devhub --tell usage --by …` prints the same report for the Orchestrator and
 scripts ([CLI](#from-the-command-line)).
@@ -72,7 +72,27 @@ puts the CLI's table, in the view shown, on the clipboard.
 
 ## Where the numbers come from
 
-`main/tokenUsage/` reads; `model/token*.ts` is pure and does the rest.
+**Every request to a model is one row** of a SQLite database,
+`token-usage.db` in the user data folder (`main/tokenUsage/usageStore.ts`): its
+key, when, its session (which has its machine, CLI, folder and who ran it), its
+subagent, its model, its five token counts, whether it was in fast mode, and
+whether DevHub's API key paid for it. The reports and the API's spend are summed
+from it alone (`model/token*.ts`, pure). Rows are kept for good.
+
+A row is told of twice, and a later saying only raises a count that was short:
+
+- **As it is answered.** An Agent's CLI is heard live, on any machine
+  (`AdapterStep.used`, `TokenReports.heard`): its request is counted at once, with
+  who asked and who paid. Claude's `assistant` line gives the usage as of when
+  the answer began, and the end of its stream (`message_delta`) the whole
+  output; Codex's `thread/tokenUsage/updated` gives the main thread's. A side
+  question, which is in no transcript, is counted from what answered it.
+- **From the transcripts**, read as below. They have what the live output does
+  not: a CLI run outside DevHub, one that went on while DevHub was closed, all
+  of a subagent's output, and a Codex child thread. A transcript names the
+  subagent and the model as they are, so its word for those stands.
+
+`main/tokenUsage/tokenUsageService.ts` reads:
 
 - **Claude**: every session under `<config>/projects/` (the profile's
   `CLAUDE_CONFIG_DIR`, else the machine's, else `~/.claude`): one
@@ -89,7 +109,7 @@ puts the CLI's table, in the view shown, on the clipboard.
   `turn_context`. Codex's input includes its cached input; here input is the
   uncached part, cached input is a cache read, and there are no cache writes.
 
-**Each request once** (`tokenTranscripts.ts`, `tokenIndex.ts`):
+**Each request once** (`tokenTranscripts.ts`, `usageStore.ts`):
 
 - Claude writes one line per content block of a streamed response, each with
   the whole response's usage. A request is its `message.id` (else its
@@ -97,8 +117,8 @@ puts the CLI's table, in the view shown, on the clipboard.
   said, so an early block with a smaller `output_tokens` neither doubles nor
   shortens it.
 - A resumed or forked session's file copies the earlier lines, ids and all.
-  The id is kept per machine and CLI across files: the first file to say it
-  owns it.
+  The id is one row whichever file says it: the first session to say it owns
+  it. It was paid for by the API when any session that says it was on it then.
 - Subagents: an inline `isSidechain` line (older versions) and a subagent's
   own file are both the subagent's, counted in the session that started it.
 - `<synthetic>` lines are no request.
@@ -140,10 +160,8 @@ With the API backend on or a monthly limit above 0 (`[claude]`,
 **今月の API（DevHub）**, from the first of the month (UTC):
 
 - **今月の API 支出**: DevHub's own tracking (`main/agent/apiSpend.ts`)
-  — the requests its Agents ran on the API key (the periods
-  `claudeBilling.ts` keeps in `api-periods.json`), from the token accounting
-  above, and the side questions they answered on it (`api-asides.json`), at
-  list price. It counts only DevHub's use of the key; use elsewhere
+  — the requests of the accounting above that the API key paid for, side
+  questions among them, at list price. It counts only DevHub's use of the key; use elsewhere
   is not counted, and **it is not a balance**. When the API refused a request
   for want of credit, the band says so. When one of those requests ran on a
   model with no pinned price, the spend ends in `+`: it is without them.
@@ -160,7 +178,7 @@ With the API backend on or a monthly limit above 0 (`[claude]`,
 ## Incremental, and cheap to restart
 
 Main keeps no timer. A reading lists each folder's transcripts written to in
-the retention (one `find`) and reads each file only from the byte it was read
+the last 35 days (one `find`) and reads each file only from the byte it was read
 up to, whole lines only, at most 4 MB of a file and 96 MB of a folder (16 MB on
 an SSH host) per reading, the most recently written first — so months of
 transcripts are caught up over a few readings, and the summary says so while
@@ -168,20 +186,24 @@ they are. A file shorter than its offset was rewritten and is read again from
 the start. A line longer than a whole read is passed over. Parsing yields to
 the event loop between files.
 
-The index — every file's offset and the requests read out of it — and the
-session owners are kept in `token-usage.json` in the user data folder, saved
-at most every 30 seconds and at quit, so a restart reads only what was written
-since. Requests older than 35 days are let go, and that is as far back as a
-カスタム range reaches. Until then a request stays though its transcript is
-gone: Claude Code deletes its own after `cleanupPeriodDays`, and a session can
-be deleted by hand. So an index of an earlier version is read too, its
-transcripts that are still there from their start again.
+How far each file was read is kept in the same database, written with the
+requests read, so a restart reads only what was written since. A file not
+written to for 35 days is looked at no more (`TRANSCRIPTS_BACK_MS`); its
+requests stay, as do those of a transcript that is deleted or rewritten: Claude
+Code deletes its own after `cleanupPeriodDays`. A カスタム range reaches as far
+back as there are requests.
+
+What an earlier DevHub kept (`token-usage.json`, and the side questions'
+`api-asides.json`) is taken in once at the first reading and moved aside as
+`….imported` (`importEarlier.ts`). A database that does not read is set aside as
+`….corrupt` and made again from the transcripts still there; a newer DevHub's is
+left as it is, and this one counts in memory (`UsageStore.open`).
 
 **SSH hosts** are read through the host's `Runtime`, the connection DevHub
 already has: two small `sh` scripts, one listing (`find` and `stat`, GNU's
 spelling or BSD's) and one reading each file from its offset (`tail -c +N |
-head -c M`, each after a 0x1E separator, which JSON never contains raw). Only
-when a report is asked for, and no more often than once a minute; a host
+head -c M`, each after a 0x1E separator, which JSON never contains raw). They are
+read no more often than once a minute; a host
 that cannot be read is said under the summary, and the next reading tries
 again.
 

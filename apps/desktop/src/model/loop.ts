@@ -131,7 +131,7 @@ export function judge(
 export function loopStep(moment: TaskMoment): readonly LoopAction[] {
   const hold = holdOf(moment);
   const turn = moment.leaderTurn !== undefined;
-  const answer = moment.answers.length > 0 && !turn;
+  const answer = moment.answers.some((one) => one.sifting !== true) && !turn;
   // Nothing goes to a terminal agent, not even words for it: what it does
   // with them, nobody reads. The person's answer about the task still goes
   // to a leader turn, as every answer does (the leader acts on it: the

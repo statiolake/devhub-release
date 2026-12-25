@@ -36,11 +36,6 @@ const WORDS = {
   },
   hours168: { en: "The last 7 × 24 hours", ja: "直近 7 × 24 時間" },
   asked: { en: "As asked", ja: "指定どおり" },
-  askedKept: {
-    en: (days) =>
-      `As asked, from as far back as the index keeps (${days} days)`,
-    ja: (days) => `指定どおり（インデックスが保持する最大 ${days} 日前から）`,
-  },
 
   orchestrator: { en: "Orchestrator", ja: "Orchestrator" },
   worker: { en: "Managed Agents", ja: "管理対象のエージェント" },

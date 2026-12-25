@@ -273,6 +273,15 @@ async function raise(
 		kind: command.kind,
 		...(command.step === undefined ? {} : { step: command.step }),
 		...(command.options === undefined ? {} : { options: command.options }),
+		...(command.returned === undefined
+			? {}
+			: {
+					returns: ports.orchestrator.escalations.returnsAnswered(
+						command.returned.id,
+						command.returned.reply,
+						task.id,
+					),
+				}),
 		...(command.suppress === undefined
 			? {}
 			: {
@@ -430,6 +439,7 @@ function reraiseEscalation(
 	const raised = ports.orchestrator.escalations.reraiseEscalation(
 		command.id,
 		call.caller?.agentId,
+		command.reply,
 	);
 	return {
 		message: `${escalationRef(command.id)} を下書き ${escalationRef(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, raised.origin, screenedKind(raised.kind), call.caller?.agentId !== undefined)}`,

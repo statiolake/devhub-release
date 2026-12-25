@@ -29,6 +29,7 @@ import type {
 import type { LetGo } from "../agent/conversation/heldMessages.js";
 import type { AdapterSpec } from "../agent/conversation/agentAdapter.js";
 import type { Transcript } from "../../model/conversation.js";
+import type { LiveRequest } from "../../model/tokenRequest.js";
 import type { Usage } from "../../model/usage.js";
 import type { ConversationEventBatch } from "../../ipc/conversation.js";
 import type { AppErrorWire } from "../../ipc/failure.js";
@@ -245,6 +246,12 @@ export type FromEngine =
 			readonly facts: ConversationFacts;
 	  }
 	| { readonly type: "usage"; readonly agentId: AgentId; readonly usage: Usage }
+	/** Its CLI's requests to a model that were answered (`ConversationPorts.used`). */
+	| {
+			readonly type: "used";
+			readonly agentId: AgentId;
+			readonly requests: readonly LiveRequest[];
+	  }
 	| {
 			readonly type: "result";
 			readonly id: number;

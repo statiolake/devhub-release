@@ -35,6 +35,7 @@
 
 import { type UsageOver } from "../../model/usageClis.js";
 import { pullKeysOf } from "../../model/cardTree.js";
+import type { RunningWork } from "../../model/runningWork.js";
 import type { KnownItem } from "../../model/github.js";
 import { type OrchestratorMode } from "../../model/orchestratorModes.js";
 import type { Workspace } from "../../model/workspace.js";
@@ -90,13 +91,13 @@ import { OrchestratorTimers } from "./timers.js";
 import { OrchestratorModeControl, type ModeChange } from "./mode.js";
 import type { ForkPorts, RouterOrigin } from "./forks.js";
 import type { LeaderTurn } from "./leaderWords.js";
-import type { CommandRun } from "../../model/gateTerms.js";
 import type { Reason } from "../../model/refusal.js";
 import { Members } from "./members.js";
 import { MemberStops } from "./memberStops.js";
 import { type MemberResume, MemberWords } from "./memberWords.js";
 import { WaitChecks } from "./waitChecks.js";
 import { LeaderWaits } from "./leaderWaits.js";
+import { AnswerSifting } from "./answerSifting.js";
 import { LeaderTurns } from "./leaderTurns.js";
 import { TaskTelling } from "./taskTelling.js";
 import { LeaderLines } from "./leaderLines.js";
@@ -118,6 +119,7 @@ import { DirectTalk } from "./directTalk.js";
 import { CliAsks } from "./cliAsks.js";
 import { Decoys } from "./decoys.js";
 import { AnswerCopies } from "./answerCopies.js";
+import { LeaderRoom } from "./leaderRoom.js";
 import { Escalations } from "./escalations.js";
 import { Conditions } from "./conditions.js";
 import { ShownEscalations } from "./shownEscalations.js";
@@ -327,18 +329,6 @@ export interface OrchestratorServicePorts {
 	 * (`agent wait --any` stops reporting it).
 	 */
 	readonly acknowledged: (agentId: AgentId, id: EscalationId) => void;
-	/**
-	 * Run a gate's `cmd:` condition once, on `machine` (`local`,
-	 * `ssh:<host>`; absent: this one) in `folder`, in that machine's
-	 * environment (the one its terminals get), at most `timeoutMs`: how it
-	 * ended (`CommandRun`). `cancel` stops it.
-	 */
-	readonly runWaitCommand: (request: {
-		readonly command: string;
-		readonly machine?: MachineId;
-		readonly folder?: string;
-		readonly timeoutMs: number;
-	}) => { readonly exit: Promise<CommandRun>; cancel(): void };
 	/** The mode it starts in (`mode.ts`): at a launch, `LAUNCH_MODE`. */
 	readonly mode: OrchestratorMode;
 	/** The mode moved: by the person, or by the usage readout. */
@@ -421,6 +411,13 @@ export interface OrchestratorServicePorts {
 	 * ends at the CLI's next checkpoint.
 	 */
 	readonly interruptTurn: (agentId: AgentId) => Promise<void>;
+	/** What `agentId`'s own session runs now, for `LeaderWaits`. */
+	readonly runningWork: (agentId: AgentId) => Promise<readonly RunningWork[]>;
+	/**
+	 * One of those stopped through its CLI: the turn interrupted, or the
+	 * background task stopped. Rejects when the CLI has no way to stop it.
+	 */
+	readonly stopWork: (agentId: AgentId, work: RunningWork) => Promise<void>;
 	/** How many files escalation `id`'s folder holds (`--attach`): evidence too. */
 	readonly attachmentCount: (id: EscalationId) => number;
 	/**
@@ -552,8 +549,10 @@ export class OrchestratorService {
 	/** A working member that waits where it should not (`waitChecks.ts`). */
 	readonly waitChecks: WaitChecks;
 
-	/** The leader's own sessions waiting on their background work (`leaderWaits.ts`). */
+	/** The leader's own sessions running something long (`leaderWaits.ts`). */
 	readonly leaderWaits: LeaderWaits;
+	/** The person's worded answers, judged for who reads them (`answerSifting.ts`). */
+	readonly sifting: AnswerSifting;
 
 	/** The leader's turns (`leaderTurns.ts`). */
 	readonly leaderTurns: LeaderTurns;
@@ -605,6 +604,7 @@ export class OrchestratorService {
 
 	/** What the leader remembers, and what is delivered to an agent with it (`leaderMemoryKeeper.ts`). */
 	readonly memory: LeaderMemory;
+	readonly #leaderRoom: LeaderRoom;
 
 	/** Whether the person talks to an agent themself (`directTalk.ts`). */
 	readonly directTalk: DirectTalk;
@@ -798,6 +798,13 @@ export class OrchestratorService {
 				this.observe();
 			},
 		});
+		this.#leaderRoom = new LeaderRoom({
+			host: ports,
+			network: this.network,
+			mode: this.#mode,
+			directTalk: () => this.directTalk,
+			leader: () => this.orchestratorAgentId,
+		});
 		this.answerCopies = new AnswerCopies({
 			host: ports,
 			store: ports.store,
@@ -856,7 +863,8 @@ export class OrchestratorService {
 			network: this.network,
 			leader: () => this.orchestratorAgentId,
 			forks: this.leaderTurns.forks,
-			ledger: () => this.ledger,
+			now: () => this.#now(),
+			directTalk: () => this.directTalk,
 			memory: this.memory,
 			troubles: () => this.troubles,
 		});
@@ -1119,10 +1127,6 @@ export class OrchestratorService {
 			observe: () => {
 				this.observe();
 			},
-			publish: () => {
-				this.board.publish();
-			},
-			leader: () => this.orchestratorAgentId,
 		});
 		this.timers = new OrchestratorTimers({
 			defaults: () => this.ports.settings().timers,
@@ -1245,6 +1249,14 @@ export class OrchestratorService {
 			stops: this.stops,
 			memberWords: this.memberWords,
 			endings: this.endings,
+			observe: () => {
+				this.observe();
+			},
+		});
+		this.sifting = new AnswerSifting({
+			host: ports,
+			store: ports.store,
+			memberWords: this.memberWords,
 			observe: () => {
 				this.observe();
 			},
@@ -1468,7 +1480,6 @@ export class OrchestratorService {
 			...this.directTalk.retained(),
 			...this.members.retained(),
 			...this.reviews.retained(),
-			...this.gates.retained(),
 			...this.board.retained(),
 			...this.cards.retained(),
 			...this.moves.retained(),
@@ -1553,8 +1564,9 @@ export class OrchestratorService {
 		// there (its member running, a trouble): level.
 		this.shownEscalations.watchOverridden(agents, now);
 		this.escalations.withdrawSettled(now);
-		this.leaderWaits.watchBackground(agents, now);
+		this.leaderWaits.watch(agents, now);
 		this.memory.giveMemory(agents);
+		this.#leaderRoom.look(agents);
 		this.troubles.releaseOverdue(now);
 		this.waitChecks.watchWaiting(agents, now);
 		this.leaderTurns.observe(agents);
@@ -1564,6 +1576,7 @@ export class OrchestratorService {
 		this.shownEscalations.promoteDrafts(agents, now);
 		// What an agent raised is read by the screener on its way up.
 		this.screening.runScreeners();
+		this.sifting.run();
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.leaderTurns.releaseRequests();
 		// And the answers' copies the main leader is still owed.
@@ -1587,7 +1600,6 @@ export class OrchestratorService {
 		}
 		this.reviews.watchBehind(now);
 		this.reviews.announceReview(now);
-		this.gates.syncCommands();
 		this.#schedule(now);
 		// The states as the pass leaves them, said just before what waits goes.
 		this.lines.sayStates(this.#invariant.reading.needsAction);
@@ -1857,7 +1869,9 @@ export class OrchestratorService {
 				// The oldest first; the next goes once the leader took it.
 				// The oldest no leader turn carries: consumed when that turn
 				// is over (`LeaderTurns.#turnOver`), never here.
-				const answer = this.answers.answersDue(task)[0];
+				const answer = this.answers
+					.answersDue(task)
+					.find((one) => one.sifting !== true);
 				if (answer === undefined) return;
 				this.events.turn(
 					answeredEvent(task, answer, this.members.agentNames()),
@@ -2003,7 +2017,6 @@ export class OrchestratorService {
 	dispose(): void {
 		this.flushStore();
 		this.#held.dispose();
-		this.gates.dispose();
 		this.leaderTurns.forks.dispose();
 	}
 }

@@ -535,7 +535,7 @@ export class MemberWords {
 	/**
 	 * Who an extension's message to agent `agentId` reaches (`agents.send`,
 	 * the review's comments): for an agent of an open task, the task's
-	 * primary member — the open agent running its conversation when there
+	 * member — the open agent running its conversation when there
 	 * is one, else its name alone (the words wait on the task for it, or go
 	 * to the leader with no primary: `sendFromExtension`). Undefined: not a
 	 * task's agent — the message goes to it as it is.
@@ -563,10 +563,10 @@ export class MemberWords {
 
 	/**
 	 * An extension's message to agent `agentId`, an agent of an open task:
-	 * the master's words for the task (`instruct`) — to its primary member,
+	 * the master's words for the task (`instruct`) — to its member,
 	 * sent by the loop even while it works and resumed when it is stopped,
-	 * or to the leader when the task has none. Never to a secondary or a
-	 * stale agent the person happened to have selected. False: not a task's
+	 * or to the leader when the task has none. Never to an
+	 * earlier agent of it the person happened to have selected. False: not a task's
 	 * agent (the caller sends to it as it is).
 	 */
 	sendFromExtension(agentId: AgentId, text: string): boolean {
@@ -681,6 +681,12 @@ export class MemberWords {
 		return held === undefined
 			? undefined
 			: { task: held.task, reach: this.instructMember(held.task, text) };
+	}
+
+	/** Whether agent `agentId` is open task `id`'s member now, one words reach. */
+	holds(id: TaskId, agentId: AgentId): boolean {
+		const held = this.ports.members.taskHeldBy(agentId);
+		return held?.task === id && held.as === "member";
 	}
 
 	/**

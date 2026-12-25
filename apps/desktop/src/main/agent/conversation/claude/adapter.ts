@@ -58,6 +58,7 @@ import {
 	claudeToolOutput,
 	toolUseIdOf,
 } from "./toolCalls.js";
+import { RequestsHeard } from "./requestsHeard.js";
 import { SessionUsage } from "./sessionUsage.js";
 import {
 	effortCommand,
@@ -345,6 +346,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	);
 	private readonly background = new BackgroundTasks(this.writer);
 	private readonly usage = new SessionUsage(this.writer);
+	private readonly requests = new RequestsHeard();
 	private nextRequest = 1;
 	/**
 	 * What DevHub knows of the CLI process running now. A rewind, a resume
@@ -1358,6 +1360,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	}
 
 	private takeStream(line: Extract<ClaudeLine, { type: "stream" }>): void {
+		this.writer.used(this.requests.streamed(line.parent, line.event));
 		const parent = this.parentOf(line.parent);
 		// The model is answering at the top level, so a turn is under way — one
 		// the CLI can start by itself, with no message of DevHub's to echo,
@@ -1370,6 +1373,16 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		line: Extract<ClaudeLine, { type: "assistant" }>,
 		when: "live" | "history",
 	): void {
+		// Taken back or not, it was asked for. The past a session is handed was
+		// counted when it was asked.
+		if (when === "live")
+			this.writer.used(
+				this.requests.answered(
+					line,
+					this.writer.current.session.sessionId,
+					this.writer.lineAt,
+				),
+			);
 		// A message the CLI took back draws nothing more.
 		if (this.drawn.isMessageRetracted(line.messageId)) return;
 		const parent = this.parentOf(line.parent);

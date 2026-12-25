@@ -47,7 +47,6 @@ import {
 	tasksJson,
 } from "../../model/tasksStorage/current/file.js";
 import type { TaskAgent } from "../../model/taskAgents.js";
-import type { CommandRun } from "../../model/gateTerms.js";
 import { isDraft } from "../../model/escalations.js";
 import { withAdded } from "../../model/injectedTexts.js";
 import { memoryText } from "../../model/leaderMemory.js";
@@ -66,7 +65,7 @@ import {
 } from "../../model/row.js";
 import { troubleOpen, type Trouble } from "../../model/troubles.js";
 import { ConversationFake } from "./conversationFake.testKit.js";
-import { THIS_MACHINE, type MachineId } from "../../model/machineId.js";
+import { THIS_MACHINE } from "../../model/machineId.js";
 
 /** The member a test's question is raised for when it names none: the last one active. */
 function lastActive(agents: readonly TaskAgent[]): AgentId | undefined {
@@ -556,15 +555,6 @@ export function world(
 		ports?: Partial<Omit<OrchestratorServicePorts, "agent" | "agents">>;
 	} = {},
 ) {
-	/** The wait commands run, each until the test settles it. */
-	const commands: {
-		command: string;
-		machine?: MachineId;
-		folder?: string;
-		cancelled: boolean;
-		/** Its exit code, or how it ended otherwise (`CommandRun`). */
-		settle: (code: number | CommandRun) => void;
-	}[] = [];
 	const clock = new FakeClock(options.start);
 	const sent: string[] = [];
 	/** Each agent's conversation, as its CLI would have it (`conversationFake.testKit`). */
@@ -770,32 +760,6 @@ export function world(
 			items: invariant.items,
 			cards: invariant.cards,
 		}),
-		runWaitCommand: ({ command, machine, folder }) => {
-			let settle: (ran: CommandRun) => void = () => undefined;
-			const exit = new Promise<CommandRun>((done) => {
-				settle = done;
-			});
-			const run = {
-				command,
-				...(machine === undefined ? {} : { machine }),
-				...(folder === undefined ? {} : { folder }),
-				cancelled: false,
-				settle: (code: number | CommandRun) =>
-					settle(
-						typeof code === "number"
-							? { kind: "exited", code, stderr: "" }
-							: code,
-					),
-			};
-			commands.push(run);
-			return {
-				exit,
-				cancel: () => {
-					run.cancelled = true;
-					settle({ kind: "not_run", reason: "cancelled" });
-				},
-			};
-		},
 		// On, as the tests below were written; a launch starts off.
 		mode: options.mode ?? "full",
 		...options.ports,
@@ -1014,7 +978,6 @@ export function world(
 		of,
 		invariant,
 		agents,
-		commands,
 		logs,
 		devhubRoot,
 	};

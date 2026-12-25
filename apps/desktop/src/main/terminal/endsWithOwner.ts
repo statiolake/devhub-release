@@ -26,12 +26,17 @@ import type { Readable, Writable } from "node:stream";
 import { failureText } from "../../model/failure.js";
 import { cleanSpawnArgs, heldSpawnArgs } from "./cleanSpawn.js";
 
-/** `+ <target>` and `- <target>`, a line each: `kill`'s own, a group's negative. */
-const WATCH = `held=" "
+/**
+ * `+ <target>` and `- <target>`, a line each: `kill`'s own, a group's negative.
+ * The held are a set: a target is told by its program and again to a watcher
+ * started anew, and one that never came to run is let go without being held.
+ */
+export const WATCH = `held=" "
 while read -r op id; do
-  case "$op" in
-    +) held="$held$id " ;;
-    -) held="\${held%%" $id "*} \${held#*" $id "}" ;;
+  case "$op$held" in
+    +*" $id "*) ;;
+    +*) held="$held$id " ;;
+    -*" $id "*) held="\${held%%" $id "*} \${held#*" $id "}" ;;
   esac
 done
 for id in $held; do kill -s KILL -- "$id"; done 2>/dev/null`;

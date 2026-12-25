@@ -423,14 +423,24 @@ describe("raising one again (escalation reraise)", () => {
       ),
     };
     expect(() => reraiseRequest(returned, escalationId(1))).toThrow(
-      /スクリーナーが差し戻したものなので、同じ文面のままでは上げ直せません \(題に番号だけ\)[^]*escalation new/u,
+      /スクリーナーが差し戻したものです \(題に番号だけ\)[^]*返事が要ります[^]*escalation reraise 1 --reply[^]*--returned 1 --reply[^]*escalation new/u,
+    );
+    // With its raiser's reply it goes up again, the chain with it.
+    expect(
+      reraiseRequest(returned, escalationId(1), "題は番号で通じます"),
+    ).toMatchObject({
+      returns: [{ reason: "題に番号だけ", reply: "題は番号で通じます" }],
+    });
+    expect(() => reraiseRequest(returned, escalationId(1), " ")).toThrow(
+      /--reply が空です/u,
+    );
+    expect(() => reraiseRequest(back, escalationId(1), "返事")).toThrow(
+      /差し戻されたものではないので、--reply は付けられません/u,
     );
     // And edit says the same: never naming a reraise it would refuse.
     expect(() =>
       editDraft(returned, escalationId(1), anAgentId("w"), { title: "x" }),
-    ).toThrow(
-      /スクリーナーが差し戻したものなので、同じ文面のままでは上げ直せません/u,
-    );
+    ).toThrow(/スクリーナーが差し戻したものです/u);
     // A draft: edit, not reraise.
     const draft = raiseEscalation(fileWith(1), ask(taskId(1)), 10);
     expect(() => reraiseRequest(draft.file, escalationId(1))).toThrow(

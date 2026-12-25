@@ -43,9 +43,10 @@ function world(config: Config, ports: Partial<UsageReadoutPorts> = {}) {
 			orchestrator: { modes: { observeUsage: () => undefined } },
 			tokenUsage: {
 				apiBilledCost: () => ({ cost: 0, countedCost: 0, unpricedModels: [] }),
+				refresh: async () => undefined,
 				spendRead: async () => undefined,
 			},
-			billing: { apiUse: {}, claudeAccounts: { enabled: false } },
+			billing: { claudeAccounts: { enabled: false } },
 		}),
 		notices: quietNotices(),
 		readable: async () => true,

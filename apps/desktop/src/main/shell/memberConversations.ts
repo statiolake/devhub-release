@@ -4,6 +4,7 @@
  * (`OrchestratorServicePorts`, which says what each is for).
  */
 
+import { runningWork } from "../../model/runningWork.js";
 import {
 	activityExcerpt,
 	transcriptExcerpt,
@@ -41,6 +42,8 @@ export type MemberConversations = Pick<
 	| "limitResumeWords"
 	| "membersAre"
 	| "interruptTurn"
+	| "runningWork"
+	| "stopWork"
 	| "leaderTurn"
 	| "personMessage"
 	| "transcript"
@@ -120,6 +123,20 @@ export function memberConversations(
 		interruptTurn: async (agentId) => {
 			const its = await conversation(agentId);
 			await its.command({ kind: "interrupt" });
+		},
+		// What a leader's session runs, and one of it stopped: as the person's
+		// own Stop and a task's 「停止」 do.
+		runningWork: async (agentId) => {
+			const { transcript } = await (await conversation(agentId)).snapshot();
+			return runningWork(transcript.entries, transcript.backgroundTasks);
+		},
+		stopWork: async (agentId, { id, where }) => {
+			const its = await conversation(agentId);
+			await its.command(
+				where === "foreground"
+					? { kind: "interrupt" }
+					: { kind: "stop-task", task: id },
+			);
 		},
 		// The main leader's last turn, read for words to the master.
 		leaderTurn: async (agentId) => {

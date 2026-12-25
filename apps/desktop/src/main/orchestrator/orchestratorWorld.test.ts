@@ -42,7 +42,7 @@ describe("the agents' conversations, as the service's tests keep them", () => {
 		let took = true;
 		const run = world({ taken: () => Promise.resolve(took) });
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.memberWords.instruct(task.id, "テストを足して");
 		await tick();
 		const worker = run.conversation(WORKER);

@@ -1,24 +1,26 @@
 /**
- * Keeps the token index (`model/tokenIndex.ts`) up with the transcripts, and
- * answers reports from it (`model/tokenReport.ts`).
+ * Keeps every request to a model that was used (`usageStore.ts`), and answers
+ * reports from it (`model/tokenReport.ts`).
  *
- * Main keeps no timer for it, as for the rest of the Task Manager: a reading
- * is asked for — by the Tokens tab while it is visible, by `devhub --tell
- * usage --by …` — and one reading at a time is made, a second ask waiting on
- * the one under way. A reading lists each CLI folder's transcripts and reads
- * each file only from where it was last read, at most `CHUNK_BYTES` of it, so
- * a first reading of months of transcripts catches up over a few readings
- * rather than holding one up (the source says it is `catchingUp`).
+ * **Two sayings of a request.** An Agent's own CLI is heard as it answers
+ * (`heard`), on any machine: its request is counted at once. The transcripts
+ * are read too, and complete it: a CLI run outside DevHub is in them alone, and
+ * so is what a subagent's answer came to in the end, which the live output of
+ * its CLI may give as of when it began.
  *
- * **SSH hosts are read lazily**: through the host's `Runtime`, only when a
- * report is asked for, and not more often than `REMOTE_EVERY_MS`; this Mac's
- * folders at every reading.
+ * Main keeps no timer for the transcripts: a reading is asked for — by the
+ * Token Manager while it is visible, by `devhub --tell usage --by …`, by a sum
+ * of the API's spend — and one reading at a time is made, a second ask waiting
+ * on the one under way. A reading lists each CLI folder's transcripts and
+ * reads each file only from where it was last read, at most `CHUNK_BYTES` of
+ * it, so a first reading of months of transcripts catches up over a few
+ * readings rather than holding one up (the source says it is `catchingUp`).
  *
- * **Who ran a session** is kept here too (`owners`): what DevHub saw an Agent
- * run, written down each reading, so a session's tokens stay the Agent's after
- * it is closed and after a restart. The index and the owners are saved
- * together (`token-usage.json` beside `state.json`), at most every
- * `SAVE_EVERY_MS`, so a restart reads only what was written since.
+ * **SSH hosts are read less often**: through the host's `Runtime`, at most
+ * every `REMOTE_EVERY_MS`; this Mac's folders at every reading.
+ *
+ * **Who ran a session** is kept with it: what DevHub saw an Agent run, so a
+ * session's tokens stay the Agent's after it is closed and after a restart.
  */
 
 import type { SessionId } from "../../model/ids.js";
@@ -31,16 +33,11 @@ import { rolloutThread } from "../agent/conversation/codex/sessionFiles.js";
 import type { ReadExtraUsage } from "../../model/usageClis.js";
 import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
-import {
-	TOKEN_RETENTION_MS,
-	TokenIndex,
-	type IndexedFile,
-} from "../../model/tokenIndex.js";
+import type { LiveRequest, UsageRecord } from "../../model/tokenRequest.js";
 import {
 	apiBilledCost,
 	type SpendUnread,
 	apiBilledTotals,
-	type ApiUse,
 	type BilledCost,
 	buildTokenReport,
 	startOfMonthUtc,
@@ -70,8 +67,15 @@ import {
 	type TranscriptMachine,
 	type TranscriptRoot,
 } from "./transcriptMachine.js";
-import { isWithin } from "../../model/pathWithin.js";
 import { type MachineId, isThisMachine } from "../../model/machineId.js";
+import type { FileBehind } from "../storage/unwrittenFiles.js";
+import {
+	couldNotWrite,
+	isBehind,
+	isWritten,
+} from "../storage/unwrittenFiles.js";
+import type { Billed } from "./importEarlier.js";
+import type { UsageStore } from "./usageStore.js";
 
 /** How much of one file one reading reads. */
 export const CHUNK_BYTES = 4 * 1024 * 1024;
@@ -82,9 +86,8 @@ const SOURCE_BUDGET_BYTES = {
 };
 /** An SSH host's folders are read again no sooner than this. */
 export const REMOTE_EVERY_MS = 60_000;
-export const SAVE_EVERY_MS = 30_000;
-/** How many sessions' owners are remembered. */
-const OWNER_LIMIT = 4_000;
+/** How long after its last line a transcript is looked at still: 35 days. */
+export const TRANSCRIPTS_BACK_MS = 35 * 24 * 60 * 60 * 1000;
 
 export interface TokenSource {
 	readonly root: TranscriptRoot;
@@ -97,7 +100,7 @@ export interface LostSource {
 	readonly lost: string;
 }
 
-/** What a report needs of the app besides the index. */
+/** What a report needs of the app besides the requests. */
 export interface TokenReportContext {
 	readonly tasks: readonly TokenTask[];
 	readonly workspaces: readonly TokenWorkspace[];
@@ -110,7 +113,6 @@ export interface TokenReportContext {
 	) => SessionOwner | undefined;
 	/** This month on the API, where it is used: the report carries `api`. */
 	readonly api?: {
-		readonly use: ApiUse;
 		/** The month's credit as last read (`apiSpend.ts`). */
 		readonly credit: ApiCreditWire;
 	};
@@ -121,10 +123,23 @@ export interface TokenReportContext {
 export interface TokenUsageDeps {
 	/** Every folder to read, now. */
 	sources(): Promise<readonly (TokenSource | LostSource)[]>;
-	load(): Promise<unknown>;
-	/** Keep what `value` gives, asked for as it is written; settles once it is kept. */
-	save(value: () => unknown): Promise<void>;
+	readonly store: UsageStore;
+	/** Where the store is, as the person is told of one that cannot be written. */
+	readonly path: string;
+	/** Take in what an earlier DevHub kept, before the first reading. */
+	earlier(store: UsageStore): Promise<void>;
+	/** Which requests of a transcript the API key paid for. */
+	readonly billed: Billed;
 	now(): number;
+}
+
+/** What an Agent's CLI was heard to use. */
+export interface HeardUse {
+	readonly cli: TokenCli;
+	readonly owner: SessionOwner;
+	readonly request: LiveRequest;
+	/** The API key paid for it. */
+	readonly api: boolean;
 }
 
 /** A transcript's path, as what it is a transcript of. */
@@ -147,14 +162,7 @@ export function transcriptOfFile(
 /** One folder of one CLI on one machine. */
 export const sourceKey = (root: TranscriptRoot) =>
 	`${root.machine}\u0000${root.cli}\u0000${root.root}`;
-const ownerKey = (machine: MachineId, cli: string, session: SessionId) =>
-	`${machine}\u0000${cli}\u0000${session}`;
-
-interface OwnerEntry extends SessionOwner {
-	readonly at: number;
-}
-
-/** Why what DevHub's Agents used on the API, which only this machine's Claude is, is not all read. */
+/** Why what Claude used on the machine of `sources` is not all read. */
 function unreadOf(
 	sources: readonly (LostSource | TokenSourceWire)[],
 ): SpendUnread | undefined {
@@ -168,86 +176,90 @@ function unreadOf(
 	return reading ? { kind: "reading" } : undefined;
 }
 
-export class TokenUsageService {
-	#index = new TokenIndex();
-	readonly #owners = new Map<string, OwnerEntry>();
+export class TokenUsageService implements FileBehind {
 	readonly #status = new Map<string, TokenSourceWire>();
 	readonly #remoteAt = new Map<string, number>();
 	/** Subagent meta files already looked at, so a missing one is not asked again. */
 	readonly #labelsAsked = new Set<string>();
-	#loaded: Promise<void> | undefined;
+	#earlier: Promise<void> | undefined;
 	#reading: Promise<void> | undefined;
-	#savedAt = 0;
-	#ownersChanged = false;
+	/** Heard, and not in the store yet. */
+	#waiting: HeardUse[] = [];
+	/** When the first of those could not be written. */
+	#since = "";
 	/** Why this machine's Claude transcripts are not all read; the first reading is one to come. */
 	#unread: SpendUnread | undefined = { kind: "reading" };
 
 	constructor(private readonly deps: TokenUsageDeps) {}
 
-	get index(): TokenIndex {
-		return this.#index;
+	get path(): string {
+		return this.deps.path;
 	}
 
-	#load(): Promise<void> {
-		this.#loaded ??= this.deps.load().then(
-			(value) => {
-				const saved = value as {
-					index?: unknown;
-					owners?: unknown;
-				} | null;
-				this.#index = TokenIndex.fromJSON(saved?.index);
-				// Who ran a session is told by no transcript: kept whatever becomes
-				// of the index, which can be read again.
-				if (Array.isArray(saved?.owners))
-					for (const one of saved.owners as [string, OwnerEntry][])
-						if (
-							Array.isArray(one) &&
-							typeof one[0] === "string" &&
-							typeof one[1]?.name === "string"
-						)
-							this.#owners.set(one[0], one[1]);
-			},
-			(error: unknown) => {
-				// Without the index, the transcripts still there are read again.
-				// Not silently: what kept it from loading is logged.
-				console.error(
-					`[devhub] token usage: the saved index could not be loaded, so the transcripts are read again: ${failureText(error)}`,
-				);
-			},
-		);
-		return this.#loaded;
+	/** Every request kept, the oldest first. */
+	records(): readonly UsageRecord[] {
+		return [...this.deps.store.requests(0, Number.MAX_SAFE_INTEGER)];
+	}
+
+	/**
+	 * Requests an Agent's CLI just answered: kept at once. What cannot be
+	 * written waits in memory and is tried again (`unwrittenFiles.ts`).
+	 */
+	heard(uses: readonly HeardUse[]): void {
+		if (uses.length === 0) return;
+		const behind = this.#waiting.length > 0;
+		this.#waiting.push(...uses);
+		if (behind) return;
+		this.#since = new Date().toLocaleString();
+		isBehind(this);
+		this.again();
+	}
+
+	flush(): void {
+		if (this.#waiting.length === 0) return;
+		try {
+			this.deps.store.heard(
+				this.#waiting.map(({ cli, owner, request, api }) => ({
+					machine: owner.machine,
+					cli,
+					session: request.session,
+					owner,
+					request,
+					api,
+				})),
+			);
+		} catch (error: unknown) {
+			couldNotWrite(this, error, `${this.#since} 以後に使用したトークン`);
+			throw error;
+		}
+		this.#waiting = [];
+		isWritten(this, true);
+	}
+
+	again(): void {
+		try {
+			this.flush();
+		} catch {
+			// Told as every file's is (`couldNotWrite`).
+		}
 	}
 
 	/** What DevHub sees each Agent run now: kept as the session's owner. */
 	observe(
 		running: readonly {
-			readonly cli: string;
+			readonly cli: TokenCli;
 			readonly session: SessionId;
 			readonly owner: SessionOwner;
 		}[],
 	): void {
-		const now = this.deps.now();
-		for (const one of running) {
-			const key = ownerKey(one.owner.machine, one.cli, one.session);
-			const known = this.#owners.get(key);
-			if (
-				known !== undefined &&
-				known.name === one.owner.name &&
-				known.role === one.owner.role &&
-				known.agentId === one.owner.agentId &&
-				known.workspaceLabel === one.owner.workspaceLabel &&
-				now - known.at < 60 * 60_000
-			)
-				continue;
-			this.#owners.delete(key);
-			this.#owners.set(key, { ...one.owner, at: now });
-			this.#ownersChanged = true;
-		}
-		while (this.#owners.size > OWNER_LIMIT) {
-			const oldest = this.#owners.keys().next().value;
-			if (oldest === undefined) break;
-			this.#owners.delete(oldest);
-		}
+		this.deps.store.owned(
+			running.map(({ cli, session, owner }) => ({
+				machine: owner.machine,
+				cli,
+				session,
+				owner,
+			})),
+		);
 	}
 
 	ownerOf(
@@ -255,30 +267,41 @@ export class TokenUsageService {
 		cli: string,
 		session: SessionId,
 	): SessionOwner | undefined {
-		return this.#owners.get(ownerKey(machine, cli, session));
+		return this.deps.store.ownerOf(machine, cli, session);
 	}
 
 	/**
-	 * What DevHub's own Agents' API-billed requests cost between `from` and
-	 * `to`, at list price (`tokenPrices.ts`): only requests `billed` (the
-	 * periods on API and their sessions, `api-periods.json`) — DevHub's own
-	 * use, nothing else.
+	 * What DevHub's API key paid for between `from` and `to`, at list price
+	 * (`tokenPrices.ts`): DevHub's own use, nothing else.
 	 *
-	 * Summed from what is read so far, at once, and a reading is started (or
-	 * joined) so the next sum follows new requests: the spend never waits for
-	 * the Task Manager to ask for a report. A sum that is not whole says so
-	 * (`unread`): the first reading is not over, or one failed.
+	 * Summed from what is kept so far, at once; who asks has the transcripts
+	 * read on (`refresh`, `apiSpend.ts`). A sum that is not whole says so
+	 * (`unread`): this machine's first reading is not over, one failed, or the
+	 * store could not be read.
 	 */
 	apiBilledCost(
 		from: number,
 		to: number,
-		use: ApiUse,
 	): BilledCost & { readonly unread?: SpendUnread } {
-		void this.refresh();
-		return {
-			...apiBilledCost({ records: this.#index.records(), use, from, to }),
-			...(this.#unread === undefined ? {} : { unread: this.#unread }),
-		};
+		try {
+			return {
+				...apiBilledCost([
+					...this.deps.store.requests(from, to, "api"),
+					// Not written yet, and spent all the same.
+					...this.#waiting.flatMap(({ api, request }) =>
+						api && request.at >= from && request.at <= to ? [request] : [],
+					),
+				]),
+				...(this.#unread === undefined ? {} : { unread: this.#unread }),
+			};
+		} catch (error: unknown) {
+			return {
+				cost: 0,
+				countedCost: 0,
+				unpricedModels: [],
+				unread: { kind: "failed", why: failureText(error) },
+			};
+		}
 	}
 
 	/** Over once the spend's transcripts have been read to their end, or could not be. */
@@ -299,7 +322,8 @@ export class TokenUsageService {
 	}
 
 	async #read(remote: "due" | "now"): Promise<void> {
-		await this.#load();
+		this.#earlier ??= this.deps.earlier(this.deps.store);
+		await this.#earlier;
 		const now = this.deps.now();
 		const named = await this.deps.sources();
 		const sources = named.filter((one) => "root" in one);
@@ -313,7 +337,7 @@ export class TokenUsageService {
 				}
 				if (!local) this.#remoteAt.set(key, now);
 				try {
-					const catchingUp = await this.#readSource(source, now);
+					const catchingUp = await this.#readSource(source);
 					this.#status.set(key, {
 						...source.root,
 						files: this.#filesOf(source.root),
@@ -343,39 +367,36 @@ export class TokenUsageService {
 				isThisMachine(machine),
 			),
 		]);
-		await this.#saveIfDue(now);
+		this.deps.store.forgetFiles(now - TRANSCRIPTS_BACK_MS);
 	}
 
-	#filesOf(root: TranscriptRoot): number {
-		let files = 0;
-		for (const file of this.#index.files())
-			if (
-				file.machine === root.machine &&
-				file.cli === root.cli &&
-				isWithin(file.path, root.root)
-			)
-				files += 1;
-		return files;
+	#filesOf({ machine, cli, root }: TranscriptRoot): number {
+		return this.deps.store.filesUnder(machine, cli, root);
 	}
 
 	/** Whether some of its files are left to read. */
-	async #readSource(source: TokenSource, now: number): Promise<boolean> {
+	async #readSource(source: TokenSource): Promise<boolean> {
 		const { root } = source;
-		const days = Math.ceil(TOKEN_RETENTION_MS / (24 * 60 * 60 * 1000)) + 1;
+		const days = Math.ceil(TRANSCRIPTS_BACK_MS / (24 * 60 * 60 * 1000)) + 1;
 		const listed = await source.machine.list(root, days);
 		const there = new Set(listed.map((one) => one.path));
-		const wanted: { file: ListedFile; of: TranscriptOf; start: number }[] = [];
+		const { store } = this.deps;
+		const wanted: {
+			file: ListedFile;
+			of: TranscriptOf;
+			start: number;
+			state: TranscriptState;
+		}[] = [];
 		for (const file of listed) {
 			const of = transcriptOfFile(root.cli, root.root, file.path);
 			if (of === undefined) continue;
-			const known = this.#index.file(root.machine, file.path);
-			if (known !== undefined && known.offset === file.size) continue;
-			const start = this.#index.startOf(
-				{ machine: root.machine, cli: root.cli, path: file.path, ...of },
-				file.size,
-			);
+			const known = store.file(root.machine, file.path);
+			// One shorter than it was read was rewritten: read from its start.
+			const from =
+				known === undefined || file.size < known.readTo ? undefined : known;
+			const start = from?.readTo ?? 0;
 			if (start >= file.size) continue;
-			wanted.push({ file, of, start });
+			wanted.push({ file, of, start, state: from?.state ?? {} });
 		}
 		// The most recently written first: what is going on now is shown first.
 		wanted.sort((a, b) => b.file.mtimeMs - a.file.mtimeMs);
@@ -413,9 +434,10 @@ export class TokenUsageService {
 			for (const one of batch) {
 				if (one.of.subagent === undefined) continue;
 				const meta = claudeSubagentMeta(one.file.path);
-				const known = this.#index.file(root.machine, one.file.path);
+				const { machine, cli } = root;
+				const { session, subagent } = one.of;
 				if (
-					known?.subagentLabel !== undefined ||
+					store.labelled({ machine, cli, session }, subagent) ||
 					!there.has(meta) ||
 					this.#labelsAsked.has(meta)
 				)
@@ -432,13 +454,11 @@ export class TokenUsageService {
 					unreadable ??= one.file.path;
 					continue;
 				}
-				const known = this.#index.file(root.machine, one.file.path);
 				const meta = labels.get(one.file.path);
 				const label = meta === undefined ? undefined : reads.get(meta);
 				this.#ingest(
-					{ root, ...one, data, state: known?.state },
+					{ root, ...one, data },
 					label === undefined ? undefined : claudeSubagentLabel(label),
-					now,
 				);
 				// Parsing is main's own time: a file at a time, between turns.
 				await new Promise((resolve) => setImmediate(resolve));
@@ -456,13 +476,12 @@ export class TokenUsageService {
 			readonly of: TranscriptOf;
 			readonly start: number;
 			readonly data: Buffer;
-			readonly state: TranscriptState | undefined;
+			readonly state: TranscriptState;
 		},
 		label: string | undefined,
-		now: number,
-	): IndexedFile {
+	): void {
 		const { root, file, of, start } = read;
-		let state: TranscriptState = start === 0 ? {} : (read.state ?? {});
+		let { state } = read;
 		let data: Uint8Array = read.data;
 		let skipped = 0;
 		// A line longer than a whole chunk was being passed over: up to its end.
@@ -490,57 +509,25 @@ export class TokenUsageService {
 			root.cli === "claude"
 				? claudeUsage(lines.text, state)
 				: codexUsage(lines.text, state);
-		return this.#index.ingest(
+		const { machine, cli } = root;
+		this.deps.store.read(
+			{ machine, cli, path: file.path, ...of },
 			{
-				machine: root.machine,
-				cli: root.cli,
-				path: file.path,
-				session: of.session,
-				...(of.subagent === undefined ? {} : { subagent: of.subagent }),
-				...(label === undefined ? {} : { subagentLabel: label }),
-			},
-			{
-				start,
-				consumed,
-				size: file.size,
+				readTo: start + consumed,
 				mtimeMs: file.mtimeMs,
 				state: parsed.state,
 				events: parsed.events,
+				...(label === undefined ? {} : { label }),
 			},
-			now,
+			({ at }) => cli === "claude" && this.deps.billed(machine, of.session, at),
 		);
-	}
-
-	async #saveIfDue(now: number): Promise<void> {
-		if (!this.#index.changed && !this.#ownersChanged) return;
-		if (now - this.#savedAt < SAVE_EVERY_MS) return;
-		await this.save();
-	}
-
-	/** Save now (the index and the owners), once the saved one was read. */
-	async save(): Promise<void> {
-		// Nothing was read this run: what is saved stays as it is.
-		if (this.#loaded === undefined) return;
-		await this.#loaded;
-		const now = this.deps.now();
-		this.#savedAt = now;
-		this.#index.prune(now);
-		const cutoff = now - TOKEN_RETENTION_MS;
-		for (const [key, owner] of this.#owners)
-			if (owner.at < cutoff) this.#owners.delete(key);
-		this.#index.markSaved();
-		this.#ownersChanged = false;
-		await this.deps.save(() => ({
-			index: this.#index.toJSON(),
-			owners: [...this.#owners.entries()],
-		}));
 	}
 
 	sources(): readonly TokenSourceWire[] {
 		return [...this.#status.values()];
 	}
 
-	/** A report, from the index as the latest reading left it. */
+	/** A report, from what is kept so far. */
 	report(query: TokenQueryWire, context: TokenReportContext): TokenReportWire {
 		const now = this.deps.now();
 		const ownerOf = (machine: MachineId, cli: string, session: SessionId) =>
@@ -559,12 +546,7 @@ export class TokenUsageService {
 			api: {
 				from,
 				credit: api.credit,
-				devhub: apiBilledTotals({
-					records: this.#index.records(),
-					use: api.use,
-					from,
-					to: now,
-				}),
+				devhub: apiBilledTotals(this.deps.store.requests(from, now, "api")),
 			},
 		};
 	}
@@ -579,15 +561,16 @@ export class TokenUsageService {
 			session: SessionId,
 		) => SessionOwner | undefined,
 	): TokenReportWire {
+		const range = resolveRange(query.range, now, context.windows, {
+			...(query.from === undefined ? {} : { from: query.from }),
+			...(query.to === undefined ? {} : { to: query.to }),
+		});
 		return buildTokenReport({
-			records: this.#index.records(),
+			records: this.deps.store.requests(range.from, range.to),
 			ownerOf,
 			tasks: context.tasks,
 			workspaces: context.workspaces,
-			range: resolveRange(query.range, now, context.windows, {
-				...(query.from === undefined ? {} : { from: query.from }),
-				...(query.to === undefined ? {} : { to: query.to }),
-			}),
+			range,
 			by: query.by,
 			takenAt: now,
 			sources: this.sources(),

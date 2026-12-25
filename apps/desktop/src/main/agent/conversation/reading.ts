@@ -128,6 +128,23 @@ function promptCacheOf(
 	return merged;
 }
 
+/** The step `AgentRoundReading.context` is counted in, in tokens. */
+const CONTEXT_STEP = 10_000;
+
+function contextOf(
+	usage: Transcript["usage"],
+): Pick<AgentRoundReading, "context"> {
+	const tokens = usage?.contextTokens;
+	if (tokens === undefined) return {};
+	const window = usage?.contextWindow;
+	return {
+		context: {
+			tokens: Math.floor(tokens / CONTEXT_STEP) * CONTEXT_STEP,
+			...(window === undefined ? {} : { window }),
+		},
+	};
+}
+
 /**
  * Whether following the journal again can get past what stopped it
  * (`AgentConversation.followAgain`), which the reading offers Retry by and
@@ -280,6 +297,7 @@ export function observeConversation(
 		activity: conversationActivity(transcript),
 		...(reading.asleep === true ? { asleep: true as const } : {}),
 		contextKey: contextKey(transcript),
+		...contextOf(transcript.usage),
 		...(() => {
 			const runs = sessionRuns(transcript.session);
 			return runs === undefined ? {} : { runs };

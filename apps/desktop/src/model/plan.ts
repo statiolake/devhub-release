@@ -140,13 +140,12 @@ export const UNIT_WORDS = `1 単位はエージェントで約 ${timeLength(UNIT
  * How long an open gate is expected to take, by its kind, from when it is
  * armed (its predecessors all satisfied), unless it says (`--expect`):
  * checks a run or two; an Issue or pull request a few days of someone's
- * review; a command a day; a party's word two days. A time gate is
+ * review; a party's word two days. A time gate is
  * expected when it opens, with a grace for the timer.
  */
 export const GATE_EXPECT_MS = {
   checks: 2 * 3_600_000,
   item: 3 * 86_400_000,
-  cmd: 86_400_000,
   external: 2 * 86_400_000,
   timeGrace: 10 * 60_000,
 } as const;
@@ -537,7 +536,7 @@ export class Plan {
    * `docs/orchestrator.md`, "Gates"). Each task it holds must be
    * **blocked** by its cards (every one blocked or closed, one blocked) or
    * have **no card** (a plain task); a card not read yet refuses. It takes
-   * `cmd:`, `time:`, `external:` and `changed:` (on any Issue or pull
+   * `time:`, `external:` and `changed:` (on any Issue or pull
    * request, the task's own cards included).
    * A `--by %X` whose waits (X's gates and
    * predecessors, and their satisfiers, transitively) lead back to a held
@@ -710,13 +709,11 @@ export class Plan {
       ...gate.conditions.map((one) =>
         one.kind === "time"
           ? Math.max(0, one.at - armed) + GATE_EXPECT_MS.timeGrace
-          : one.kind === "cmd"
-            ? GATE_EXPECT_MS.cmd
-            : one.kind === "external"
-              ? GATE_EXPECT_MS.external
-              : one.kind.startsWith("checks")
-                ? GATE_EXPECT_MS.checks
-                : GATE_EXPECT_MS.item,
+          : one.kind === "external"
+            ? GATE_EXPECT_MS.external
+            : one.kind.startsWith("checks")
+              ? GATE_EXPECT_MS.checks
+              : GATE_EXPECT_MS.item,
       ),
     );
     return armed + longest;

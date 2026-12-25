@@ -143,7 +143,7 @@ describe("Go to", () => {
               taskWire({ id: taskId(7), title: "npm の更新" }),
               taskWire({
                 id: taskId(9),
-                title: "主担当のない調査",
+                title: "担当のない調査",
                 agents: [
                   {
                     agentId: anAgentId("reviewer"),
@@ -204,8 +204,8 @@ describe("Go to", () => {
       "folderA",
     );
     // One with no primary has no member to stand under, whoever is bound.
-    type("主担当のない");
-    expect(row(/主担当のない調査/u)).toBeInTheDocument();
+    type("担当のない");
+    expect(row(/担当のない調査/u)).toBeInTheDocument();
     expect(document.querySelector(".picker-group")).toHaveTextContent(
       "Orchestrator",
     );

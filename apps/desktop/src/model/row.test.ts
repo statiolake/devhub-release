@@ -30,7 +30,7 @@ const noMember: Finding = {
   subject: "task 1",
   kind: "start_member",
   marks: "",
-  text: "%1 に動ける主担当がいません。",
+  text: "%1 に動ける担当がいません。",
 };
 const notMoving: Finding = {
   subject: "task 1",

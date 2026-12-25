@@ -73,6 +73,7 @@ function draw(
         act={() => undefined}
         toPage={() => undefined}
         run={(command) => ran.push(command)}
+        writeWords={() => undefined}
         state={state}
         inFront
         blankWithKeys={false}

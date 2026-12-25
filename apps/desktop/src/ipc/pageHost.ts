@@ -217,7 +217,8 @@ const hostAction = kinds("kind", {
 	"close-tab": { id: whole },
 	"move-tab": { id: whole, index: whole },
 	"take-over": {},
-	"hand-back": {},
+	/** `words`: what the Agent is told with it, if anything. */
+	"hand-back": { words: optional(text) },
 	decline: { words: text },
 	/** `word`: of the row pressed. `text`: what the person typed in a page's prompt dialog. */
 	"answer-prompt": { id: text, word: text, text: optional(text) },

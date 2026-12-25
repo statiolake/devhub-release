@@ -1,9 +1,10 @@
 /**
  * Who used how many tokens, as the Token Manager window and `devhub --tell
- * usage --by …` say it: the index is `main/tokenUsage/`'s, and what it knows
+ * usage --by …` say it: the requests are `main/tokenUsage/`'s, and what it knows
  * of this DevHub (its Agents, Workspaces, tasks and plan windows) is here.
  */
 
+import { randomUUID } from "node:crypto";
 import {
 	agentId as parseAgentId,
 	type AgentId,
@@ -24,7 +25,11 @@ import {
 	startTokenUsage,
 	type TokenUsage,
 } from "../tokenUsage/tokenUsageWiring.js";
-import type { TokenReportContext } from "../tokenUsage/tokenUsageService.js";
+import type {
+	HeardUse,
+	TokenReportContext,
+} from "../tokenUsage/tokenUsageService.js";
+import type { LiveRequest, UsedTokens } from "../../model/tokenRequest.js";
 import { ownerRole, type SessionOwner } from "../../model/tokenReport.js";
 import { machineRanOn } from "../../model/taskAgents.js";
 import { isTokenCli } from "../../model/tokenTranscripts.js";
@@ -33,8 +38,10 @@ import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 import type { Notices } from "./notices.js";
 
 export interface TokenReportsPorts {
-	/** This profile's user-data directory: where the index is kept. */
+	/** This profile's user-data directory: where the requests are kept. */
 	readonly userDataPath: string;
+	/** The folder of the state file. */
+	readonly stateFolder: () => string;
 	readonly config: () => Config;
 	/** The model as it is when asked. */
 	readonly model: () => AppModel;
@@ -63,41 +70,96 @@ export class TokenReports {
 				this.#ports.notices.fileSaid(said);
 			},
 			userDataPath: this.#ports.userDataPath,
+			stateFolder: this.#ports.stateFolder(),
+			billed: (machine, session, at) =>
+				this.#ports.services.billing.apiFallback.billedAt(machine, session, at),
 			profiles: () => this.#ports.config().agent_profiles,
 			machines: () =>
 				openMachines(this.#ports.model()).map(([id, runtime]) => ({
 					id,
 					runtime,
 				})),
-			agents: () => {
-				const model = this.#ports.model();
-				const orchestrator =
-					this.#ports.services.orchestrator.orchestratorAgentId;
-				return model.workspaces.flatMap((workspace) =>
-					workspace.agents.flatMap((agent) => {
-						const cli = agent.profile.kind;
-						if (!isTokenCli(cli)) return [];
-						return [
-							{
-								id: agent.id,
-								cli,
-								owner: {
-									agentId: agent.id,
-									name: agent.name,
-									profile: agent.profile.displayName,
-									machine: workspace.machine,
-									workspaceId: workspace.id,
-									workspaceLabel: model.workspaceLabel(workspace.id),
-									role: ownerRole(agent, orchestrator),
-								} satisfies SessionOwner,
-							},
-						];
-					}),
-				);
-			},
+			agents: () =>
+				this.#ports
+					.model()
+					.workspaces.flatMap(({ agents }) =>
+						agents.flatMap(({ id }) => this.#counted(id) ?? []),
+					),
 			sessionOf: (agentId) => this.#ports.sessionNow(parseAgentId(agentId)),
 			context: () => this.#context(),
 		});
+	}
+
+	/** An Agent whose CLI's tokens are counted, and who it is; undefined: it is none, or closed. */
+	#counted(agentId: AgentId) {
+		const model = this.#ports.model();
+		const workspace = model.workspaces.find(({ agents }) =>
+			agents.some(({ id }) => id === agentId),
+		);
+		const agent = workspace?.agents.find(({ id }) => id === agentId);
+		if (workspace === undefined || agent === undefined) return undefined;
+		const cli = agent.profile.kind;
+		if (!isTokenCli(cli)) return undefined;
+		const owner: SessionOwner = {
+			agentId: agent.id,
+			name: agent.name,
+			profile: agent.profile.displayName,
+			machine: workspace.machine,
+			workspaceId: workspace.id,
+			workspaceLabel: model.workspaceLabel(workspace.id),
+			role: ownerRole(
+				agent,
+				this.#ports.services.orchestrator.orchestratorAgentId,
+			),
+		};
+		return { id: agent.id, cli, owner };
+	}
+
+	/**
+	 * An Agent's CLI was answered: each request is kept at once, wherever it
+	 * runs. What is heard of an Agent closed meanwhile is left to its
+	 * transcript.
+	 */
+	heard(agentId: AgentId, requests: readonly LiveRequest[]): void {
+		const agent = this.#counted(agentId);
+		if (agent === undefined) return;
+		const { cli, owner } = agent;
+		const { billing } = this.#ports.services;
+		this.#keep(
+			requests.map((request) => ({
+				cli,
+				owner,
+				request,
+				api:
+					cli === "claude" && billing.apiFallback.billedTo(agentId, request.at),
+			})),
+		);
+	}
+
+	/** A side question was answered beside an Agent's CLI (`AgentBillingPorts.asideUsed`): in no transcript. */
+	async asideUsed(
+		agentId: AgentId,
+		used: Omit<UsedTokens, "at">,
+		api: boolean,
+	): Promise<void> {
+		const agent = this.#counted(agentId);
+		const session = await this.#ports
+			.sessionNow(agentId)
+			.catch(() => undefined);
+		if (agent === undefined || session === undefined) return;
+		const { cli, owner } = agent;
+		const request = {
+			...used,
+			key: `aside:${randomUUID()}`,
+			at: Date.now(),
+			session,
+		};
+		this.#keep([{ cli, owner, request, api }]);
+	}
+
+	#keep(uses: readonly HeardUse[]): void {
+		this.#ports.services.tokenUsage.heard(uses);
+		if (uses.some(({ api }) => api)) this.#ports.usage.spend.used();
 	}
 
 	/**
@@ -111,7 +173,7 @@ export class TokenReports {
 		return this.#ports.services.tokenUsage.report(query, options);
 	}
 
-	/** What a token report needs of the app besides the index. */
+	/** What a token report needs of the app besides the requests. */
 	#context(): TokenReportContext {
 		// The open tasks: DevHub keeps no other.
 		const tasks = this.#ports.services.tasks.tasks();
@@ -139,7 +201,6 @@ export class TokenReports {
 				? {
 						api: {
 							credit: this.#ports.usage.spend.current(),
-							use: this.#ports.services.billing.apiUse,
 						},
 					}
 				: {}),

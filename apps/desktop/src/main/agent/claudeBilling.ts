@@ -84,7 +84,7 @@ import { failureText } from "../../model/failure.js";
 import { Refusal } from "../../model/refusal.js";
 import { accountWindows, WEEK_MINUTES } from "../../model/usage.js";
 import type { UsageWindow, SeenUsageWindow } from "../../model/usage.js";
-import type { UsedTokens } from "../../model/tokenIndex.js";
+import type { UsedTokens } from "../../model/tokenRequest.js";
 import type { KeyRemedyWire, KeyStateWire } from "../../ipc/appShell.js";
 import type { Runs } from "./conversation/conversation.js";
 import type { RestartOptions } from "./conversation/handle.js";
@@ -393,7 +393,7 @@ export interface ApiPeriod {
 	readonly to?: number;
 }
 
-/** How long the periods, and what the side questions used (`apiAsides.ts`), are kept: past the month the Task Manager sums. */
+/** How long the periods are kept: past the last a transcript is read of (`TRANSCRIPTS_BACK_MS`). */
 export const PERIODS_KEPT_MS = 40 * 24 * 60 * 60 * 1000;
 
 export interface ClaudeBillingOptions {
@@ -538,14 +538,24 @@ export class ClaudeBilling {
 
 	/**
 	 * Whether a request of `session` on `machine` at `at` was API-billed: some
-	 * period ran on that session then. The one test of DevHub's API spend and
-	 * the Task Manager's tally (`apiBilledTotals`).
+	 * period ran on that session then. What a request read in a transcript is
+	 * kept as.
 	 */
 	billedAt(machine: MachineId, session: string, at: number): boolean {
 		return this.#periods.value.some(
 			(period) =>
 				period.session?.machine === machine &&
 				period.session.id === session &&
+				period.from <= at &&
+				(period.to === undefined || at <= period.to),
+		);
+	}
+
+	/** The same of a request of `agentId`'s CLI heard live, whatever session it is on. */
+	billedTo(agentId: AgentId, at: number): boolean {
+		return this.#periods.value.some(
+			(period) =>
+				period.agentId === agentId &&
 				period.from <= at &&
 				(period.to === undefined || at <= period.to),
 		);

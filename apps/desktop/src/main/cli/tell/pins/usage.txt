@@ -45,12 +45,13 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
   settings check [--file PATH [--as NAME] | --workspace W]
                                    DevHub の settings.toml と、その隣の設定ツ
                                    リーのファイル (と W 自身のツリーのファイル)
-                                   を DevHub と同じに読む。PATH だけなら、
-                                   DevHub のマシンでそのファイルを、名前か NAME
-                                   の示すファイル (例: --as settings.toml) とし
-                                   て読む。OK か、断られるもの (コード、キー、
-                                   行) と取り込まれないものを言う。断られる・取
-                                   り込まれないものがあれば 0 以外で終わる
+                                   を DevHub と同じに読む。PATH だけなら、この
+                                   コマンドが動くマシンのそのファイルを、名前か
+                                   NAME の示すファイル (例: --as settings.toml)
+                                   として読む。OK か、断られるもの (コード、
+                                   キー、行) と取り込まれないものを言う。断られ
+                                   る・取り込まれないものがあれば 0 以外で終わ
+                                   る
 
 何かを始めたり作ったりするコマンドは、選ぶことをすべて引数で受け取る。必須のフラグには
 既定がないので、結果はマスターの設定や一覧の先頭に左右されない。値は profile list と
@@ -131,7 +132,7 @@ agents
                                    が満たさない条項)。状態の全体は status <a>
   agent new --workspace <w> --profile <p> --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
-            [--task <t> --primary|--secondary]
+            [--task <t>]
             [--model haiku|sonnet|opus|fable|<id>]
             [--branch <b> --worktree-name <folder>]
                                    エージェントを始め (Cmd+Q c)、--prompt があ
@@ -150,38 +151,52 @@ agents
                                    resume は GUI で続ける)。--task は最初からそ
                                    のタスクに付け、--managed を取る
                                    (--unmanaged --task は断る: タスクのエージェ
-                                   ントは Orchestrator のもの)。--task には
-                                   --primary か --secondary が必須: --primary
-                                   は主担当 (イベントとマスターの言葉が届く。前
-                                   の主担当は副担当として残る)、--secondary は
-                                   横に付ける (副担当: 並行の検証役など)。
-                                   --profile はいつも指定する: リーダーの側
-                                   (agent new、issue assign) は、得手不得手とプ
-                                   ランの残り (profile list) で毎回選ぶ。bare・
-                                   GUI なし・いま上限のものは断り、指定なしも断
-                                   って、いまメンバーを動かせるプロファイルを示
-                                   す。リーダーの側からは、Issue をリンクするタ
-                                   スクはここで断る (issue assign <url> --task
-                                   T … を使う: メンバーを付けて worktree を作
-                                   る)。--name は必須。クローンのメインのチェッ
-                                   クアウトを --workspace にすると、クローンの
-                                   隣の --worktree-name のフォルダの --branch
-                                   の worktree に置き換える (そこでは両方必須、
-                                   ほかのワークスペースでは断る。DevHub は名前
-                                   を決めない)。マスターはメインのチェックアウ
-                                   トにも両方を付けられる。<w> は開いていないフ
-                                   ォルダのパスでもよい: クローンのメインのチェ
-                                   ックアウトなら同じく --branch と
-                                   --worktree-name を取り (クローンではなく
-                                   worktree を作って開く)、ほかのフォルダはワー
-                                   クスペースとして選択もフォーカスもせずに開い
-                                   て、そこで始める。答えは何を開いたかを言う。
-                                   フォルダの信頼はいつもどおり始めるときにマス
-                                   ターに聞く。--model はプロファイルの引数の
-                                   --model に代えてそのモデルで動かす (Claude
-                                   のプロファイルだけ。別名か完全な id をそのま
-                                   ま渡す)。再起動・再開をまたいで残り、agent
-                                   list に出る
+                                   ントは Orchestrator のもの)。1 つのタスクの
+                                   エージェントは 1 体: 開いているエージェント
+                                   がいれば断る (そのエージェントに頼むか、止め
+                                   てから替える)。--profile はいつも指定する:
+                                   リーダーの側 (agent new、issue assign) は、
+                                   得手不得手とプランの残り (profile list) で毎
+                                   回選ぶ。bare・GUI なし・いま上限のものは断
+                                   り、指定なしも断って、いまメンバーを動かせる
+                                   プロファイルを示す。リーダーの側からは、
+                                   Issue をリンクするタスクはここで断る (issue
+                                   assign <url> --task T … を使う: メンバーを付
+                                   けて worktree を作る)。--name は必須。クロー
+                                   ンのメインのチェックアウトを --workspace に
+                                   すると、クローンの隣の --worktree-name のフ
+                                   ォルダの --branch の worktree に置き換える
+                                   (そこでは両方必須、ほかのワークスペースでは
+                                   断る。DevHub は名前を決めない)。マスターはメ
+                                   インのチェックアウトにも両方を付けられる。
+                                   <w> は開いていないフォルダのパスでもよい: ク
+                                   ローンのメインのチェックアウトなら同じく
+                                   --branch と --worktree-name を取り (クローン
+                                   ではなく worktree を作って開く)、ほかのフォ
+                                   ルダはワークスペースとして選択もフォーカスも
+                                   せずに開いて、そこで始める。答えは何を開いた
+                                   かを言う。フォルダの信頼はいつもどおり始める
+                                   ときにマスターに聞く。--model はプロファイル
+                                   の引数の --model に代えてそのモデルで動かす
+                                   (Claude のプロファイルだけ。別名か完全な id
+                                   をそのまま渡す)。再起動・再開をまたいで残
+                                   り、agent list に出る
+  agent child --text <t>|- [--name <n>] [--profile <p>] [--model haiku|sonnet|opus|fable|<id>] [--resume <session>] [--background]
+                                   子エージェントを始めて、自分の作業の一部を頼
+                                   む (CLI のサブエージェントと同じに使う)。要
+                                   るのは --text だけ: フォルダ・プロファイル・
+                                   モデルは自分と同じになり、別のモデルや別の
+                                   CLI に頼むときだけ --profile か --model を付
+                                   ける。子は自分の会話の中に出て、番を終えてバ
+                                   ックグラウンドの作業もなくなると閉じる。その
+                                   最後の返答がこのコマンドの出力になる。10 分
+                                   たっても終わらないか、待つのをやめたら、答え
+                                   は終わりしだいメッセージで届く (--background
+                                   は初めからそうする)。--resume は閉じた子の続
+                                   き (答えの末尾に出る <session>)。子は会話の
+                                   途中を知らないので、要ることは --text に書
+                                   く。何体でも同時に頼めるが、同じファイルを同
+                                   時に編集させない。子は子を始められない
   agent manage <a>                 エージェントを Orchestrator の管理下に置く
                                    (再起動・再開をまたいで残る。agent list、
                                    agent show、行に出る)。GUI エージェントだけ:
@@ -228,9 +243,9 @@ agents
   agent loop [<a>] pause|resume|stop|next <d>
                                    GUI エージェントの繰り返し (コンポーザーの
                                    /loop と同じ): 同じ指示を <d> (5m、2h、1d。
-                                   1m 以上) ごとに送る。番の最中なら終わってか
+                                   30s 以上) ごとに送る。番の最中なら終わってか
                                    ら、止まっていれば起こして送る。--every を省
-                                   くと送られた側が毎回 next 1m〜1h で次を決め
+                                   くと送られた側が毎回 next 30s〜1h で次を決め
                                    る (初めは 10m)。--times は送る回数で、
                                    --every 45m --times 1 なら 45 分後に 1 回だ
                                    け。<a> を省くと自分。1 つのエージェントに 1
@@ -373,8 +388,9 @@ group chat (docs/group-chat.md: ワークスペースの GUI エージェント�
                                    スターのために保留)。すぐ答える: 並べた (と
                                    残りの予算)、もう予定にある、保留。読まれる
                                    のは自分の番の最後の文で、コマンドは文を取ら
-                                   ない。自分のグループの番の外、自分自身、メン
-                                   バーでない handle は断る
+                                   ない。発言に @handle と書いても同じ。自分の
+                                   グループの番の外、自分自身、メンバーでない
+                                   handle は断る
   group show [<w>]                 ワークスペースのグループ (既定: 自分のもの):
                                    メンバーと handle、いま答える者、予定の者、
                                    保留の指名、残りの予算、記録 (--json: すべ
@@ -387,7 +403,7 @@ issues
                --profile <p> --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
-               [--task <t> --primary|--secondary] [--offline] [--model <m>]
+               [--task <t>] [--offline] [--model <m>]
                ([] 以外は必須)
   issue assign <url> --branch <name>|--root --editor-only
                [--repo <github-url>] [--workspace <w>] [--offline]
@@ -413,21 +429,20 @@ issues
                                    (issue_assignment: Issue を読んで実装する)
                                    で、その文面を最初のメッセージとして送る (レ
                                    ビューのシートなし)。none は何も伝えない。
-                                   --managed / --unmanaged、--primary /
-                                   --secondary、--model は agent new と同じ。
-                                   --worktree-name は worktree をクローンの隣の
-                                   フォルダ <folder> にそのまま置く (なければ
-                                   Issue から <repo>_<N>)。管理下の開始には
-                                   --branch、--worktree-name (worktree のと
-                                   き)、--name、--task が必須。--task は項目の
-                                   タスク: その Issue (task new --issue) か、そ
-                                   の Issue の pull request のもの。管理下でな
-                                   い開始は DevHub の表示名を使える。エージェン
-                                   トの meta issue=<URL> が項目を指す。コードの
-                                   リポジトリが Issue と別 (トラッカーの Issue)
-                                   なら、PR はコードのリポジトリに置き
-                                   owner/repo#n で参照するようエージェントに伝
-                                   える。--editor-only はエディタを開くだけで
+                                   --managed / --unmanaged、--model は agent
+                                   new と同じ。--worktree-name は worktree をク
+                                   ローンの隣のフォルダ <folder> にそのまま置く
+                                   (なければ Issue から <repo>_<N>)。管理下の開
+                                   始には --branch、--worktree-name (worktree
+                                   のとき)、--name、--task が必須。--task は項
+                                   目のタスク: その Issue (task new --issue)
+                                   か、その Issue の pull request のもの。管理
+                                   下でない開始は DevHub の表示名を使える。エー
+                                   ジェントの meta issue=<URL> が項目を指す。
+                                   コードのリポジトリが Issue と別 (トラッカー
+                                   の Issue) なら、PR はコードのリポジトリに置
+                                   き owner/repo#n で参照するようエージェントに
+                                   伝える。--editor-only はエディタを開くだけで
                                    エージェントを始めない。--name は最初から
                                    エージェントの名前を付ける (agent new --name
                                    と同じ。既定: DevHub の表示名)。--branch な
@@ -625,8 +640,8 @@ pane / term (自分のワークスペースのターミナル: そのペーン�
   pane asks                        マスターの答えを待っている質問
   pane answer <ask: 文字列> <answer: 文字列>
                                    待っている質問に、その言葉のどれかで答える
-                                   （pane asks で一覧: once、pane、deny。ピッ
-                                   カーには種類）
+                                   （言葉は pane asks が並べる。ピッカーには種
+                                   類）
   term type <pane: 文字列> <text: 文字列>…
                                    テキストをそのまま入力する（Return なし）。-
                                    なら標準入力から（-- の後の - は文字）
@@ -769,7 +784,7 @@ app
   command list                     コマンドラインのコマンドの一覧
   run <command-id>                 その 1 つをコマンドラインと同じに実行する —
                                    ウインドウで何も動かさないもの
-                                   (refresh_repositories、mark_agent_unread) だ
+                                   (mark_agent_unread、refresh_repositories) だ
                                    け。何かを聞く・どこかへ移るものは、代わりに
                                    使う --tell のコマンドを示して断る
   focus <agent|workspace|orchestrator>
@@ -870,14 +885,15 @@ orchestrator (Orchestrator 行: タスク、エスカレーション、イベン
   task priority set <t> <t2> ...   開いているすべてのタスクを優先度の高い順に。
                                    全体の順を 1 つの変更で更新する。誰も付いて
                                    いない動かせるタスクはこの順で待ち、同時に動
-                                   くのは max_running まで (5。saving と off は
-                                   2)。マスターの答え待ちのタスクは枠を使わな
-                                   い。空き枠を越えたタスクへの agent new /
-                                   issue assign / agent resume %<t> は断らず、
-                                   開始を取っておき、枠が空いてそのタスクの番に
-                                   なったら DevHub が指定どおり行う。そこからタ
-                                   スクは処理中 (枠が空いているときと同じ)。タ
-                                   スクごとに 1 つで、新しい開始が置き換える
+                                   くのは [orchestrator] max_running まで
+                                   (saving と off は 2)。マスターの答え待ちのタ
+                                   スクは枠を使わない。空き枠を越えたタスクへの
+                                   agent new / issue assign / agent resume %<t>
+                                   は断らず、開始を取っておき、枠が空いてそのタ
+                                   スクの番になったら DevHub が指定どおり行う。
+                                   そこからタスクは処理中 (枠が空いているときと
+                                   同じ)。タスクごとに 1 つで、新しい開始が置き
+                                   換える
   task plan                        計画をテキストで: 実行枠 n/m · 枠待ちの起動
                                    k · 配信待ち j と実行の待ち行列、DAG の木ご
                                    とに各タスクの状態 (回答待ち、放置、処理中、
@@ -891,37 +907,37 @@ orchestrator (Orchestrator 行: タスク、エスカレーション、イベン
   task gate new --before <t>,... [--after <node>,...] --until <cond>...
                 [--by <who>] --expect <duration|datetime> [--note <text>]
                                    ゲート: 後の作業が待つもの。次のどれか:
-                                   cmd:'<shell>' [every=10m]、time:<datetime>、
-                                   external:'<what>' (満たす者だけが言える)、
-                                   changed:<owner/repo#N|URL> (タスク自身のカー
-                                   ドの外の Issue か pull request の変化: 状
-                                   態、コメント、レビュー、スレッド、ラベル、担
-                                   当者、push、レーン)。もう閉じた・マージした
-                                   項目ならすぐ満たされる。checks-*: と
-                                   lane-left: はもうない (断る)。足せるのは、止
-                                   まっている (Issue の Project のワークフロー
-                                   の状態が work = "waiting" か "deferred") タ
-                                   スクか、カードのないタスクの前だけ。止まって
-                                   いないタスクのゲートと、checks-*:/lane-left:
-                                   や --by のループのゲートは DevHub が外す (記
-                                   録して通知する)。自分やメンバーがする変化
-                                   を、タスク自身の Issue や pull request の
-                                   changed: で待たない: それは待ちではなく作業
-                                   で、ゲートは自分の push やコメントで開く。
-                                   ゲートなしで止まっているタスクは
-                                   wait_unrecorded をリーダーに上げる。--by は
-                                   満たす者で、省けるのは条件が time: だけのと
-                                   き (時計のもの): agent=<a>、%<t>、DevHub の
-                                   外の誰か ('upstream maintainer'。マスターで
-                                   はない: マスターにはエスカレーションで聞
-                                   く)。<t> 自身が、解放するタスクを待っている
-                                   なら %<t> は断る。--expect は必須: 過ぎると
-                                   ゲートは段階に乗る (gate_overdue)。DevHub は
-                                   external: 以外は自分で読む。external: のゲー
-                                   トは 30 分ごと (時計の :00 と :30) に聞くの
-                                   で、task gate pass か task gate wait で答え
-                                   る。開いている質問のあるタスク (答えを待って
-                                   いる) の前には付けられない
+                                   time:<datetime>、external:'<what>' (満たす者
+                                   だけが言える)、changed:<owner/repo#N|URL>
+                                   (タスク自身のカードの外の Issue か pull
+                                   request の変化: 状態、コメント、レビュー、ス
+                                   レッド、ラベル、担当者、push、レーン)。もう
+                                   閉じた・マージした項目ならすぐ満たされる。
+                                   cmd:、checks-*:、lane-left: はもうない (断
+                                   る)。足せるのは、止まっている (Issue の
+                                   Project のワークフローの状態が work =
+                                   "waiting" か "deferred") タスクか、カードの
+                                   ないタスクの前だけ。止まっていないタスクの
+                                   ゲートと、cmd:/checks-*:/lane-left: や --by
+                                   のループのゲートは DevHub が外す (記録して通
+                                   知する)。自分やメンバーがする変化を、タスク
+                                   自身の Issue や pull request の changed: で
+                                   待たない: それは待ちではなく作業で、ゲートは
+                                   自分の push やコメントで開く。ゲートなしで止
+                                   まっているタスクは wait_unrecorded をリー
+                                   ダーに上げる。--by は満たす者で、省けるのは
+                                   条件が time: だけのとき (時計のもの):
+                                   agent=<a>、%<t>、DevHub の外の誰か
+                                   ('upstream maintainer'。マスターではない: マ
+                                   スターにはエスカレーションで聞く)。<t> 自身
+                                   が、解放するタスクを待っているなら %<t> は断
+                                   る。--expect は必須: 過ぎるとゲートは段階に
+                                   乗る (gate_overdue)。DevHub は external: 以
+                                   外は自分で読む。external: のゲートは 30 分ご
+                                   と (時計の :00 と :30) に聞くので、task gate
+                                   pass か task gate wait で答える。開いている
+                                   質問のあるタスク (答えを待っている) の前には
+                                   付けられない
   task gate pass <g> [--note <text>]
                                    満たされた (external: なら確かめた)
   task gate wait <g> --note <what was checked>
@@ -942,16 +958,14 @@ orchestrator (Orchestrator 行: タスク、エスカレーション、イベン
                                    に付ける)。ほかは何もリンクしない: ほかの
                                    Issue、ほかの URL、ラベルはなし
   task unlink <t> <pr>             pull request をタスクから外す
-  task bind <t> <a> --primary | task bind <t> <a>... --secondary
+  task bind <t> <a>
   task unbind <t> <a>              タスクで作業するエージェント (エージェントは
                                    開いているタスク 1 つに付く: 付けると移る)。
-                                   タスクには主担当が 1 体いて、イベント、マス
-                                   ターの言葉、%T が届く。ほかは副担当。unbind
-                                   は止まった・古いエージェントをタスクから外す
-                                   (会話は CLI に残る)
-  task primary <t> <a>             タスクのエージェント (動いていても止まってい
-                                   ても) を主担当にする。前の主担当は副担当とし
-                                   て残る
+                                   タスクのエージェントは 1 体で、イベント、マ
+                                   スターの言葉、%T が届く: 開いているエージェ
+                                   ントがいれば断る。unbind は止まった・古い
+                                   エージェントをタスクから外す (会話は CLI に
+                                   残る)
   task done <t> --body <text>|- [--title <t>] [--agent <a>]
                 [--attach <file>[=<caption>]]... [--link <url>[=<label>]]... [--no-visual-appropriate]
                                    作業が終わり、残りはない: メンバー (かリー
@@ -1002,7 +1016,7 @@ orchestrator (Orchestrator 行: タスク、エスカレーション、イベン
                                    フローの入口の状態 (か指定した状態) に入れる
   escalation new --task <t> --title <t> --body <text>|- [--option <o>]...
                  [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
-                 [--link <url>[=<label>]]... [--no-visual-appropriate]
+                 [--link <url>[=<label>]]... [--no-visual-appropriate] [--returned <n> --reply <text>]
                                    自分のタスクについてマスターに聞く: マスター
                                    に聞くことは escalation new --task N --title
                                    T --body - で上げる (N は自分のタスク) (ただ
@@ -1022,17 +1036,20 @@ orchestrator (Orchestrator 行: タスク、エスカレーション、イベン
                                    リーナーが読み、リーダーかマスターが答える。
                                    タスクにほかの下書きがあっても断らない: 下書
                                    きは 1 つずつ出る。終えた作業は task done で
-                                   報告する。本文には視覚資料を 1 つ以上置くか
-                                   (数えるのは、本文に置いた画像ファイル、
-                                   ```svg、```vega-lite。```mermaid は描かれる
-                                   が数えない)、文や表、出力の引用で足りるなら
-                                   --no-visual-appropriate を付ける (それも正し
-                                   い選択。どちらもない本文は断られる)。埋める
-                                   ための図は、ないより悪い。画像は --attach
-                                   shot.png=説明 で添付し、本文の見せたい箇所に
-                                   ![説明](shot.png) と、パスを付けずファイル名
-                                   だけで置く (置かない添付は断られる)。
-                                   --to-master はおとり
+                                   報告する。--returned N --reply: スクリーナー
+                                   に差し戻された N を書き直したもの。返事 (何
+                                   を直したか、なぜマスターが要るか) はスクリー
+                                   ナーだけが読んで考え直す。本文には視覚資料を
+                                   1 つ以上置くか (数えるのは、本文に置いた画像
+                                   ファイル、```svg、```vega-lite。```mermaid
+                                   は描かれるが数えない)、文や表、出力の引用で
+                                   足りるなら --no-visual-appropriate を付ける
+                                   (それも正しい選択。どちらもない本文は断られ
+                                   る)。埋めるための図は、ないより悪い。画像は
+                                   --attach shot.png=説明 で添付し、本文の見せ
+                                   たい箇所に ![説明](shot.png) と、パスを付け
+                                   ずファイル名だけで置く (置かない添付は断られ
+                                   る)。--to-master はおとり
   trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]
                                    行き詰まった、動かない、断られた、通知や断り
                                    が不適当で何もできない (例: CI がとても長
@@ -1091,31 +1108,34 @@ orchestrator (Orchestrator 行: タスク、エスカレーション、イベン
                                    (マスターのターミナル、DevHub が起動していな
                                    いプログラム) から上げたものも同じ道で、答え
                                    も取り下げもリーダーに届く。--agent は省ける
-  escalation reraise <id>          取り下げられたエスカレーション (マスターの一
+  escalation reraise <id> [--reply <text>]
+                                   取り下げられたエスカレーション (マスターの一
                                    括再確認、メンバーが動いた) を、同じ文面のま
                                    ま新しく上げ直す。題、本文、種類、工程かイベ
                                    ント、ボタン、推奨、リンク、添付、窓口はその
                                    まま。タスクの下書きになり、番が終わると新し
                                    いものとして出る。スクリーナーが差し戻したも
-                                   のは同じ文面では上げ直せない。文面は変えられ
-                                   ない: 変えるなら escalation new で新しいエス
-                                   カレーションとして上げてください。前の文面に
-                                   書き足すのではなく、前の情報と新しく分かった
-                                   こと・聞きたいことを合わせて、いま確認したい
-                                   ことを 1 つの問いとして題 (--title) と本文
-                                   (--body -) を書きます。何も引き継がれないの
-                                   で、要るものは付け直します (--step か
-                                   --event (どちらか 1 つ)、--option、--link、
-                                   --attach、--agent。--step・--event の問いは
-                                   ボタンが規則で決まるので --option は付けませ
-                                   ん (--option はただの問いのボタン)。タスクに
-                                   エージェントがいれば、エージェントが上げると
-                                   きは --agent <そのタスクのエージェント> で問
-                                   いの元 (答えの届くエージェント) を名指しま
-                                   す。リーダーが上げるときも要ります (メンバー
-                                   が上げるときは、名指さなければ自分です))。前
-                                   の本文の画像は、escalation show <id> --body
-                                   に出るパスのまま本文に置けます
+                                   のには --reply で理由への返事 (なぜマスター
+                                   が要るか) を付ける: スクリーナーだけが読んで
+                                   考え直す。文面は変えられない: 変えるなら
+                                   escalation new で新しいエスカレーションとし
+                                   て上げてください。前の文面に書き足すのではな
+                                   く、前の情報と新しく分かったこと・聞きたいこ
+                                   とを合わせて、いま確認したいことを 1 つの問
+                                   いとして題 (--title) と本文 (--body -) を書
+                                   きます。何も引き継がれないので、要るものは付
+                                   け直します (--step か --event (どちらか 1
+                                   つ)、--option、--link、--attach、--agent。
+                                   --step・--event の問いはボタンが規則で決まる
+                                   ので --option は付けません (--option はただ
+                                   の問いのボタン)。タスクにエージェントがいれ
+                                   ば、エージェントが上げるときは --agent <その
+                                   タスクのエージェント> で問いの元 (答えの届く
+                                   エージェント) を名指します。リーダーが上げる
+                                   ときも要ります (メンバーが上げるときは、名指
+                                   さなければ自分です))。前の本文の画像は、
+                                   escalation show <id> --body に出るパスのまま
+                                   本文に置けます
   escalation show <id> [--body]    問い (--body: Markdown だけ)
   escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
                 [--cause <kind>]   未処理のエスカレーション (エスカレーション
@@ -1188,11 +1208,10 @@ orchestrator (Orchestrator 行: タスク、エスカレーション、イベン
                                    full (fork 2、実行中のタスク 2) で、ほかは同
                                    じ。off はマスターの答え以外をすべて止め、タ
                                    イマーを捨てる (起動時はいつも off)。full は
-                                   プランの窓の saving_threshold (80%) で自分で
-                                   saving に切り替わり、リセットで戻る。
-                                   [orchestrator.auto_off] の時間 (20:00-05:00)
-                                   には毎正時に自分で off になる (自分で on に
-                                   はならない)
+                                   プランの窓の [orchestrator] saving_threshold
+                                   で自分で saving に切り替わり、リセットで戻
+                                   る。[orchestrator.auto_off] の時間には毎正時
+                                   に自分で off になる (自分で on にはならない)
   orchestrator pause | resume      mode off / mode full: off はマスターの言葉だ
                                    けを届け、後のために何も取っておかない。on
                                    にすると、いま成り立っていることを伝える

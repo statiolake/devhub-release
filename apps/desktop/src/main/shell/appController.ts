@@ -122,6 +122,7 @@ import { LateServices } from "./lateServices.js";
 import { FinishedWork } from "./finishedWork.js";
 import { FolderOpens } from "./folderOpens.js";
 import { OrchestratorForks } from "./orchestratorForks.js";
+import { ChildAgents } from "./childAgents.js";
 import { OwnSessions } from "./ownSessions.js";
 import { PastSessions } from "./pastSessions.js";
 import { answerPickerCalls } from "./pickerCalls.js";
@@ -871,6 +872,7 @@ export class AppController {
 	/** Who used how many tokens (`tokenReports.ts`). */
 	readonly tokenReports = new TokenReports({
 		userDataPath: this.userDataPath,
+		stateFolder: () => dirname(this.start.store.path),
 		config: () => this.config,
 		model: () => this.coordinator.model,
 		services: this.services,
@@ -914,6 +916,16 @@ export class AppController {
 
 	/** What waits for an Agent waits by (`agent wait`, a `quick_text` session). */
 	private readonly agentMoves = new AgentMoves();
+
+	/** The Agents' children (`childAgents.ts`). */
+	private readonly childAgents = new ChildAgents({
+		model: () => this.coordinator.model,
+		agents: () => this.services.agents,
+		askForAgent: (start) => this.askedAgents.ask(start),
+		dispatch: (intent) => this.operations.dispatch(intent),
+		moves: this.agentMoves,
+		ownSessions: this.ownSessions,
+	});
 
 	/** The short text steps DevHub asks for itself (`quickText.ts`). */
 	private readonly quickText = new QuickText({
@@ -1864,6 +1876,7 @@ export class AppController {
 				acts: this.acts,
 				feed: this.orchestratorFeed,
 				forks: this.orchestratorForks,
+				children: this.childAgents,
 				home: this.orchestratorHome,
 				escalationFolders: this.escalationFolders,
 				endedTaskAgents: this.endedTaskAgents,
@@ -2010,6 +2023,9 @@ export class AppController {
 			conversation: (agentId) => this.services.agents.conversations.of(agentId),
 			keyProbe: this.usage.keys,
 			apiSpend: this.usage.spend,
+			asideUsed: (agentId, used, api) => {
+				void this.tokenReports.asideUsed(agentId, used, api);
+			},
 			usageLimits: this.usage.limits,
 			usageLimitsChanged: (limits) => {
 				this.usage.changed(limits);
@@ -2179,6 +2195,9 @@ export class AppController {
 		engine.onUsage((agentId, usage) =>
 			usageLimits(agentId, 0, { type: "usage", usage }),
 		);
+		engine.onUsed((agentId, requests) =>
+			this.tokenReports.heard(agentId, requests),
+		);
 		// The session each GUI Agent's CLI names, when it names it.
 		engine.onSession((agentId, session) => {
 			const agent = this.coordinator.model.agent(agentId);
@@ -2248,6 +2267,7 @@ export class AppController {
 	 * and the first save must not be what makes DevHub forget where they are.
 	 */
 	async recordRun(): Promise<void> {
+		this.childAgents.leftByLastRun();
 		this.ownSessions.start();
 		await this.saved.write();
 	}
@@ -2559,12 +2579,6 @@ export class AppController {
 					// Its page closes it once its last changes are saved.
 					name: "設定ウインドウの変更の書き込み",
 					run: () => settingsWindow.closed(),
-				},
-				{
-					name: "トークン使用量の書き込み",
-					run: async () => {
-						await this.services.tokenUsage.save();
-					},
 				},
 				{
 					name: "実行中の処理の完了待ち",

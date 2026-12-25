@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { pathOfHref } from "./textLinks";
 import {
   BROWSER_INSTRUCTIONS,
+  CHILD_INSTRUCTIONS,
   FILE_LINK_INSTRUCTIONS,
   LOOP_INSTRUCTIONS,
   guiAgentInstructions,
@@ -135,7 +136,7 @@ describe("what GUI Agents are told about rich output", () => {
 
   it("is sent after the file links, on one line", () => {
     expect(guiAgentInstructions(undefined)).toBe(
-      `${FILE_LINK_INSTRUCTIONS} ${RICH_OUTPUT_INSTRUCTIONS} ${BROWSER_INSTRUCTIONS} ${SECRETS_INSTRUCTIONS} ${LOOP_INSTRUCTIONS}`,
+      `${FILE_LINK_INSTRUCTIONS} ${RICH_OUTPUT_INSTRUCTIONS} ${BROWSER_INSTRUCTIONS} ${SECRETS_INSTRUCTIONS} ${LOOP_INSTRUCTIONS} ${CHILD_INSTRUCTIONS}`,
     );
     expect(guiAgentInstructions(undefined)).not.toContain("\n");
   });

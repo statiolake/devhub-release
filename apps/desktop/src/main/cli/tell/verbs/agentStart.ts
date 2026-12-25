@@ -32,7 +32,7 @@ import {
 	requiredFollowed,
 	modelFits,
 } from "../startProfile.js";
-import { waitingWords, sameMemberProblem, roleOf } from "../words/task.js";
+import { waitingWords, memberProblem } from "../words/task.js";
 import { ISSUE_LINK_KEY } from "../../../orchestrator/invariant.js";
 import { refuseMissing } from "../missing.js";
 import { Refusal } from "../../../../model/refusal.js";
@@ -273,10 +273,11 @@ async function newAgent(
 			: waitingWords(ports.orchestrator.tasks.plan(), task);
 	// Read again when a held start is carried out: the task's agents now.
 	if (task !== undefined)
-		sameMemberProblem(
+		memberProblem(
 			task,
 			ports.orchestrator.members.agentsOf(task),
 			command.name,
+			ports.orchestrator.members.starting(task.id),
 			missing,
 		);
 	// From the orchestrator's side a task's Issue is started the one way
@@ -337,11 +338,7 @@ async function newAgent(
 		const bound =
 			task === undefined
 				? undefined
-				: ports.orchestrator.tasks.bindTask(
-						task.id,
-						[agentId],
-						roleOf(command.role),
-					);
+				: ports.orchestrator.tasks.bindTask(task.id, agentId);
 		// Started from the orchestrator's side, it is the orchestrator's,
 		// whatever it was asked (a held start carried out by DevHub
 		// included).
@@ -375,8 +372,7 @@ async function newAgent(
  * to run instead. Its `--repo` and `--workspace` are the code repository
  * the task's work is in — the `--workspace` given and its repository,
  * whatever repository the Issue is in (a tracker's Issue is worked on in
- * a code repository). A secondary member is assigned the pull request: an
- * item has one agent (`startRefusal`), and the Issue's is the primary one.
+ * a code repository).
  */
 function issueAssignInstead(
 	ports: Ports,
@@ -403,15 +399,10 @@ function issueAssignInstead(
 			? undefined
 			: `${space.repository.repositoryUrl} --workspace ${space.id}`;
 	const profile = command.profile ?? "<profile>";
-	const secondary = command.role === "secondary";
-	const item = secondary ? "<その PR の URL>" : issue;
-	const role = secondary
-		? "。副担当は PR に付けます: Issue のエージェントは 1 体だけです"
-		: "";
-	const head = `${taskMark(task.id)} は Issue ${issue} をリンクしています。メンバーは issue assign で始めてください (メンバーを付け、コードのリポジトリに worktree を作ります${role})`;
+	const head = `${taskMark(task.id)} は Issue ${issue} をリンクしています。メンバーは issue assign で始めてください (メンバーを付け、コードのリポジトリに worktree を作ります)`;
 	if (code === undefined)
-		return `${head}。--workspace ${command.workspace ?? "-"} はそのクローンではないので、コードのリポジトリを指定してください — devhub --tell issue assign ${item} --task ${String(task.id)} ${secondary ? "--secondary" : "--primary"} --repo <作業するコードのリポジトリの GitHub URL> --branch <branch> --worktree-name <folder> --name <name> --profile ${profile} --action <id|none> --managed`;
-	return `${head} — devhub --tell issue assign ${item} --task ${String(task.id)} ${secondary ? "--secondary" : "--primary"} --repo ${code} --branch <branch> --worktree-name <folder> --name <name> --profile ${profile} --action <id|none> --managed (リーダーの側からは、Issue のあるタスクを agent new で始めません)`;
+		return `${head}。--workspace ${command.workspace ?? "-"} はそのクローンではないので、コードのリポジトリを指定してください — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo <作業するコードのリポジトリの GitHub URL> --branch <branch> --worktree-name <folder> --name <name> --profile ${profile} --action <id|none> --managed`;
+	return `${head} — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo ${code} --branch <branch> --worktree-name <folder> --name <name> --profile ${profile} --action <id|none> --managed (リーダーの側からは、Issue のあるタスクを agent new で始めません)`;
 }
 
 /** The workspaces a `--workspace` can name, for a refusal. */

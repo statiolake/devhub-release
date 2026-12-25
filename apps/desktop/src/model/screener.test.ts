@@ -168,6 +168,37 @@ describe("the screener's reply", () => {
     expect(prompt).not.toContain("--option で選択肢を付けると");
   });
 
+  it("is shown how it was sent back and what its raiser said to that, to think again: never the earlier words", () => {
+    const asked = {
+      kind: "question",
+      title: "t",
+      question: { markdown: "b", at: 1 },
+      links: [],
+      origin: "member",
+    } as const;
+    const prompt = screenerPrompt(
+      {
+        ...asked,
+        returns: [
+          { reason: "自分で決められる", reply: "必ず確認する決まりです" },
+          { reason: "決まりの出どころがない", reply: "本文に書きました" },
+        ],
+      },
+      0,
+      FACTS,
+    );
+    expect(prompt).toContain(
+      [
+        "- スクリーナー: 自分で決められる",
+        "- メンバー: 必ず確認する決まりです",
+        "- スクリーナー: 決まりの出どころがない",
+        "- メンバー: 本文に書きました",
+      ].join("\n"),
+    );
+    expect(prompt).toContain("差し戻しを撤回して master か leader を選ぶ");
+    expect(screenerPrompt(asked, 0, FACTS)).not.toContain("差し戻しの理由と");
+  });
+
   it("sends back an earlier question with additions appended, for one rewritten ask", () => {
     const prompt = screenerPrompt(
       {

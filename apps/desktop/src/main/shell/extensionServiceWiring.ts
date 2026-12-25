@@ -190,7 +190,7 @@ export function wireExtensionServices(
 		},
 		sendToAgent: (named, text) => {
 			const agentId = parseAgentId(named);
-			// A task's agent: the task's primary member, by the master's
+			// A task's agent: the task's member, by the master's
 			// words' one path (`sendFromExtension`), whichever agent of it
 			// the page had beside it.
 			if (services.orchestrator.memberWords.sendFromExtension(agentId, text))

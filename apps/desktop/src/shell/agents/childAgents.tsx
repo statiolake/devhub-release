@@ -1,7 +1,8 @@
 /**
  * The Agents shown in a conversation as its subagents (`AgentWire.parent`):
- * the sessions DevHub starts for itself on the orchestrator's behalf — a
- * fork of it for one delivery, a gate check, a text step.
+ * an Agent's children (`agent child`), and the sessions DevHub starts for
+ * itself on the orchestrator's behalf — a fork of it for one delivery, a gate
+ * check, a text step.
  *
  * They have no row, no tab and no list of their own. This says of each what
  * a vendor's subagent says of itself (`ChildAgent`: its name, its state, its
@@ -143,7 +144,7 @@ function childMark(
   asking: boolean,
 ): SaidStatus {
   if (agent.failed) return workMark("failed");
-  if (status === "error")
+  if (agent.drawn.status === "error")
     return { status: "failed", word: agentStatusWord("error") };
   return asking ? { status: "asking", word: agentStatusWord("waiting") } : own;
 }

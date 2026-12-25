@@ -141,13 +141,12 @@ agent show a1 a2
 agent new
 agent new --workspace w1 --profile claude --managed --prompt -
 agent new --workspace ~/src/app --profile claude --unmanaged --name 'Fix it' --prompt '[x] do it' --meta role=worker --model opus
-agent new --profile claude --managed --task %12 --primary --branch b --worktree-name app_b
+agent new --profile claude --managed --task %12 --branch b --worktree-name app_b
 agent new --managed --unmanaged
-agent new --unmanaged --task 12 --primary
+agent new --unmanaged --task 12
 agent new --managed --task 12
-agent new --managed --primary
-agent new --managed --task 12 --primary --secondary
-agent new --task twelve --managed --primary
+agent new --managed
+agent new --task twelve --managed
 agent new --model 'two words'
 agent new --model ''
 agent new --tier high
@@ -206,6 +205,9 @@ agent send a1
 agent send --text hello
 agent send a1 --text a --text b
 agent send a1 --meta a=b
+agent child --text "look at x"
+agent child --text - --name helper --profile codex --model opus --resume s1 --background
+agent child
 agent interrupt a1
 agent interrupt
 agent ask a1 --text 'which file?'
@@ -325,7 +327,7 @@ issue actions x
 issue assign https://github.com/o/app/issues/1 --branch b --profile claude --action fix --managed
 issue assign https://github.com/o/app/issues/1 --root --editor-only --offline
 issue assign https://github.com/o/app/issues/1 --branch b --worktree-name app_b --profile p --action none --unmanaged --repo https://github.com/o/app --workspace ./app --name N --prompt - --meta role=x --model opus
-issue assign https://github.com/o/app/issues/1 --branch b --profile p --action fix --managed --task 12 --secondary
+issue assign https://github.com/o/app/issues/1 --branch b --profile p --action fix --managed --task 12
 issue assign https://github.com/o/app/issues/1 --branch b --managed --task 12
 issue assign https://github.com/o/app/issues/1 --root --worktree
 issue assign https://github.com/o/app/issues/1 --prompt-extra -
@@ -664,7 +666,7 @@ task plan --all
 task plan x
 task gate
 task gate new --before 12 --until time:2026-11-10T09:00Z --expect 3d --by agent=a1 --note -
-task gate new --before 12,g3 --after 4 --until 'cmd:'\\''make ok'\\'' every=10m' --until 'external:'\\''CI is back'\\''' --expect 2026-11-20T09:00Z
+task gate new --before 12,g3 --after 4 --until 'changed:acme/web#9' --until 'external:'\\''CI is back'\\''' --expect 2026-11-20T09:00Z
 task gate new --before 12 --until changed:o/app#1 --expect soon
 task gate new --before 12 --until 'checks-green:x' --expect 3d
 task gate new --until time:2026-11-10 --expect 3d
@@ -693,14 +695,9 @@ task link 12 https://github.com/o/app/pull/2 --under x
 task link 12
 task unlink 12 https://github.com/o/app/pull/2
 task unlink 12
-task bind 12 a1 --primary
-task bind 12 a1 a2 --secondary
-task bind 12 a1 a2 --primary
 task bind 12 a1
-task bind 12 --primary
-task bind 12 a1 --primary --secondary
-task primary 12 a1
-task primary 12
+task bind 12 a1 a2
+task bind 12
 task unbind 12 a1
 task unbind 12
 task done 12 --body B

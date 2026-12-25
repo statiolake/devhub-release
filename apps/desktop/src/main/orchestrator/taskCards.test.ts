@@ -42,6 +42,18 @@ import {
 	H,
 } from "./orchestratorWorld.testKit.js";
 
+/** What the member is given as the person's answer to escalation `id`. */
+const answersTo = (run: ReturnType<typeof world>, id: number) =>
+	[
+		...run.to.filter((sent) => sent.agent === WORKER).map((sent) => sent.text),
+		...run.store
+			.tasks()
+			.flatMap((task) => task.instruction ?? [])
+			.map((said) => said.text),
+	].filter(
+		(text) => text.includes(`!${String(id)}「`) && text.includes("への答え"),
+	);
+
 describe("observed Project workflows", () => {
 	it("uses PR state only after its URL is linked to the workflow task", () => {
 		const url = "https://github.com/acme/app/pull/5";
@@ -187,7 +199,7 @@ describe("observed Project workflows", () => {
 			}),
 			[url],
 		);
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		const ask = (step = "deliverable") => run.raiseInTurn(asking(step));
 		const asking = (step?: string): Parameters<Escalations["raise"]>[0] => ({
@@ -258,10 +270,11 @@ describe("observed Project workflows", () => {
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
 			deliverable: { escalation: report.id },
 		});
-		// The answer still goes to the leader.
+		// Nothing of a plain yes is a leader's to read: the member goes on.
 		expect(
 			run.sent.some((text) => text.startsWith(`!${String(report.id)} `)),
-		).toBe(true);
+		).toBe(false);
+		expect(answersTo(run, report.id)).toHaveLength(1);
 		await expect(
 			run.service.moves.enterWorkflow(task.id, "publish"),
 		).resolves.toBe("publish");
@@ -295,6 +308,7 @@ describe("observed Project workflows", () => {
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
 			deliverable: { escalation: report.id },
 		});
+		await tick();
 		const line = run.sent.find((text) =>
 			text.startsWith(`!${String(report.id)} `),
 		)!;
@@ -302,7 +316,7 @@ describe("observed Project workflows", () => {
 		expect(line).toContain("補足「ただし公開は午後にする」");
 	});
 
-	it("the person's answer takes effect at once, GitHub not asked: answered, and its task 確認中", async () => {
+	it("the person's answer takes effect at once, GitHub not asked: answered, and its member at work on it", async () => {
 		let asked = 0;
 		const { run, task, ask } = approvalWorld("abc1234", {
 			// GitHub answers nothing: an answer never waits for it.
@@ -332,7 +346,7 @@ describe("observed Project workflows", () => {
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
 			deliverable: { escalation: report.id },
 		});
-		expect(shown()).toEqual({ state: "checking", escalation: "answered" });
+		expect(shown()).toEqual({ state: "processing", escalation: "answered" });
 		await answering;
 		// A second press is refused, and changes nothing.
 		await expect(
@@ -341,9 +355,7 @@ describe("observed Project workflows", () => {
 		expect(run.service.escalations.byId(report.id)!.answer?.option).toBe(
 			"すすめてよい",
 		);
-		expect(
-			run.sent.some((text) => text.startsWith(`!${String(report.id)} `)),
-		).toBe(true);
+		expect(answersTo(run, report.id)).toHaveLength(1);
 	});
 
 	it("すすめてよい is given to what stands now: new commits and another title since it was asked take nothing from it", async () => {
@@ -355,9 +367,7 @@ describe("observed Project workflows", () => {
 		expect(run.store.task(task.id)?.approvals).toMatchObject({
 			deliverable: { escalation: report.id },
 		});
-		expect(
-			run.sent.some((text) => text.startsWith(`!${String(report.id)} `)),
-		).toBe(true);
+		expect(answersTo(run, report.id)).toHaveLength(1);
 	});
 
 	it("an approval waiting for the person says its pull request was updated since it was shown, by somebody else's push alone, and is answered all the same", async () => {
@@ -433,10 +443,8 @@ describe("observed Project workflows", () => {
 		await tick();
 		await new Promise((resolve) => setImmediate(resolve));
 		expect(run.store.task(task.id)?.done).toBeUndefined();
-		// A yes to anything else: open still. (Raised once the leader's turn
-		// on the answer is over: no draft is shown before; shown once the
-		// member's turn on the nag that went meanwhile is over.)
-		run.routerDone();
+		// A yes to anything else: open still. (Shown once the member's turns on
+		// the answer and on what follows it, and any leader's, are over.)
 		await tick();
 		const other = run.raiseDraft({
 			origin: "leader",
@@ -446,11 +454,16 @@ describe("observed Project workflows", () => {
 			title: "トークン",
 			markdown: BODY,
 		});
-		await new Promise((resolve) => setImmediate(resolve));
-		run.status(WORKER, "working");
-		await tick();
-		run.status(WORKER, "idle");
-		await tick();
+		const isDraft = () =>
+			escalationState(run.service.escalations.byId(other.id)!) === "draft";
+		for (let turn = 0; turn < 3 && isDraft(); turn += 1) {
+			await tick();
+			run.status(WORKER, "working");
+			await tick();
+			run.status(WORKER, "idle");
+			run.routerDone();
+			await tick();
+		}
 		expect(escalationState(run.service.escalations.byId(other.id)!)).toBe(
 			"open",
 		);
@@ -577,6 +590,7 @@ describe("observed Project workflows", () => {
 		// Answered with something that records no approval: the state still
 		// holds, and the leader is told of it once (level), not again and again.
 		await run.service.answers.give(report.id, "直してほしい", "直してほしい");
+		await tick();
 		run.routerDone();
 		run.later(61_000);
 		await new Promise<void>((done) => setImmediate(done));
@@ -630,6 +644,7 @@ describe("observed Project workflows", () => {
 				answer,
 				approvals: run.store.task(task.id)?.approvals,
 			}).toEqual({ answer, approvals: undefined });
+			await tick();
 			const given = run.sent.find((text) =>
 				text.startsWith(`!${String(report.id)} `),
 			);
@@ -680,7 +695,7 @@ describe("observed Project workflows", () => {
 			title: "Work",
 			issue: ISSUE_URL,
 		});
-		plain.service.tasks.bindTask(other.id, [WORKER], "primary");
+		plain.service.tasks.bindTask(other.id, WORKER);
 		plain.service.observe();
 		// A task with no steps refuses --step.
 		expect(() =>
@@ -741,7 +756,7 @@ describe("observed Project workflows", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		expect(reads).toEqual([]);
 		run.status(WORKER, "idle");
@@ -909,7 +924,7 @@ describe("observed Project workflows", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		remote = {
 			...working,
@@ -1030,7 +1045,7 @@ describe("a task's pull requests", () => {
 			title: "API整理",
 			issue: ISSUE_URL,
 		});
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const rev = run.store.task(task.id)!.premiseRev;
 		// An agent's branch has a pull request: not the Issue's, never attached.
 		run.invariant.items = [issue(), prItem(PR)];
@@ -1219,7 +1234,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 	it("a waiting state whose gate passed is not 待機: its events (gated or not) and the leader's words reach the member, and wait_unrecorded asks the leader (F20)", async () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
 		const task = run.service.tasks.newTask({ title: "B", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const gate = run.service.gates.newGate(external(task.id));
 		run.later(61_000);
 		await tick();
@@ -1437,7 +1452,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			worker: { status: "working" },
 		});
 		const task = run.service.tasks.newTask({ title: "B", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(61_000);
 		await tick();
 		expect(run.service.states.all().get(task.id)).toEqual({
@@ -1620,7 +1635,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		const { run } = cards([issue, withDetails]);
 		const task = run.service.tasks.newTask({ title: "C", issue: ISSUE_URL });
 		withPulls(run, run.store.task(task.id)!, [PR5]);
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(61_000);
 		await tick();
 		const told = () => run.to.filter((one) => one.agent === WORKER);
@@ -1709,7 +1724,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		// A restart: GitHub's first pass not in yet.
 		run.invariant.items = undefined;
 		const task = run.service.tasks.newTask({ title: "N", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		// Raised in the member's turn: the task's draft, shown once it stops.
 		const report = run.raiseDraft({
@@ -1896,7 +1911,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		await tick();
 		run.service.gates.newGate({
 			...external(task.id, H),
-			conditions: [{ kind: "cmd", command: "false", everyMs: 600_000 }],
+			conditions: [{ kind: "time", at: run.clock.now + 30 * 24 * H }],
 		});
 		run.later(2 * H);
 		await tick();
@@ -2055,7 +2070,7 @@ describe("with no GitHub Project registered", () => {
 		};
 		const task = run.service.tasks.newTask({ title: "M", issue: issueUrl });
 		withPulls(run, run.store.task(task.id)!, [pr]);
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		source.follow(true);
 		expect(pending).toBeDefined();
 		// Not read yet: its cards unknown.

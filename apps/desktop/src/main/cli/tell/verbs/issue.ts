@@ -35,12 +35,7 @@ import {
 	promptSummary,
 } from "../words/issue.js";
 import { worktreeNameProblems } from "../words/workspace.js";
-import {
-	waitingWords,
-	sameMemberProblem,
-	roleOf,
-	taskLine,
-} from "../words/task.js";
+import { waitingWords, memberProblem, taskLine } from "../words/task.js";
 import { taskMark, type TaskId } from "../../../../model/orchestrationIds.js";
 import { isCardOf } from "../../../../model/cardTree.js";
 import { ISSUE_LINK_KEY } from "../../../orchestrator/invariant.js";
@@ -239,10 +234,11 @@ async function assignIssue(
 			? ""
 			: waitingWords(ports.orchestrator.tasks.plan(), given);
 	if (given !== undefined) {
-		sameMemberProblem(
+		memberProblem(
 			given,
 			ports.orchestrator.members.agentsOf(given),
 			command.name,
+			ports.orchestrator.members.starting(given.id),
 			missing,
 		);
 		// A task's Issue is set when it is made: assign only what it is
@@ -318,11 +314,7 @@ async function assignIssue(
 			assigned.agentId === undefined || target === undefined
 				? undefined
 				: ports.orchestrator.board.taskRef(
-						ports.orchestrator.tasks.bindTask(
-							target.id,
-							[assigned.agentId],
-							roleOf(command.role),
-						),
+						ports.orchestrator.tasks.bindTask(target.id, assigned.agentId),
 					);
 		if (assigned.agentId !== undefined && managed)
 			await ports.manageAgent(assigned.agentId);
@@ -383,13 +375,13 @@ async function assignIssue(
 
 /**
  * The code repository a task's work is in: the GitHub URL of the
- * repository Workspace its agents are in, when there is one.
+ * repository Workspace its agents work or worked in, when one is open.
  */
 function taskRepository(ports: Ports, id: TaskId): string | undefined {
 	const task = ports.taskStore.task(id);
 	if (task === undefined) return undefined;
-	const ids = new Set(
-		ports.orchestrator.members.agentsOf(task).map((one) => one.id),
+	const ids = new Set<string | undefined>(
+		ports.orchestrator.members.agentsOf(task).map((one) => one.workspaceId),
 	);
 	const space = ports
 		.workspaces()
@@ -398,7 +390,7 @@ function taskRepository(ports: Ports, id: TaskId): string | undefined {
 				!one.scratch &&
 				one.orchestrator !== true &&
 				one.repository?.repositoryUrl !== undefined &&
-				one.agents.some((agent) => ids.has(agent.id)),
+				ids.has(one.id),
 		);
 	return space?.repository?.repositoryUrl;
 }

@@ -242,9 +242,7 @@ describe("a rule of DevHub's kept as an escalation", () => {
   });
   const file = (escalation: unknown) => ({
     version: TASKS_FILE_VERSION,
-    tasks: [
-      bindAgent(made(), { agentId: anAgentId("w1"), name: "W" }, 10, "primary"),
-    ],
+    tasks: [bindAgent(made(), { agentId: anAgentId("w1"), name: "W" }, 10)],
     escalations: [escalation],
   });
 
@@ -359,7 +357,7 @@ describe("a rule of DevHub's kept as an escalation", () => {
 
 describe("a task and its question of a version-5 file", () => {
   const task = editTask(
-    bindAgent(made(), { agentId: anAgentId("a1"), name: "x" }, 1, "primary"),
+    bindAgent(made(), { agentId: anAgentId("a1"), name: "x" }, 1),
     { title: "m" },
     3,
   );
@@ -394,12 +392,7 @@ describe("a task and its question of a version-5 file", () => {
   it("gives a question with no contact agent its task's most recently active one", () => {
     const { agentId: _agentId, ...older } = file.escalations[0]!;
     expect(v5({ escalations: [older] }).escalations[0]?.agentId).toBe("a1");
-    const later = bindAgent(
-      task,
-      { agentId: anAgentId("a2"), name: "y" },
-      9,
-      "primary",
-    );
+    const later = bindAgent(task, { agentId: anAgentId("a2"), name: "y" }, 9);
     expect(
       v5({ tasks: [later], escalations: [older] }).escalations[0]?.agentId,
     ).toBe("a2");

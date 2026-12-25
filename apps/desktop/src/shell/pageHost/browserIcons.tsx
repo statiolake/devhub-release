@@ -99,6 +99,13 @@ export const Pick = () => (
   </Svg>
 );
 
+/** A few words written with an answer. */
+export const Pencil = () => (
+  <Svg>
+    <path d="M3 13l.8-3.2 7-7 2.4 2.4-7 7zM9.4 4.2l2.4 2.4" />
+  </Svg>
+);
+
 export const Give = () => (
   <Svg>
     <path d="M3 8h9M9 4.5 12.5 8 9 11.5" />

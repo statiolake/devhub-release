@@ -226,7 +226,7 @@ export class TaskTelling {
 		const members = agentsTaken(task, this.ports.store.tasks(), agents);
 		const since =
 			members.length === 0
-				? "主担当がいない"
+				? "担当がいない"
 				: members
 						.map(
 							(one) =>

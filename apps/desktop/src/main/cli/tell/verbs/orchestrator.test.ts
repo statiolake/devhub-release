@@ -199,7 +199,7 @@ describe("the Orchestrator row from the command line", () => {
 			issue: "https://github.com/acme/app/issues/8",
 		});
 		const task = ports.store.syncPulls(made.id, [PR], made.updatedAt);
-		ports.service.tasks.bindTask(task.id, [worker.id], "primary");
+		ports.service.tasks.bindTask(task.id, worker.id);
 		// Its agent idle past the grace a task gets once it can move.
 		ports.clock.now += 10 * 60_000;
 		ports.service.observe();

@@ -309,10 +309,6 @@ export class BoardWire {
 			conditions: gate.conditions.map((one) => ({
 				words: termWords(one),
 				...(() => {
-					const unmet = this.ports.gates.unmet(gate.id, one);
-					return unmet === undefined ? {} : { unmet };
-				})(),
-				...(() => {
 					const urls = this.ports.cards.termUrls(one);
 					return urls.length === 0 ? {} : { urls };
 				})(),
@@ -947,7 +943,11 @@ export function escalationWire(one: Escalation): EscalationWire {
 
 /** An escalation as a command says it (`EscalationTold`). */
 export function escalationTold(one: Escalation): EscalationTold {
-	return { ...sent(one, ESCALATION_TOLD_FIELDS), ...escalationStands(one) };
+	return {
+		...sent(one, ESCALATION_TOLD_FIELDS),
+		...(one.returns === undefined ? {} : { returns: one.returns }),
+		...escalationStands(one),
+	};
 }
 
 /** What main works out of an escalation, whoever reads it. */

@@ -5,6 +5,7 @@
  * of the service and of each verb (`verbs/`).
  */
 
+import type { ChildAnswer, ChildRequest } from "../../shell/childAgents.js";
 import { agentProfileId, sessionId, type AgentId } from "../../../model/ids.js";
 import { workspaceRoot } from "../../../model/location.js";
 import type { Agent } from "../../../model/agent.js";
@@ -399,6 +400,28 @@ export class FakePorts implements TellPorts {
 			unread: false,
 		}),
 	};
+	/** The children asked for (`agent child`), and what each answers. */
+	childrenAsked: ChildRequest[] = [];
+	childAnswer: Promise<ChildAnswer> = Promise.resolve({
+		name: "child",
+		outcome: { kind: "answered", text: "done" },
+	});
+	/** The children whose answer goes to their parent as a message. */
+	childrenTold: string[] = [];
+	children: TellPorts["children"] = {
+		start: (request) => {
+			this.childrenAsked.push(request);
+			return Promise.resolve({
+				id: anAgentId("dddd4444-0000"),
+				name: request.name ?? "child",
+				answer: this.childAnswer,
+			});
+		},
+		tellParent: (parent) => {
+			this.childrenTold.push(parent);
+		},
+	};
+	modelOf: TellPorts["modelOf"] = () => undefined;
 	/** What each agent made was said to be for (`DEVHUB_CONTEXT`), in order. */
 	contexts: (SessionContext | undefined)[] = [];
 	queued: [string, string][] = [];
@@ -484,6 +507,9 @@ export class FakePorts implements TellPorts {
 			cards: this.cards,
 		}),
 		store: this.store,
+		workspaceAt: (machine, folder) =>
+			this.spaces.find((one) => one.machine === machine && one.root === folder)
+				?.id,
 		agents: () =>
 			this.spaces.flatMap((space) =>
 				space.agents.map((one) => ({ ...one, workspaceId: space.id })),

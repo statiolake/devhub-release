@@ -247,6 +247,6 @@ export function activityExcerpt(
 }
 
 /** What a call did, in a line: the command it ran, else its title. */
-function calledFor(call: ToolEntry): string {
+export function calledFor(call: ToolEntry): string {
   return call.target?.as === "command" ? call.target.text : call.title;
 }

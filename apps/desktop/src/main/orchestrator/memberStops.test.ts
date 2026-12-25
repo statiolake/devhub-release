@@ -97,7 +97,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		run.service.memberWords.runBackground(a.id, newAgent(a.id));
 		await tick();
 		expect(starts.map((one) => one.task)).toEqual([a.id]);
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		run.service.tasks.bindTask(a.id, WORKER);
 		const resetsAt = run.clock.now + RESET_IN;
 		stopAtLimit(run, WORKER, resetsAt);
 		return { a, resetsAt };
@@ -142,7 +142,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		// stands, nothing is raised, and the loop tells its member no_progress as before.
 		const other = setup({ maxRunning: 5 });
 		const task = other.run.service.tasks.newTask({ title: "ほかの失敗" });
-		other.run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		other.run.service.tasks.bindTask(task.id, WORKER);
 		other.run.status(WORKER, "working");
 		other.run.status(WORKER, "error");
 		other.run.later(1_000);
@@ -209,7 +209,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		run.service.memberWords.runBackground(b.id, newAgent(b.id));
 		await tick();
 		expect(starts.map((one) => one.task)).toEqual([a.id, b.id]);
-		run.service.tasks.bindTask(b.id, [OTHER], "primary");
+		run.service.tasks.bindTask(b.id, OTHER);
 		run.status(OTHER, "working");
 		closeInStore(run, b.id);
 		run.status(OTHER, "idle");
@@ -249,7 +249,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 	it("goes by the reset its conversation says later, and names none it was not told", async () => {
 		const { run } = setup();
 		const a = run.service.tasks.newTask({ title: "上限で止まる" });
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		run.service.tasks.bindTask(a.id, WORKER);
 		stopAtLimit(run, WORKER, undefined);
 		const until = () => run.service.ledger.limitOf(a.id)?.until;
 		expect(until()).toBeUndefined();
@@ -281,7 +281,7 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 				agent === WORKER ? new Promise(() => undefined) : undefined,
 		});
 		const a = run.service.tasks.newTask({ title: "A", issue: ISSUE_URL });
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		run.service.tasks.bindTask(a.id, WORKER);
 		stopAtLimit(run, WORKER, run.clock.now + RESET_IN);
 		const [limit] = usageLimits(run);
 		await run.service.answers.give(limit!.id, LIMIT_WAIT, LIMIT_WAIT);
@@ -438,8 +438,8 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 	it("two members of one task both at a limit: a row for each stop, unchanged while both stand, and the task waits until the later reset, then each goes on", async () => {
 		const { run, left } = setup();
 		const a = run.service.tasks.newTask({ title: "上限で止まる" });
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
-		run.service.tasks.bindTask(a.id, [OTHER], "secondary");
+		run.store.bind(a.id, { agentId: OTHER, name: "b" }, run.clock.now);
+		run.store.bind(a.id, { agentId: WORKER, name: "a" }, run.clock.now);
 		const later = run.clock.now + 2 * RESET_IN;
 		stopAtLimit(run, OTHER, later, "o1");
 		stopAtLimit(run, WORKER, run.clock.now + RESET_IN);
@@ -578,7 +578,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		run.service.memberWords.runBackground(a.id, newAgent(a.id));
 		await tick();
 		expect(starts.map((one) => one.task)).toEqual([a.id]);
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		run.service.tasks.bindTask(a.id, WORKER);
 		signOut(run, WORKER);
 		return { a };
 	};
@@ -856,7 +856,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		const a = run.service.tasks.newTask({ title: "ターンが失敗する" });
 		run.service.memberWords.runBackground(a.id, newAgent(a.id));
 		await tick();
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		run.service.tasks.bindTask(a.id, WORKER);
 		// Words were queued for it as its turn failed: they cannot go.
 		failOut(
 			run,
@@ -919,7 +919,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 	it("the person's words for a member stopped by a failure wait on the task, the report before the person and nobody else told; they go once it is going again", async () => {
 		const { run } = setup();
 		const a = run.service.tasks.newTask({ title: "失敗した相手への指示" });
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		run.service.tasks.bindTask(a.id, WORKER);
 		failOut(run, WORKER, "failed", "stream disconnected before completion");
 		run.service.memberWords.instruct(a.id, "こちらを先に");
 		for (let pass = 0; pass < 3; pass += 1) {
@@ -947,7 +947,7 @@ describe("a member stopped by a failure stands as DevHub's bug report (docs/orch
 		run.service.memberWords.runBackground(a.id, newAgent(a.id));
 		await tick();
 		expect(starts.map((one) => one.task)).toEqual([a.id]);
-		run.service.tasks.bindTask(a.id, [WORKER], "primary");
+		run.service.tasks.bindTask(a.id, WORKER);
 		failOut(run, WORKER, "devhub", "item.content: expected an array");
 		run.later(1_000);
 		await tick();

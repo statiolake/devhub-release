@@ -68,6 +68,7 @@ import {
   type PaneCommand,
   BrowserToolbar,
   browserState,
+  GIVE_WITH_WORDS,
 } from "./BrowserToolbar";
 import { BrowserQuestion } from "./BrowserQuestion";
 import { BrowserFind } from "./browserFind";
@@ -217,6 +218,7 @@ function BrowserPane({
     [tab, send],
   );
   const found = own?.found;
+  const [writing, setWriting] = useState<WordsAnswer | undefined>(undefined);
   useEffect(() => {
     search.current?.found(found);
   }, [found]);
@@ -227,6 +229,14 @@ function BrowserPane({
     return <div className="browser-pane" data-state="off" />;
   const state = browserState(browser);
   const inFront = browser.activeTab === tab;
+  // Only while there is what it answers: handed back by the keys, or the
+  // ask gone, the field goes too.
+  const writes =
+    writing === "hand-back" && browser.holder === "person"
+      ? writing
+      : writing === "decline" && browser.ask !== undefined
+        ? writing
+        : undefined;
   const problem = own.problem;
   return (
     <div className="browser-pane" data-state={state} ref={pane}>
@@ -244,6 +254,9 @@ function BrowserPane({
           act={act}
           toPage={toPage}
           run={run}
+          writeWords={() => {
+            setWriting("hand-back");
+          }}
           state={state}
           inFront={inFront}
           blankWithKeys={focused && isBlankTab(own.url)}
@@ -257,7 +270,17 @@ function BrowserPane({
             onClose={find.close}
           />
         ) : null}
-        {inFront ? <Notes browser={browser} act={act} /> : null}
+        {inFront ? <Notes browser={browser} write={setWriting} /> : null}
+        {writes === undefined ? null : (
+          <WordsForm
+            key={writes}
+            answer={writes}
+            act={act}
+            close={() => {
+              setWriting(undefined);
+            }}
+          />
+        )}
         {inFront && browser.comments !== undefined ? (
           <Comments comments={browser.comments} act={act} run={run} />
         ) : null}
@@ -343,18 +366,17 @@ function PageSlot({
 /**
  * What the browser says about the tab in front, as its page notices
  * (`usePageNotices`): an Agent asking the person for something while the page
- * is the person's, and the download under way. The one field the ask
- * takes — why the person cannot — is drawn under the toolbar while it is
- * being written.
+ * is the person's, and the download under way. What the ask is answered with
+ * in words (`WordsForm`) is written under the toolbar.
  */
 function Notes({
   browser,
-  act,
+  write,
 }: {
   readonly browser: BrowserChromeWire;
-  readonly act: (action: PageHostAction) => void;
+  /** Open the field for the words of this answer. */
+  readonly write: (answer: WordsAnswer) => void;
 }) {
-  const [words, setWords] = useState<string | undefined>(undefined);
   const { ask } = browser;
   // One waiting for the person's answer is the question itself, not news.
   const download = browser.downloads
@@ -369,17 +391,20 @@ function Notes({
             level: "info" as const,
             summary: `${ask.by} からの依頼: ${ask.text}`,
             detail: `ページはあなたが操作中: 返すまで ${ask.by} は待機し、このブラウザでは何もしません。`,
-            actions:
-              words === undefined
-                ? [
-                    {
-                      label: "できない…",
-                      run: () => {
-                        setWords("");
-                      },
-                    },
-                  ]
-                : [],
+            actions: [
+              {
+                label: GIVE_WITH_WORDS,
+                run: () => {
+                  write("hand-back");
+                },
+              },
+              {
+                label: "できない…",
+                run: () => {
+                  write("decline");
+                },
+              },
+            ],
           },
         ]),
     ...(download === undefined
@@ -396,33 +421,50 @@ function Notes({
           },
         ]),
   ]);
-  if (ask === undefined || words === undefined) return null;
+  return null;
+}
+
+/** What the person answers with words of their own: the browser handed back, or the ask declined. */
+type WordsAnswer = "hand-back" | "decline";
+
+const WORDS_FIELD: Readonly<Record<WordsAnswer, string>> = {
+  "hand-back": "エージェントに伝えること（操作の結果、返す理由など）",
+  decline: "できない理由（エージェントに伝える）",
+};
+
+/** The field those words are written in, under the toolbar. */
+function WordsForm({
+  answer,
+  act,
+  close,
+}: {
+  readonly answer: WordsAnswer;
+  readonly act: (action: PageHostAction) => void;
+  readonly close: () => void;
+}) {
+  const [words, setWords] = useState("");
   return (
     <form
       className="browser-note browser-note-form"
       onSubmit={(event) => {
         event.preventDefault();
-        act({ kind: "decline", words });
-        setWords(undefined);
+        act({ kind: answer, words });
+        close();
       }}
     >
       <input
         autoFocus
         className="mac-field"
-        placeholder="できない理由（エージェントに伝える）"
-        aria-label={`${ask.by} にできない理由を伝える`}
+        placeholder={WORDS_FIELD[answer]}
+        aria-label={WORDS_FIELD[answer]}
         value={words}
         onChange={(event) => setWords(event.target.value)}
       />
-      <button
-        type="button"
-        className="mac-button"
-        onClick={() => setWords(undefined)}
-      >
+      <button type="button" className="mac-button" onClick={close}>
         キャンセル
       </button>
       <button type="submit" className="mac-button" data-kind="primary">
-        伝える
+        {answer === "hand-back" ? "伝えて返す" : "伝える"}
       </button>
     </form>
   );

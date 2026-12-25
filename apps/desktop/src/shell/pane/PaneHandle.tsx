@@ -260,17 +260,6 @@ export function PaneHandle({
         if (!event.currentTarget.contains(event.relatedTarget)) setKeyed(false);
       }}
     >
-      {locked || onGrip === undefined ? null : (
-        <span
-          className="pane-handle-grip"
-          role="img"
-          aria-label="ドラッグして移動"
-          title={bound ? "ドラッグして 2 つとも移動" : "ドラッグして移動"}
-          onPointerDown={onGrip}
-        >
-          <GripGlyph />
-        </span>
-      )}
       {stack ? (
         <span
           className="pane-handle-mark pane-handle-stack"
@@ -325,6 +314,19 @@ export function PaneHandle({
             "close",
             pane,
           ])}
+      {/* Last, at the edge the handle widens from: where the gap's own grip lies
+          at rest, so the pointer that opened the handle is on it already. */}
+      {locked || onGrip === undefined ? null : (
+        <span
+          className="pane-handle-grip"
+          role="img"
+          aria-label="ドラッグして移動"
+          title={bound ? "ドラッグして 2 つとも移動" : "ドラッグして移動"}
+          onPointerDown={onGrip}
+        >
+          <GripGlyph />
+        </span>
+      )}
     </div>
   );
 }

@@ -131,14 +131,7 @@ export function gateLine(gate: GateWire): string {
 		gate.check === undefined
 			? ""
 			: ` — ${String(Math.round(gate.check.everyMs / 60_000))} 分ごとに確認${gate.check.last === undefined ? "、まだ一度もなし" : `、最後は ${dateTime(gate.check.last.at)}`}`;
-	const unmet = gate.conditions.flatMap((one) =>
-		one.unmet === undefined
-			? []
-			: [
-					` — ${one.short} は ${dateTime(one.unmet.at)} に満たされていません: ${one.unmet.words}`,
-				],
-	);
-	return `${gateMark(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${unmet.join("")}${gate.stalled === true ? " — 予定超過" : ""}`;
+	return `${gateMark(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${gate.stalled === true ? " — 予定超過" : ""}`;
 }
 
 /**

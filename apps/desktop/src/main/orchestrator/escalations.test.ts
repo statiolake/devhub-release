@@ -131,7 +131,7 @@ describe("a question's contact agent", () => {
 	it("names every rule a raise breaks at once: an event's buttons by rule and the leader's contact", () => {
 		const run = world({ strictContact: true });
 		const task = run.service.tasks.newTask({ title: "通知" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		let refusal = "";
 		try {
 			run.service.escalations.raise({
@@ -173,8 +173,8 @@ describe("a question's contact agent", () => {
 		// No agent: none to name, and naming one is refused.
 		expect(ask(run, task.id).agentId).toBeUndefined();
 		const other = run.service.tasks.newTask({ title: "別件" });
-		run.service.tasks.bindTask(other.id, [WORKER], "primary");
-		run.service.tasks.bindTask(other.id, [OTHER], "secondary");
+		run.store.bind(other.id, { agentId: OTHER, name: "b" }, run.clock.now);
+		run.store.bind(other.id, { agentId: WORKER, name: "a" }, run.clock.now);
 		// Raised by an agent (the leader), it names the one it is from.
 		expect(() =>
 			run.service.escalations.raise({
@@ -210,8 +210,8 @@ describe("a question's contact agent", () => {
 	it("changes with escalation edit while the question is open, to another of the task's agents", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "別件" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
-		run.service.tasks.bindTask(task.id, [OTHER], "secondary");
+		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
+		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
 		const one = ask(run, task.id, WORKER);
 		expect(
 			run.service.escalations.editEscalation(one.id, { agentId: OTHER })
@@ -243,7 +243,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("a draft waits while its member is about to run — words on their way — and is shown once that turn is over; events wait behind an open draft: never shown, then withdrawn", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		// The nag at the bind taken, its turn over.
 		await new Promise((resolve) => setImmediate(resolve));
 		run.status(WORKER, "working");
@@ -352,7 +352,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		) => {
 			const run = world(options);
 			const task = run.service.tasks.newTask({ title: "A" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			await tick();
 			run.status(WORKER, "working");
 			await tick();
@@ -468,8 +468,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		it("a member's own whose contact is not the agent DevHub delivers to: the words to raise it again are the task's, never dropped", async () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "A" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
-			run.service.tasks.bindTask(task.id, [OTHER], "secondary");
+			run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
+			run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
 			// OTHER raises in its turn; WORKER is the one that works later.
 			run.status(OTHER, "working");
 			const one = run.raiseDraft({
@@ -599,7 +599,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		it("a trouble is never withdrawn by its member running: blocking, it stays on its task through the leader's words and the run", () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "A" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.status(WORKER, "working");
 			const report = run.service.troubles.fileTrouble({
 				taskId: task.id,
@@ -693,7 +693,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			const setUp = () => {
 				const run = world();
 				const task = run.service.tasks.newTask({ title: "A" });
-				run.service.tasks.bindTask(task.id, [WORKER], "primary");
+				run.service.tasks.bindTask(task.id, WORKER);
 				const agent = run.agents.find((each) => each.id === WORKER) as {
 					permission?: unknown;
 				};
@@ -767,7 +767,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		it("under a standing trouble nothing else is shown on its task: an agent's escalation waits as the task's draft, the member's live request (a CLI's prompt) is not raised — nor put on a tracking task — and each comes by its normal path once the report is handled", () => {
 			const run = world();
 			const task = run.service.tasks.newTask({ title: "A" });
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.status(WORKER, "idle");
 			const trouble = run.service.troubles.fileTrouble({
 				taskId: task.id,
@@ -826,7 +826,7 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
 		// Its member, stopped: the loop's words about it go to the member.
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const asked = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -884,7 +884,7 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 	it("a leader's answer for the master is marked as the leader's", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const asked = run.service.escalations.raise({
 			origin: "member",
 			kind: "question",
@@ -928,10 +928,10 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 	it("a no_progress decided before the member escalated is dropped when its turn comes behind max_running, not sent", async () => {
 		const run = world({ maxRunning: 1 });
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		await settle();
 		expect(nagsTo(run)).toEqual([]);
@@ -952,7 +952,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 	it("a screening sent to the router, its turn never seen at work, is sent again, and never seen again goes to the person as it is; the re-check withdraws it; so does one the router is at", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = report(run, task.id);
 		await tick();
 		run.later(1_000);
@@ -987,7 +987,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		);
 		const busy = world();
 		const other = busy.service.tasks.newTask({ title: "別件" });
-		busy.service.tasks.bindTask(other.id, [WORKER], "primary");
+		busy.service.tasks.bindTask(other.id, WORKER);
 		const two = report(busy, other.id);
 		await tick();
 		busy.later(1_000);
@@ -1030,7 +1030,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 				close: () => undefined,
 			},
 		});
-		for (const title of ["A", "B", "C", "D"])
+		for (const title of ["A", "B", "C", "D", "E", "F"])
 			run.service.events.dispatch({ type: "custom.work", text: title });
 		await settle();
 		// The first fork's first response is read: the rest start with it.
@@ -1038,7 +1038,7 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 		await settle();
 		expect(started).toHaveLength(FORK_CAP);
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = report(run, task.id);
 		run.service.observe();
 		await settle();
@@ -1083,7 +1083,7 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 			...(mode === undefined ? {} : { mode }),
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		const draft = (title = "X に連絡してよいか") =>
 			run.service.escalations.raise({
@@ -1376,8 +1376,8 @@ describe("the scenarios (docs/orchestrator.md, 「Raising one: a draft」, 「Es
 			close: "idle",
 			presentation: "gui",
 		});
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
-		run.service.tasks.bindTask(task.id, [OTHER], "secondary");
+		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
+		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
 		const ask = (id: string, request: string) => {
 			const agent = run.agents.find((one) => one.id === id) as {
 				permission?: unknown;
@@ -1445,7 +1445,7 @@ describe("suppress_event: muting an event of the task (docs/orchestrator.md, 「
 			run.service.tasks.newTask({ title: "API整理", issue: ISSUE1 }),
 			[PR],
 		);
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.invariant.items = items("abc1234");
 		run.status(WORKER, "idle");

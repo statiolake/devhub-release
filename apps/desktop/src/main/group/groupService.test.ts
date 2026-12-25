@@ -276,6 +276,23 @@ describe("the group service", () => {
 		expect(world.service.sendRefusal(undefined, "a")).toBeUndefined();
 	});
 
+	it("give a message with no mention to nobody, and @全員 to every member in a drawn order", () => {
+		const world = new World(["a", "b", "c"]);
+		for (const id of ["a", "b", "c"]) world.service.join("w", id);
+		world.service.send("w", "ひとりごと");
+		expect(world.service.state("w").floor).toBeUndefined();
+		expect(world.service.state("w").log.at(-1)).toMatchObject({
+			kind: "person",
+			to: [],
+			drawn: false,
+		});
+		world.service.send("w", "@全員 どう思う？");
+		const { floor, queue } = world.service.state("w");
+		expect([floor!.agentId, ...queue.map((one) => one.agentId)].sort()).toEqual(
+			["a", "b", "c"],
+		);
+	});
+
 	it("logs and refuses a mention of no member, and sends nothing", async () => {
 		const world = new World(["a"]);
 		world.service.join("w", "a");

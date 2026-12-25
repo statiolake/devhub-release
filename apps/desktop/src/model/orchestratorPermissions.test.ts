@@ -27,6 +27,7 @@ describe("orchestrator permissions", () => {
       `
         agent answer
         agent ask
+        agent child
         agent forward
         agent interrupt
         agent new

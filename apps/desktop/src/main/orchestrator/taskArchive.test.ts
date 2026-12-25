@@ -111,12 +111,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const dir = folder();
 		const { store } = onDisk(dir);
 		const task = store.createTask({ title: "移行" }, 1);
-		store.bind(
-			task.id,
-			[{ agentId: anAgentId("a"), name: "worker" }],
-			2,
-			"primary",
-		);
+		store.bind(task.id, { agentId: anAgentId("a"), name: "worker" }, 2);
 		const seen = agentAs({
 			id: anAgentId("a"),
 			name: "worker",
@@ -141,12 +136,7 @@ describe("the archive: what leaves the tasks file is kept apart, read only", () 
 		const dir = folder();
 		const { store } = onDisk(dir);
 		const task = store.createTask({ title: "移行" }, 1);
-		store.bind(
-			task.id,
-			[{ agentId: anAgentId("a"), name: "worker" }],
-			2,
-			"primary",
-		);
+		store.bind(task.id, { agentId: anAgentId("a"), name: "worker" }, 2);
 		const seen = agentAs({
 			id: anAgentId("a"),
 			name: "worker",

@@ -138,7 +138,7 @@ export function refuseGates(
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 function gateRuleWords(id: GateId, why: string): string {
-  return `${gateMark(id)} は付けられません: ${why}。ゲートを付けられるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクだけです。条件は cmd:、external:、time:、changed: と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (マスターのものはスクリーナーを通ってマスターに出ます)。何も変えていません。`;
+  return `${gateMark(id)} は付けられません: ${why}。ゲートを付けられるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクだけです。条件は external:、time:、changed: と --expect です。そうでなければ待たずにタスクの作業を続けるか、要るものをメンバーにエスカレーションで上げさせてください (マスターのものはスクリーナーを通ってマスターに出ます)。何も変えていません。`;
 }
 
 /** What `task gate edit` changes of a gate; what is absent stays. */

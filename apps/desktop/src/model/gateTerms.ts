@@ -15,9 +15,6 @@
  *   requested). What changed is said when it is met, and the orchestrator
  *   decides whether to wait again. Read off the GitHub poll, which reads
  *   the item by URL as it reads a task's links (`taskItemLinks`).
- * - **A command**: `cmd:<shell> [every=10m]`, run on the machine of the
- *   gate's satisfier (or this one) every `every` (at least
- *   `CMD_MIN_EVERY_MS`), met when it exits 0.
  * - **A time**: `time:<datetime>`, met when it comes. Its satisfier is the
  *   clock, and it is the one gate whose real time counts in the plan's
  *   path weights.
@@ -39,7 +36,7 @@
  * Pure: parsing, words and the reading of facts.
  */
 
-import { cutTo, lineTo } from "./cutText.js";
+import { lineTo } from "./cutText.js";
 import { shortId } from "./idNames.js";
 import { type AgentId } from "./ids.js";
 import {
@@ -55,17 +52,14 @@ import {
   parseIssueName,
 } from "./github.js";
 import { MINUTE_MS } from "./clock.js";
-import { formatInterval, parseInterval } from "./interval.js";
 import { everyOf } from "./everyOf.js";
 import { retiredWord } from "./retiredWords.js";
 import { dateTime } from "./clockTime.js";
 import { findUrls } from "./urlText.js";
 import { Refusal } from "./refusal.js";
-import { programWhy } from "./programSaid.js";
 
 /** Every kind a gate takes, as a refusal lists them. */
 export const GATE_KINDS = everyOf<GateTerm["kind"]>()([
-  "cmd",
   "time",
   "external",
   "changed",
@@ -104,11 +98,6 @@ export type GateTerm =
       readonly since?: ItemChange;
     }
   | {
-      readonly kind: "cmd";
-      readonly command: string;
-      readonly everyMs: number;
-    }
-  | {
       readonly kind: "time";
       /** ms since the epoch. */
       readonly at: number;
@@ -134,66 +123,6 @@ export type Satisfier =
     }
   | { readonly kind: "clock" };
 
-/** The least a command waits between two runs. */
-export const CMD_MIN_EVERY_MS = MINUTE_MS;
-/** A command's interval when none is given. */
-export const CMD_DEFAULT_EVERY_MS = 10 * MINUTE_MS;
-/** How long one run may take before it is stopped (and counts as unmet). */
-export const CMD_TIMEOUT_MS = MINUTE_MS;
-
-/**
- * How one run of a gate's `cmd:` condition ended: it exited (0 meets the
- * gate), ran past `CMD_TIMEOUT_MS`, or did not run to an exit at all
- * (could not start, killed by a signal) — `reason` says which.
- */
-export type CommandRun =
-  | {
-      readonly kind: "exited";
-      readonly code: number;
-      /** What it said on stderr (`commandSaid`); "" nothing. */
-      readonly stderr: string;
-    }
-  | { readonly kind: "timed_out" }
-  | { readonly kind: "not_run"; readonly reason: string };
-
-/** A `cmd:` condition's last run that did not meet its gate: when, and why (`commandRunWords`). */
-export interface UnmetRun {
-  readonly at: number;
-  readonly words: string;
-}
-
-/**
- * Why a run of a `cmd:` condition did not meet its gate, as the board and
- * `task plan` say it: the command not found
- * (exit 127, the shell's), found but not runnable (126), another exit code,
- * a run past its time, or one that never ran — with what it said on stderr,
- * its own words. Undefined: it met the gate (exit 0).
- */
-export function commandRunWords(run: CommandRun): string | undefined {
-  switch (run.kind) {
-    case "timed_out":
-      return `${String(Math.round(CMD_TIMEOUT_MS / 1000))} 秒で終わらず止めた`;
-    case "not_run":
-      return `実行できなかった（${run.reason}）`;
-    case "exited": {
-      if (run.code === 0) return undefined;
-      const what =
-        run.code === 127
-          ? "コマンドが見つからない（終了コード 127）"
-          : run.code === 126
-            ? "コマンドを実行できない（終了コード 126）"
-            : `終了コード ${String(run.code)}`;
-      const said = run.stderr.trim();
-      return said === "" ? what : `${what}「${said}」`;
-    }
-  }
-}
-
-/** Why a command failed, by its stderr (`programWhy`), cut to 200 characters. */
-export function commandSaid(stderr: string): string {
-  return cutTo(programWhy(stderr), 200);
-}
-export const CMD_LIMIT = 2_000;
 export const EXTERNAL_LIMIT = 500;
 export const PARTY_LIMIT = 120;
 /** How many conditions one gate takes (any of). */
@@ -211,7 +140,7 @@ export const GATE_CHECK_EVERY_MS = 30 * MINUTE_MS;
  * Whether DevHub cannot check the gate itself, and so asks the orchestrator
  * about it periodically: one with an `external:` condition — what only its
  * satisfier, a party outside DevHub, can say. Every other kind (an item, a
- * command, a time) DevHub reads itself, whoever its satisfier is.
+ * time) DevHub reads itself, whoever its satisfier is.
  */
 export function checkedGate(conditions: readonly GateTerm[]): boolean {
   return conditions.some((one) => one.kind === "external");
@@ -271,28 +200,8 @@ export function parseGateTerm(
   const gone = retiredWord("gate --until", kind);
   if (gone !== undefined)
     refuse(`--until ${JSON.stringify(text)}: ${gone}${GATE_LANE_KINDS}`);
-  if (kind === "cmd") {
-    const every = /\s+every=(\S+)\s*$/u.exec(rest);
-    const command = (every === null ? rest : rest.slice(0, every.index)).trim();
-    const unquoted = /^'(.*)'$/su.exec(command)?.[1] ?? command;
-    if (unquoted.trim() === "")
-      refuse("cmd: にはコマンドを付けてください (cmd:'<shell>')。");
-    if (unquoted.length > CMD_LIMIT)
-      refuse(`cmd: のコマンドは ${String(CMD_LIMIT)} 文字までにしてください。`);
-    const everyMs =
-      every === null ? CMD_DEFAULT_EVERY_MS : parseInterval(every[1]!);
-    if (everyMs === undefined)
-      refuse(
-        `cmd: every=${every![1]!} は時間の長さではありません (30s、10m、2h)。`,
-      );
-    if (everyMs < CMD_MIN_EVERY_MS)
-      refuse(
-        `cmd: every= は ${formatInterval(CMD_MIN_EVERY_MS)} 以上にしてください (コマンドはマシンで動くので、忙しいループにしません)。`,
-      );
-    return { kind: "cmd", command: unquoted, everyMs };
-  }
   refuse(
-    `--until ${JSON.stringify(text)} はゲートの条件ではありません。${KINDS_SAID} のどれかを使ってください (例: cmd:'curl -fsS https://…' every=10m、time:2026-11-20T09:00、external:'Bob の返事')。`,
+    `--until ${JSON.stringify(text)} はゲートの条件ではありません。${KINDS_SAID} のどれかを使ってください (例: changed:owner/repo#123、time:2026-11-20T09:00、external:'Bob の返事')。`,
   );
 }
 
@@ -356,19 +265,17 @@ export function isPerson(by: Satisfier): boolean {
   );
 }
 
-function cmdWords(command: string): string {
-  return lineTo(command, 60);
+function whatWords(what: string): string {
+  return lineTo(what, 60);
 }
 
 /** A condition as a line says it: `issue-closed acme/web#123`. */
 export function termWords(condition: GateTerm): string {
   switch (condition.kind) {
-    case "cmd":
-      return `cmd '${cmdWords(condition.command)}' every=${formatInterval(condition.everyMs)}`;
     case "time":
       return `time ${new Date(condition.at).toISOString()}`;
     case "external":
-      return `external '${cmdWords(condition.what)}'`;
+      return `external '${whatWords(condition.what)}'`;
     default:
       return `${condition.kind} ${linkName(condition.item)}`;
   }
@@ -376,13 +283,11 @@ export function termWords(condition: GateTerm): string {
 
 /**
  * A condition in full, uncut: what a gate's popover says. `termShort`
- * and `termWords` cut a long command or party's word for a node's
+ * and `termWords` cut a long party's word for a node's
  * label and a line; this never does.
  */
 export function termFull(condition: GateTerm): string {
   switch (condition.kind) {
-    case "cmd":
-      return `「${condition.command}」が成功したら（every=${formatInterval(condition.everyMs)}）`;
     case "external":
       return `「${condition.what}」`;
     case "time":
@@ -395,12 +300,10 @@ export function termFull(condition: GateTerm): string {
 /** A condition on the board's card, short: 「#123 が閉じたら」. */
 export function termShort(condition: GateTerm): string {
   switch (condition.kind) {
-    case "cmd":
-      return `「${cmdWords(condition.command).slice(0, 24)}」が成功したら`;
     case "time":
       return `${dateTime(condition.at)} になったら`;
     case "external":
-      return `「${cmdWords(condition.what).slice(0, 24)}」`;
+      return `「${whatWords(condition.what).slice(0, 24)}」`;
     default: {
       const number = parseGitHubItemUrl(condition.item)?.number;
       return `#${String(number ?? "")} が変わったら`;
@@ -411,7 +314,7 @@ export function termShort(condition: GateTerm): string {
 /**
  * Where a condition's target can be opened (the person: 「待つものの対象と
  * か url にできるのはして」): an Issue or a pull request (`changed:`), any URL in what
- * an `external:` waits for. None for a command or a time.
+ * an `external:` waits for. None for a time.
  */
 export function termUrls(condition: GateTerm): readonly string[] {
   switch (condition.kind) {

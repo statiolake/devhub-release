@@ -298,7 +298,6 @@ describe("tasks and their gates", () => {
 			"--managed",
 			"--task",
 			"2",
-			"--primary",
 			"--name",
 			"member-1",
 		]);
@@ -527,7 +526,6 @@ describe("tasks and their gates", () => {
 			"B",
 			"--prompt",
 			"B をやる",
-			"--primary",
 		];
 		const replies: string[] = [];
 		for (const mode of ["full", "saving"]) {
@@ -570,11 +568,7 @@ describe("tasks and their gates", () => {
 				coordinator,
 			),
 		).toThrow(/タスクのリンクにはもうラベルがありません/u);
-		await viaSocket(
-			service,
-			["task", "bind", "%1", "Claude 1", "--primary"],
-			coordinator,
-		);
+		await viaSocket(service, ["task", "bind", "%1", "Claude 1"], coordinator);
 		const edited = await viaSocket(
 			service,
 			["task", "edit", "#1", "--estimate", "S"],
@@ -604,7 +598,7 @@ describe("tasks and their gates", () => {
 		expect(shown.message).toContain(
 			"after: gate=1 external 'Bob の返事' (by Bob)",
 		);
-		expect(shown.message).toContain("agents: 主担当 Claude 1 (aaaa1111, ");
+		expect(shown.message).toContain("agents: 担当 Claude 1 (aaaa1111, ");
 		expect(
 			(await viaSocket(service, ["task", "list"], coordinator)).message,
 		).toBe("%1 処理中 「ログイン 500 の修正」");
@@ -869,15 +863,13 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 			).rejects.toThrow(/後片付けは止まっていない/u);
 	});
 
-	it("the leader's task done on a task with stopped agents goes to --agent, else to its primary member; with neither it asks for --agent", async () => {
+	it("the leader's task done on a task with stopped agents goes to --agent, else to its member; with neither it asks for --agent", async () => {
 		const { service, ports } = world();
 		const task = ports.service.tasks.newTask({ title: "移行" });
-		ports.service.tasks.bindTask(
-			task.id,
-			[anAgentId("dddd4444-0000"), anAgentId("eeee5555-0000")],
-			"secondary",
-		);
-		// No primary member: nothing is chosen for the caller, the contact
+		for (const id of ["dddd4444-0000", "eeee5555-0000"])
+			ports.service.tasks.bindTask(task.id, anAgentId(id));
+		ports.taskStore.unbind(task.id, anAgentId("eeee5555-0000"), 0);
+		// No member: nothing is chosen for the caller, the contact
 		// is asked for by name.
 		await expect(
 			viaSocket(
@@ -885,9 +877,9 @@ describe("the leader's housekeeping: task drop, never a close without the workfl
 				["task", "done", String(task.id), "--body", BRIEF],
 				coordinator,
 			),
-		).rejects.toThrow(/--agent を付けてください: .*タスクに主担当はいません/u);
-		// The primary member is the contact when it is not named.
-		ports.service.tasks.choosePrimary(task.id, anAgentId("eeee5555-0000"));
+		).rejects.toThrow(/--agent を付けてください: .*タスクに担当はいません/u);
+		// The member is the contact when it is not named.
+		ports.service.tasks.bindTask(task.id, anAgentId("eeee5555-0000"));
 		const done = await viaSocket(
 			service,
 			["task", "done", String(task.id), "--body", BRIEF],

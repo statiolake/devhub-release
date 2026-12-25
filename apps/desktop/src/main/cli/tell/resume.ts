@@ -6,6 +6,7 @@
  */
 
 import { taskMark } from "../../../model/orchestrationIds.js";
+import { memberInTheWay } from "../../../model/taskAgents.js";
 import { openAgent } from "./agents.js";
 import { leaderStarts } from "../../../model/startRules.js";
 import { joined } from "../../../model/japaneseSpacing.js";
@@ -441,6 +442,13 @@ export function taskAgentToResume(
 	// is torn down below and its conversation started afresh.
 	if (holder !== undefined && !brokenRow(holder))
 		return { kind: "running", agent: holder, task: target };
+	// It goes on as the task's member, so never beside the one at it now.
+	const inTheWay = memberInTheWay(
+		task,
+		(id) => openAgent(ports, id) !== undefined,
+		agent.agentId,
+	);
+	if (inTheWay !== undefined) throw new Refusal(`${inTheWay}。`);
 	// A task waiting in the plan is resumed all the same: its wait is said
 	// with the answer, never a refusal (a
 	// resume refused for a gate left the leader stuck; how gates are used

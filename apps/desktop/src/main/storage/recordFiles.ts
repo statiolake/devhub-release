@@ -24,7 +24,6 @@ export const STATE_FILES = {
 	claudeBackend: "claude-backend.json",
 	claudeAccounts: "claude-accounts.json",
 	apiPeriods: "api-periods.json",
-	apiAsides: "api-asides.json",
 	browserAudit: "browser-audit.jsonl",
 	credentialsAudit: "credentials-audit.jsonl",
 } as const;
@@ -40,7 +39,7 @@ export const STATE_FOLDERS = {
 
 /** In the user data folder itself. */
 export const USER_DATA_FILES = {
-	tokenUsage: "token-usage.json",
+	tokenUsage: "token-usage.db",
 	commandLineHistory: "command-line-history.json",
 	saidNotices: "said-notices.json",
 	webSessions: "web-sessions.json",

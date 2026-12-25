@@ -179,7 +179,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 					: undefined,
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		await sweeps(run, 12);
 		expect(stalls(run)).toEqual([[task.id, "failed send"]]);
 		expect(report(run).reason?.message).toBe("入力欄に書けない");
@@ -310,7 +310,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 					: undefined,
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		await sweeps(run, 12);
 		takes = true;
 		run.service.memberWords.instruct(task.id, "先に README を直して");
@@ -327,7 +327,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 	/** WORKER's question raised in its turn, the turn over. */
 	const asked = (run: Run, by: AgentId) => {
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		const one = run.raiseDraft({
 			origin: by === ORCH ? "leader" : "member",
@@ -382,7 +382,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 			});
 			const task = run.service.tasks.newTask({ title: "移行" });
 			// Pinned once it has its member: no leader turn asks for one.
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			run.service.tasks.setPinned(task.id, pinned);
 			run.status(WORKER, "working");
 			run.raiseDraft({
@@ -405,7 +405,7 @@ describe("放置 is never a resting state (docs/orchestrator.md, 「放置 is sa
 	it("an event the person muted is their word: 待機, nothing told, nothing reported", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(SWEEP_INTERVAL_MS);
 		await tick();
 		// Told once, and muted then: what stands is what can be muted.
@@ -626,7 +626,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 		const { run, ids } = leaderless("A");
 		await sweeps(run, 3);
 		const [raised] = run.service.troubles.all();
-		run.service.tasks.bindTask(ids[0]!, [WORKER], "primary");
+		run.service.tasks.bindTask(ids[0]!, WORKER);
 		run.status(WORKER, "working");
 		await sweeps(run, 3);
 		expect(causes(run)).toEqual([["no_leader", []]]);
@@ -656,7 +656,7 @@ describe("one cause, one report (docs/orchestrator.md, 「One cause, one report�
 
 	it("leaves a task that something else holds alone", async () => {
 		const { run, ids } = leaderless("A", "B");
-		run.service.tasks.bindTask(ids[1]!, [WORKER], "primary");
+		run.service.tasks.bindTask(ids[1]!, WORKER);
 		run.status(WORKER, "working");
 		await sweeps(run, 3);
 		expect(causes(run)).toEqual([["no_leader", [ids[0]]]]);

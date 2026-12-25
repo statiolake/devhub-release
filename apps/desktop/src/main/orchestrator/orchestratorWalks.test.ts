@@ -120,7 +120,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				},
 			});
 			const tasks = [run.service.tasks.newTask({ title: "A" }).id];
-			run.service.tasks.bindTask(tasks[0]!, [WORKER], "primary");
+			run.service.tasks.bindTask(tasks[0]!, WORKER);
 			const live = () => started.filter((id) => ends.has(id));
 			for (let step = 0; step < 200; step++) {
 				const open = tasks.filter(
@@ -298,14 +298,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				close: "idle",
 				presentation: "gui",
 			});
-			run.service.tasks.bindTask(
-				tasks[0]!,
-				[anAgentId(`a0${"0".repeat(31)}`)],
-				"primary",
-			);
+			run.service.tasks.bindTask(tasks[0]!, anAgentId(`a0${"0".repeat(31)}`));
 			// Whatever the seed, the paths it is for are taken once first: a
 			// member's report goes to screening, a task with no member to
-			// start_member, and their forks never finish (failed, held, then
+			// start_member, and their forks never finish (failed twice, held, then
 			// routed or dropped). The walk goes on from there.
 			tasks.push(run.service.tasks.newTask({ title: "B" }).id);
 			run.service.escalations.raise({
@@ -319,7 +315,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			await settle();
 			run.later(0);
 			await settle();
-			for (let look = 0; look < 4; look += 1) {
+			for (let look = 0; look < 8; look += 1) {
 				for (const [id, end] of ends) {
 					ends.delete(id);
 					end(false);
@@ -357,7 +353,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						const one = starts.splice(random(Math.max(1, starts.length)), 1)[0];
 						if (one === undefined) break;
 						const outcome = random(3);
-						if (outcome === 0 && run.store.task(one.task)?.done === undefined) {
+						// A task whose member is open takes no other (`memberInTheWay`).
+						const task = run.store.task(one.task);
+						if (
+							outcome === 0 &&
+							task?.done === undefined &&
+							!run.agents.some((each) => each.id === task?.primary)
+						) {
 							agents += 1;
 							const id = `a${String(agents)}${"0".repeat(31)}`;
 							run.agents.push({
@@ -368,7 +370,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 								close: "idle",
 								presentation: "gui",
 							});
-							run.service.tasks.bindTask(one.task, [anAgentId(id)], "primary");
+							run.service.tasks.bindTask(one.task, anAgentId(id));
 						}
 						one.end(outcome !== 2);
 						break;
@@ -539,7 +541,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			/** Each task's title as last seen open, by number. */
 			const titles = new Map<number, string>();
 			const tasks = [run.service.tasks.newTask({ title: "A" }).id];
-			run.service.tasks.bindTask(tasks[0]!, [WORKER], "primary");
+			run.service.tasks.bindTask(tasks[0]!, WORKER);
 			const member = () =>
 				run.agents.find((one) => one.id === WORKER) as {
 					question?: QuestionAsk;

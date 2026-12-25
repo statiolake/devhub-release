@@ -454,7 +454,7 @@ describe("version 1 to 2: waits become the plan", () => {
             kind: "changed",
             item: "https://github.com/acme/web/issues/9",
           },
-          { kind: "cmd", command: "make ok", everyMs: 600_000 },
+          { kind: "external", what: "make ok" },
           { kind: "task-done", task: taskId(2) },
         ],
         links: [],
@@ -512,7 +512,7 @@ describe("version 1 to 2: waits become the plan", () => {
     expect(file.gates[0]).toMatchObject({
       conditions: [
         { kind: "changed", item: "https://github.com/acme/web/issues/9" },
-        { kind: "cmd", command: "make ok", everyMs: 600_000 },
+        { kind: "external", what: "make ok" },
         { kind: "time", at: 5_000 },
       ],
       // The open task that links the item drives it.

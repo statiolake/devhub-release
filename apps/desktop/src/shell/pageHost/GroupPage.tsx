@@ -20,8 +20,9 @@
  *   (順番待ち), and the person may skip it.
  * - **Held 指名**: 続ける（+N） and 打ち切る, over the composer.
  * - **The input**: the message box. `@` completes a handle; its toolbar
- *   leads with the addressees in their answering order (or everyone in a
- *   random order) or a mention of no member, and the budget of turns by 指名
+ *   leads with the addressees in their answering order (`@全員`: everyone in a
+ *   random order), that nobody is mentioned and so nobody answers, or a
+ *   mention of no member, and the budget of turns by 指名
  *   a round starts with. What is typed and not sent is the group's draft, as
  *   an Agent's composer has one (`useGroupField`).
  */
@@ -45,6 +46,7 @@ import type { PageHostBridge } from "../../ipc/contract";
 import type { GroupAction, GroupWire } from "../../ipc/group";
 import { cameBack, draftOf } from "../../model/draft";
 import {
+  EVERYONE_HANDLE,
   mentionBeingTyped,
   mentionsIn,
   type GroupEntry,
@@ -335,7 +337,7 @@ const Log = memo(function Log({
         group.members.length > 0 ? (
           <Empty
             title="まだ会話はありません"
-            message="下に書き込むと、宛先のメンバーが順に答えます。"
+            message="下に書き込みます。答えるのは @ で呼んだメンバーだけです（@全員 で全員）。"
           />
         ) : (
           <Empty
@@ -377,7 +379,9 @@ function Entry({
               origin={{
                 note: entry.drawn
                   ? `全員へ（回答順: ${entry.to.join(" → ")}）`
-                  : `${entry.to.join("、")} へ`,
+                  : entry.to.length === 0
+                    ? "宛先なし（次の番に届く）"
+                    : `${entry.to.join("、")} へ`,
               }}
             >
               {entry.text}
@@ -612,9 +616,11 @@ function Input({
   const offers =
     typing === undefined
       ? []
-      : group.members.filter((one) => one.handle.startsWith(typing.typed));
+      : [EVERYONE_HANDLE, ...group.members.map((one) => one.handle)].filter(
+          (handle) => handle.startsWith(typing.typed),
+        );
   const highlighted = Math.min(pick, offers.length - 1);
-  const { agentIds, unknown } = mentionsIn(text, members);
+  const { agentIds, everyone, unknown } = mentionsIn(text, members);
   const handleOf = (agentId: string) =>
     group.members.find((one) => one.agentId === agentId)?.handle ?? agentId;
   const complete = (handle: string) => {
@@ -633,7 +639,7 @@ function Input({
     if (key === undefined) return;
     event.preventDefault();
     if (key.kind === "move") setPick(key.to);
-    else complete(offers[highlighted]!.handle);
+    else complete(offers[highlighted]!);
   };
   // The box sets its text whole (what was typed) or from what it holds
   // (dictated words, a drop): the caret is where the field has it.
@@ -655,12 +661,12 @@ function Input({
           <OptionList
             id={listId}
             label="ハンドルの候補"
-            options={offers.map((one) => ({
-              id: one.agentId,
-              name: `@${one.handle}`,
+            options={offers.map((handle) => ({
+              id: handle,
+              name: `@${handle}`,
             }))}
             highlighted={highlighted}
-            onChoose={(index) => complete(offers[index]!.handle)}
+            onChoose={(index) => complete(offers[index]!)}
           />
         </div>
       )}
@@ -671,7 +677,7 @@ function Input({
         label="グループへのメッセージ"
         placeholder={
           writable
-            ? "グループにメッセージ… @ でメンバーを指定"
+            ? "グループにメッセージ… @ で呼んだメンバーが答えます"
             : "メンバーがいません"
         }
         refused={!writable}
@@ -694,9 +700,11 @@ function Input({
                 ? null
                 : unknown.length > 0
                   ? `メンバーではない宛先: ${unknown.map((one) => `@${one}`).join("、")}`
-                  : agentIds.length === 0
+                  : everyone
                     ? "宛先: 全員（ランダムな順）"
-                    : `宛先: ${agentIds.map(handleOf).join(" → ")}`}
+                    : agentIds.length === 0
+                      ? "宛先なし: 誰も答えない（@ で呼ぶ）"
+                      : `宛先: ${agentIds.map(handleOf).join(" → ")}`}
             </span>
             <label className="group-budget">
               議論

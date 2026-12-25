@@ -96,22 +96,10 @@ describe("the lines DevHub writes for whoever runs them", () => {
 
 	it("are refused for what a start asks for and they leave out", async () => {
 		const assign =
-			"issue assign <その Issue の URL> --task T --primary --branch <ブランチ> --worktree-name <フォルダ名> --name <名前> --profile <id> --action issue_assignment";
+			"issue assign <その Issue の URL> --task T --branch <ブランチ> --worktree-name <フォルダ名> --name <名前> --profile <id> --action issue_assignment";
 		expect(await refusals(`${assign} --managed で始める`)).toEqual([]);
 		expect(await refusals(`${assign} で始める`)).toEqual([
 			expect.stringContaining("--managed か --unmanaged を付けてください"),
-		]);
-		expect(
-			await refusals(
-				"agent new --workspace <w> --task T --name <名前> --profile <id> --managed で始める",
-			),
-		).toEqual([expect.stringContaining("--primary か --secondary")]);
-		// Beside the one at work on the Issue, another comes by its pull request.
-		const review = (url: string) =>
-			`issue assign ${url} --task T --secondary --branch <ブランチ> --worktree-name <フォルダ名> --name <名前> --profile <id> --action none --managed で始める`;
-		expect(await refusals(review("<PR の URL>"))).toEqual([]);
-		expect(await refusals(review("<Issue の URL>"))).toEqual([
-			expect.stringContaining("already has an agent"),
 		]);
 		// Either of `a|b` is one to type.
 		expect(

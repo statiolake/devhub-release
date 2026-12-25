@@ -1,13 +1,12 @@
 /**
  * The Agents of a task, on its record: bound to it, succeeded, let go, which
- * is its main one, and what is kept of each to bring it back. Where an Agent
+ * is its member, and what is kept of each to bring it back. Where an Agent
  * of a record stands now, off the open ones, is `taskPresence.ts`.
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
 import { taskMark } from "./orchestrationIds.js";
-import { Refusal } from "./refusal.js";
 import { shortId } from "./idNames.js";
 import { folderKey } from "./location.js";
 import { type MachineId, THIS_MACHINE } from "./machineId.js";
@@ -74,7 +73,7 @@ export interface TaskAgent {
   readonly folderGone?: FolderObstacle;
   /**
    * When it last started or ended a turn of work (not upkeep): what the
-   * leader is shown of each agent when it chooses the primary.
+   * leader is shown of each agent when it chooses the one to go on.
    */
   readonly workedAt?: number;
   /**
@@ -106,9 +105,6 @@ function keptAgents(
     return false;
   });
 }
-
-/** How an agent is bound to a task: its primary member, or a secondary one. */
-export type TaskRole = "primary" | "secondary";
 
 /** `entry`'s `ranAs` once it goes by `agentId`, `ids` among its earlier ones. */
 function ranAs(
@@ -143,25 +139,16 @@ export function earlierRuns(
   return [...new Set(ids)].filter((id) => id !== agentId);
 }
 
-/** Refused: more than one agent bound as a task's primary at once (`Task.primary`). */
-export function onePrimary(agents: readonly unknown[], role: TaskRole): void {
-  if (role === "primary" && agents.length !== 1)
-    throw new Refusal(
-      "task bind --primary に付けるエージェントは 1 体です (タスクの主担当は 1 体)。ほかは --secondary で付けてください。",
-    );
-}
-
 /**
- * An agent bound (or bound again: its entry is brought to the end) as
- * `role`: `primary` makes it the task's primary (`Task.primary`; the one
- * before stays, secondary), `secondary` leaves the primary as it is —
- * none included. Never chosen for the caller (the CLI requires the role).
+ * An agent bound (or bound again: its entry is brought to the end) as the
+ * task's member (`Task.primary`). The one before stays on the record as
+ * what worked on it; that it is not at work any more is the caller's to
+ * see to (`memberInTheWay`).
  */
 export function bindAgent(
   task: Task,
   agent: { readonly agentId: AgentId; readonly name: string },
   now: number,
-  role: TaskRole,
 ): Task {
   openOnly(task);
   const earlier = task.agents.find((one) => one.agentId === agent.agentId);
@@ -177,26 +164,46 @@ export function bindAgent(
     folderGone: _folder,
     ...live
   } = entry;
-  const { primary: was, ...open } = task;
-  const primary = role === "primary" ? agent.agentId : was;
   return {
-    ...open,
+    ...task,
     agents: keptAgents(
       [...task.agents.filter((one) => one.agentId !== agent.agentId), live],
-      primary,
+      agent.agentId,
     ),
-    ...(primary === undefined ? {} : { primary }),
+    primary: agent.agentId,
     updatedAt: now,
   };
+}
+
+/**
+ * Why `agentId` (none: an agent not started yet) cannot be `task`'s member
+ * now: it has one, and that one is open. A task has one Agent; what another
+ * is wanted for is the member's to ask of a child of its own, and another in
+ * its place comes once it is stopped. Undefined: nothing is in the way.
+ */
+export function memberInTheWay(
+  task: Task,
+  open: (agentId: AgentId) => boolean,
+  agentId?: AgentId,
+): string | undefined {
+  const member = task.agents.find((one) => one.agentId === task.primary);
+  if (
+    member === undefined ||
+    member.agentId === agentId ||
+    !open(member.agentId)
+  )
+    return undefined;
+  const id = shortId(member.agentId);
+  return `${taskMark(task.id)} にはもうエージェントがいます (${member.name}、${id})。1 つのタスクのエージェントは 1 体です。続きや追加の作業は agent send ${id} --text "…" で頼み、別の目や手 (レビュー、調査、並行の作業) が要るなら、子エージェント (agent child) に頼むようそのエージェントに伝えてください。別のエージェントに替えるときだけ、先に agent stop ${id} で止めます`;
 }
 
 /**
  * The agent `agentId` going on with the conversation of the task's entry
  * `was` (`agent resume`, a switch of model or profile): the same agent
  * under a new id — the entry takes the new id in its place, its sessions,
- * its history and its role kept (the primary stays the primary), never
- * an entry beside the old one. The same as `bindAgent` (secondary) when
- * `was` is no entry of the task.
+ * its history kept, never
+ * an entry beside the old one — and it is the task's member. The same as
+ * `bindAgent` when `was` is no entry of the task.
  */
 export function succeedAgent(
   task: Task,
@@ -206,7 +213,7 @@ export function succeedAgent(
 ): Task {
   openOnly(task);
   const old = task.agents.find((one) => one.agentId === was);
-  if (old === undefined) return bindAgent(task, agent, now, "secondary");
+  if (old === undefined) return bindAgent(task, agent, now);
   const {
     stoppedAt: _stopped,
     sessionGone: _gone,
@@ -226,32 +233,9 @@ export function succeedAgent(
       ),
       entry,
     ],
-    ...(task.primary === was ? { primary: agent.agentId } : {}),
+    primary: agent.agentId,
     updatedAt: now,
   };
-}
-
-/**
- * `task primary T <agent>`: `agentId`, one of its agents, made its primary
- * (the one before stays, secondary). Refused for one not bound to it,
- * saying which are.
- */
-export function choosePrimary(task: Task, agentId: AgentId, now: number): Task {
-  openOnly(task);
-  if (!task.agents.some((one) => one.agentId === agentId))
-    refuse(
-      `エージェント ${agentId} は ${taskMark(task.id)} に付いていません。タスクのエージェント: ${
-        task.agents.length === 0
-          ? "なし (agent new --task " +
-            String(task.id) +
-            " --primary … で始めてください)"
-          : task.agents
-              .map((one) => `${shortId(one.agentId)} (${one.name})`)
-              .join(", ")
-      }。`,
-    );
-  if (task.primary === agentId) return task;
-  return { ...task, primary: agentId, updatedAt: now };
 }
 
 /**
@@ -314,7 +298,7 @@ export function ranIn(
   );
 }
 
-/** The task's primary member and the others bound to it (`primaryOf`). */
+/** The task's member and the ones before it (`primaryOf`). */
 export interface TaskAgentPick {
   readonly agent: TaskAgent;
   /** The task's other agents among those it chose from, latest first. */

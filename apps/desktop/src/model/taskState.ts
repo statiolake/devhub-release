@@ -8,7 +8,9 @@
  * keeps it waiting (`is_waiting()`). The board, the graph, `task plan` /
  * `--json`, the Sidebar and the CLI all read it; nothing else decides.
  *
- * - 処理中 (`processing`): a member's run;
+ * - 処理中 (`processing`): a member's run, or the background work its ended
+ *   turn left going, until the watch finds nothing new in it
+ *   (`backgroundWatched`);
  * - 直接会話中 (`direct`): the person talks with its member directly
  *   (`TaskAgent.directTalk`), and the loop holds what goes to it;
  * - 確認中 (`checking`): a leader turn about it (screening, the start ask,
@@ -46,6 +48,7 @@
 import { DIRECT_TALK_STATE } from "./directTalk.js";
 import type { FailureShown } from "./failedAct.js";
 import {
+  backgroundWatched,
   beforePerson,
   holdOf,
   inDirectTalk,
@@ -127,6 +130,11 @@ export function taskStateOf(
   if (hold !== undefined) return { kind: "waiting", on: hold };
   if (rereading(moment) && supposing.trying !== true)
     return { kind: "checking" };
+  // What its member left running goes on: it is at work to whoever looks, and
+  // the illegal-waiting watch judges it as it judges a turn. The pass, trying
+  // what is due, still counts that watch's bound.
+  if (backgroundWatched(moment) && supposing.trying !== true)
+    return { kind: "processing" };
   const { on, overdue } = nextOf(moment, supposing);
   if (overdue) return { kind: "neglected", on, overdue };
   return on.kind === "muted" || on.kind === "retry" || on.kind === "closing"

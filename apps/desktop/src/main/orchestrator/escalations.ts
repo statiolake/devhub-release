@@ -24,7 +24,7 @@ import {
 import type { PlanReview } from "./planReview.js";
 import { hasVisual, type VisualRule } from "../../model/escalationVisuals.js";
 import { noVisualRefusal } from "./escalationRefusals.js";
-import { PRIMARY_MEMBER } from "../../model/primaryMember.js";
+import { TASK_MEMBER } from "../../model/taskMember.js";
 import { workflowSteps } from "../../model/configTables/workflows.js";
 import { EscalationError } from "../../model/escalationChecks.js";
 import {
@@ -38,6 +38,7 @@ import {
 	type Escalation,
 	type EscalationCause,
 	type NewEscalation,
+	type ScreenerReturn,
 } from "../../model/escalations.js";
 import {
 	optionsProblem,
@@ -91,6 +92,7 @@ export interface EscalationsPorts {
 		| "release"
 		| "requireEditableDraft"
 		| "requireEscalation"
+		| "returnsAnswered"
 		| "requireTask"
 		| "reraise"
 		| "rows"
@@ -406,8 +408,8 @@ export class Escalations {
 			const primary = this.ports.store.pickAgent(taskId)?.agent;
 			return `--agent を付けてください: この問いを出し、答えを受けるエージェントで、${taskMark(taskId)} の次のどれかです: ${names}。${
 				primary === undefined
-					? "タスクに主担当はいません。"
-					: `${PRIMARY_MEMBER}: ${primary.agentId}。`
+					? "タスクに担当はいません。"
+					: `${TASK_MEMBER}: ${primary.agentId}。`
 			}${CONTACT_RULE}。`;
 		}
 		if (!agents.some((one) => one.agentId === agentId))
@@ -518,15 +520,29 @@ export class Escalations {
 		);
 	}
 
+	/** What a new escalation on `taskId` carries of the screener's returns, its raiser answering that of `id` (`--returned`, `--reply`). */
+	returnsAnswered(
+		id: EscalationId,
+		reply: string,
+		taskId: TaskId,
+	): readonly ScreenerReturn[] {
+		return this.ports.store.returnsAnswered(id, reply, taskId);
+	}
+
 	/**
 	 * `escalation reraise N` (docs/orchestrator.md, "Raising one: a draft"):
 	 * withdrawn escalation `id` raised again as it was — its title, body,
 	 * kind, step, links and contact (never reworded: changed words are a new
 	 * escalation, `RAISE_NEW`) — as the task's draft, like any agent's raise (never refused for another):
 	 * held for screening once shown (`screenedKind`), `done` re-checked as
-	 * `task done` is.
+	 * `task done` is. One the screener sent back takes its raiser's `reply`
+	 * to that (`returnsAnswered`).
 	 */
-	reraiseEscalation(id: EscalationId, raisedBy?: AgentId): Escalation {
+	reraiseEscalation(
+		id: EscalationId,
+		raisedBy?: AgentId,
+		reply?: string,
+	): Escalation {
 		const store = this.ports.store;
 		const old = store.requireEscalation(id);
 		const taskId = old.taskId;
@@ -547,12 +563,17 @@ export class Escalations {
 				);
 			}
 		})();
-		const raised = store.reraise(id, this.ports.now(), {
-			...(raisedBy === undefined ? {} : { raisedBy }),
-			...optionalCause(this.ports.leaderTurns.causeOf(raisedBy)),
-			...(screenedKind(kind) ? { screening: {} } : {}),
-			...(step === undefined ? {} : { step }),
-		});
+		const raised = store.reraise(
+			id,
+			this.ports.now(),
+			{
+				...(raisedBy === undefined ? {} : { raisedBy }),
+				...optionalCause(this.ports.leaderTurns.causeOf(raisedBy)),
+				...(screenedKind(kind) ? { screening: {} } : {}),
+				...(step === undefined ? {} : { step }),
+			},
+			reply,
+		);
 		this.ports.host.log(
 			`[escalation] ${escalationRef(id)} raised again as draft ${escalationRef(raised.id)} (${raised.kind})`,
 		);

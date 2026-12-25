@@ -75,6 +75,11 @@ $ agent send aaaa1111-0000 --text hello
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
+$ agent child --text look
+  window, terminal, terminal, not known, outside, host's terminal: 「agent child を実行できるのはエージェントだけです。何もしていません。エージェントを始めるのは agent new です。」
+  own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's Agent: 動く
+  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
+
 $ agent interrupt aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
@@ -603,11 +608,11 @@ $ task gate new --before 1 --until time:2026-11-10T09:00Z --expect 3d
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (新しいゲートのあとに %1)、動く
 
-$ task gate new --before 1 --until 'cmd:'\''make ok'\'' every=10m' --expect 3d --by agent=dddd4444-0000
+$ task gate new --before 1 --until 'changed:acme/web#9' --expect 3d --by agent=dddd4444-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
-  host's terminal, host's Agent: ホストの外を聞く (DevHub 全体)、動く
+  host's terminal, host's Agent: ホストの外を聞く (新しいゲートのあとに %1)、動く
 
 $ task gate pass g1
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「gate=1 はありません。'devhub --tell task plan' で確かめてください。」
@@ -633,19 +638,13 @@ $ task unlink 1 https://github.com/o/app/pull/2
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, member, helper, leader, fork, screening fork, gate-check fork, host's terminal, host's Agent: 「https://github.com/o/app/pull/2 は %1 の pull request ではありません。何も変えていません。」
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
 
-$ task bind 2 aaaa1111-0000 --primary
+$ task bind 2 aaaa1111-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: ほかのエージェントのことを聞く、動く
   member: ほかのエージェントのことを聞く、リーダーに伝える、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
   host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Target)、ほかのエージェントのことを聞く、動く
 
 $ task unbind 1 dddd4444-0000
-  window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
-  member: リーダーに伝える、動く
-  fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
-  host's terminal, host's Agent: ホストの外を聞く (このマシンのエージェント Member)、動く
-
-$ task primary 1 dddd4444-0000
   window, terminal, terminal, not known, outside, own Agent, own Agent's terminal, helper, leader, fork, screening fork, gate-check fork: 動く
   member: リーダーに伝える、動く
   fork that is over: 「このリーダーの番は終わっています (DevHub が再起動したか閉じました)。扱っていたことは、いまの状態で新しい番に届きます。ここではもう何もせず、番を終えてください。」
@@ -947,7 +946,7 @@ $ agent-access dddd4444-0000 --settings
 $ focus dddd4444-0000
   だれでも: 動く
 
-$ task bind 2 dddd4444-0000 --primary
+$ task bind 2 dddd4444-0000
   leader: ほかのエージェントのことを聞く、動く
   member: ほかのエージェントのことを聞く、リーダーに伝える、動く
 
@@ -990,6 +989,7 @@ $ agent resume dddd4444-0000
 
 workspace manage w1
 agent new --workspace w1 --profile claude --unmanaged
+agent child --text look
 agent ask aaaa1111-0000 --text which
 agent answer aaaa1111-0000 req-1 --option 1
 agent resume s1

@@ -2,134 +2,172 @@ import { shortId } from "../../model/idNames.js";
 import { agentCondition, agentMarks } from "../../model/condition.js";
 import type { Agent } from "../../model/agent.js";
 import type { AgentId } from "../../model/ids.js";
-import type { Ledger } from "./ledger.js";
+import { reasonOf } from "../../model/failure.js";
+import type { RunningWork } from "../../model/runningWork.js";
 import { NetworkWatch } from "./networkWatch.js";
+import type { DirectTalk } from "./directTalk.js";
 import type { LeaderMemory } from "./leaderMemoryKeeper.js";
 import { raisedByDevhubWords, type Troubles } from "./troubles.js";
 import {
 	BACKGROUND_WAIT_MS,
-	BackgroundWaitWatch,
-	nudgeMessage,
-	type WaitTold,
+	SessionWork,
+	stoppedMessage,
+	workWords,
 } from "./backgroundWait.js";
 import { agentOf, type KindReadings } from "./conditions.js";
 import { ForkPool } from "./forks.js";
 import type { OrchestratorServicePorts } from "./orchestratorService.js";
 
+/** How often a leader's session at work is read. */
+const LOOK_MS = BACKGROUND_WAIT_MS / 2;
+
 export interface LeaderWaitsPorts {
 	/** What the service was handed. */
-	readonly host: Pick<OrchestratorServicePorts, "log">;
+	readonly host: Pick<
+		OrchestratorServicePorts,
+		"log" | "runningWork" | "stopWork"
+	>;
+	readonly now: () => number;
 	readonly network: NetworkWatch;
 	/** The orchestrator's agent, while it is on the roster. */
 	readonly leader: () => string | undefined;
 	readonly forks: ForkPool;
-	readonly ledger: () => Ledger;
+	readonly directTalk: () => DirectTalk;
 	readonly memory: LeaderMemory;
 	readonly troubles: () => Troubles;
 }
 
+/** One leader's session watched. */
+interface Look {
+	readonly work: SessionWork;
+	/** When it was last read. */
+	at: number;
+	reading: boolean;
+}
+
 /**
- * The orchestrator's side waiting on its own background work
- * (`backgroundWait.ts`): told once, then reported, and a leader turn that is
- * over closed.
+ * The orchestrator's side running something long (`backgroundWait.ts`):
+ * stopped and told why, then reported if it runs on.
  */
 export class LeaderWaits {
 	constructor(private readonly ports: LeaderWaitsPorts) {}
 
-	/** A leader's session waiting on its background work (`Conditions`): raised once it was told not to (`watchBackground`). */
+	/** The leaders' sessions that run something now. */
+	readonly #looks = new Map<AgentId, Look>();
+
+	/** A leader's session running on what DevHub stopped (`Conditions`): raised by the look that found it. */
 	readonly kinds: KindReadings<"leader_wait"> = {
 		leader_wait: {
 			sessions: true,
-			reads: (condition, agents) =>
-				agentOf(condition, agents)?.workStatus === "background",
+			reads: (condition, agents) => {
+				const agent = agentOf(condition, agents);
+				return (
+					agent !== undefined && this.#looks.get(agent.id)?.work.stands === true
+				);
+			},
 		},
 	};
 
-	readonly #backgroundWait = new BackgroundWaitWatch();
-
 	/**
-	 * The orchestrator's side (the router or reviewer, and every running
-	 * leader turn) waiting on its own background work (`backgroundWait.ts`),
-	 * by the one rule there is for a wait (`Ledger.waitFound`): never
-	 * stopped, told once, then a 困りごと; with it a leader turn,
-	 * whose turn is over already, is closed as a turn that ended (its slot
-	 * freed). Each step logged: never a silent wait.
+	 * The router or reviewer, and every running leader turn, read while it
+	 * runs something: `working`, or its turn over with background work listed
+	 * (`background`). One at its prompt, waiting on the person, or in direct
+	 * talk with them, is left alone.
 	 */
-	watchBackground(agents: readonly Agent[], now: number): void {
+	watch(agents: readonly Agent[], now: number): void {
 		if (this.ports.network.away) return;
 		const ids = new Set([
 			...(this.ports.leader() === undefined ? [] : [this.ports.leader()]),
 			...this.ports.forks.leaderTurnIds(),
 		]);
-		const sessions = agents
-			.filter((agent) => ids.has(agent.id))
-			.map((agent) => ({ id: agent.id, status: agent.workStatus }));
-		const { ledger } = this.ports;
-		const told = (id: AgentId): WaitTold | undefined => {
-			const row = ledger().waitTold(id);
-			return row === undefined
-				? undefined
-				: {
-						since: row.at,
-						toldAt: row.rungs?.[0]?.at ?? row.at,
-						reported: (row.count ?? 1) > 1,
-					};
-		};
-		for (const action of this.#backgroundWait.observe(sessions, now, told)) {
-			const { id } = action;
-			if (action.kind === "over") {
-				ledger().waitOver(id);
-				continue;
-			}
-			const seconds = Math.round((now - action.since) / 1000);
-			ledger().waitFound(
-				id,
-				{
-					to: "leader",
-					marks: "background",
-					text: "BACKGROUND",
-					since: action.since,
-				},
-				{
-					tell: () => {
-						this.ports.host.log(
-							`[devhub] agent=${shortId(id)} has waited ${String(seconds)}s on its background work: told not to wait (its work left running)`,
-						);
-						this.ports.memory.deliver(
-							id,
-							nudgeMessage(Math.round(BACKGROUND_WAIT_MS / 1000)),
-						);
-					},
-					report: () => {
-						this.#report(id, seconds);
-					},
-				},
+		const running = agents.filter(
+			({ id, workStatus }) =>
+				ids.has(id) &&
+				(workStatus === "working" || workStatus === "background") &&
+				!this.ports.directTalk().isDirectTalk(id, agents),
+		);
+		const seen = new Set(running.map((one) => one.id));
+		for (const id of [...this.#looks.keys()])
+			if (!seen.has(id)) this.#looks.delete(id);
+		for (const { id } of running) {
+			const look = this.#looks.get(id) ?? {
+				work: new SessionWork(),
+				at: -Infinity,
+				reading: false,
+			};
+			this.#looks.set(id, look);
+			if (look.reading || now < look.at + LOOK_MS) continue;
+			look.at = now;
+			look.reading = true;
+			void this.#look(id, look).finally(() => {
+				look.reading = false;
+			});
+		}
+	}
+
+	async #look(id: AgentId, look: Look): Promise<void> {
+		const short = shortId(id);
+		let works: readonly RunningWork[];
+		try {
+			works = await this.ports.host.runningWork(id);
+		} catch (error) {
+			// Read again at the next look; a session that cannot be read is
+			// said where its conversation stands broken.
+			this.ports.host.log(
+				`[devhub] agent=${short}: what this leader runs could not be read: ${reasonOf(error).message}`,
+			);
+			return;
+		}
+		// Its turn over, or its session gone, meanwhile.
+		if (this.#looks.get(id) !== look) return;
+		const { stop, report } = look.work.observe(works, this.ports.now());
+		if (stop.length > 0) {
+			// Told first: a leader turn whose words are on their way is not over
+			// (`ForkPool`), so stopping it does not close it before it reads them.
+			void this.ports.memory.deliver(id, stoppedMessage(stop));
+			this.ports.host.log(
+				`[devhub] agent=${short}, a leader, ran ${stop.map((one) => `${one.where} "${one.title}"`).join(", ")} for ${String(BACKGROUND_WAIT_MS / 1000)}s: stopped, and told why`,
+			);
+			await Promise.all(stop.map((work) => this.#stop(id, work)));
+		}
+		if (report.length > 0) this.#report(id, report);
+	}
+
+	async #stop(id: AgentId, work: RunningWork): Promise<void> {
+		try {
+			await this.ports.host.stopWork(id, work);
+		} catch (error) {
+			// Running on, it is the 困りごと of the look one interval from now.
+			this.ports.host.log(
+				`[devhub] agent=${shortId(id)}: ${work.where} "${work.title}" could not be stopped: ${reasonOf(error).message}`,
 			);
 		}
 	}
 
-	/** The 困りごと on session `id`, told not to wait and waiting still; a leader turn is closed with it. */
-	#report(id: AgentId, seconds: number): void {
+	/** The 困りごと on session `id`, whose stopped work runs on; a leader turn already over is closed with it. */
+	#report(id: AgentId, works: readonly RunningWork[]): void {
 		const short = shortId(id);
 		const raised = this.ports.troubles().raiseByDevhub({
 			taskId: 0,
 			blocking: false,
 			origin: "devhub",
 			condition: agentCondition("leader_wait", id, agentMarks(id)),
-			title: "リーダーがバックグラウンドの作業を待っている",
+			title: "リーダーの長い処理を停止できない",
 			markdown: [
-				`リーダーのセッション ${short} は、待たずに番を終えるよう伝えたあとも、バックグラウンドの作業を ${String(seconds)} 秒待っています。DevHub は作業を止めていません。`,
-				"待つ必要があるなら、その理由をこの困りごとに書き足してください (trouble edit)。DevHub の判定が誤りなら、そのまま閉じてください。",
+				`リーダーのセッション ${short} の${works.map(workWords).join("、")}が、DevHub が停止を求めたあとも動いています。`,
+				"動いているあいだ、このリーダーはほかのイベントを処理できません。リーダーの画面で処理を止めるか、リーダーを再起動してください。",
 			].join("\n\n"),
 		});
-		const closed = this.ports.forks.endStalled(id);
+		const closed =
+			works.every((one) => one.where === "background") &&
+			this.ports.forks.endStalled(id);
 		this.ports.host.log(
-			`[devhub] agent=${short} still waits on its background work ${String(seconds)}s in, after DevHub told it not to: ${raisedByDevhubWords(raised)}; ${closed ? "its fork's turn is over: closed, its slot freed" : "left as it is"}`,
+			`[devhub] agent=${short} runs on what DevHub stopped: ${raisedByDevhubWords(raised)}; ${closed ? "its fork's turn is over: closed, its slot freed" : "left as it is"}`,
 		);
 	}
 
-	/** When the next step on a waiting session comes due (`DuePart`). */
+	/** When the next look at each session comes due (`DuePart`). */
 	moments(): readonly number[] {
-		return this.#backgroundWait.moments();
+		return [...this.#looks.values()].map((one) => one.at + LOOK_MS);
 	}
 }

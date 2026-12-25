@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
+	stream,
 	askingForBash,
 	assistantLine,
 	configure,
@@ -206,6 +207,75 @@ describe("context usage", () => {
 			contextTokens: 21_100,
 			contextWindow: 200_000,
 		});
+	});
+});
+
+describe("the requests heard", () => {
+	const usage = {
+		input_tokens: 10,
+		cache_creation_input_tokens: 1000,
+		cache_read_input_tokens: 20_000,
+		output_tokens: 3,
+	};
+	const answered = (id: string, parent: string | null, more: object = {}) =>
+		json({
+			type: "assistant",
+			message: {
+				id,
+				role: "assistant",
+				model: "claude-example-1",
+				content: [{ type: "text", text: "ok" }],
+				usage,
+			},
+			parent_tool_use_id: parent,
+			session_id: SESSION,
+			...more,
+		});
+	const used = {
+		key: "m1",
+		at: 7,
+		model: "claude-example-1",
+		session: SESSION,
+		counts: {
+			input: 10,
+			output: 3,
+			cacheRead: 20_000,
+			cacheWrite5m: 1000,
+			cacheWrite1h: 0,
+		},
+	};
+
+	it("are said as each is answered, and again with all of its output once it is written", () => {
+		const adapter = inTurn();
+		adapter.received(
+			stream({ type: "message_start", message: { id: "m1" } }),
+			6,
+		);
+		expect(adapter.received(answered("m1", null), 7).used).toEqual([used]);
+		// A subagent's between the two is its own.
+		expect(
+			adapter.received(answered("m2", "toolu_1"), 8).used?.[0],
+		).toMatchObject({ key: "m2", subagent: "toolu_1" });
+		expect(
+			adapter.received(
+				stream({
+					type: "message_delta",
+					delta: { stop_reason: "end_turn" },
+					usage: { output_tokens: 250 },
+				}),
+				9,
+			).used,
+		).toEqual([{ ...used, counts: { ...used.counts, output: 250 } }]);
+	});
+
+	it("are at the CLI's own time for them, and none is said of a line read back with no time", () => {
+		const adapter = inTurn();
+		expect(adapter.received(answered("m1", null)).used).toBeUndefined();
+		expect(
+			adapter.received(
+				answered("m2", null, { timestamp: "2026-11-13T09:00:00.000Z" }),
+			).used?.[0]?.at,
+		).toBe(Date.parse("2026-11-13T09:00:00.000Z"));
 	});
 });
 

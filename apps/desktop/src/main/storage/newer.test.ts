@@ -34,12 +34,10 @@ import { ExtensionLock } from "../extensions/lock.js";
 import { ExtensionStorage } from "../extensions/storage.js";
 import { groupsOnDisk } from "../group/groupStore.js";
 import { TASKS_FILE_VERSION } from "../../model/tasksStorage/current/file.js";
-import { TOKEN_INDEX_VERSION } from "../../model/tokenIndex.js";
 import { TASKS_FILE, TaskStore } from "../orchestrator/taskStore.js";
 import { paneOwnersFile } from "../pane/owners.js";
 import { LoginBook } from "../secrets/logins.js";
 import { SecretUsed } from "../secrets/secretUsed.js";
-import { startTokenUsage } from "../tokenUsage/tokenUsageWiring.js";
 import { WebSessions } from "../web/webSessions.js";
 import type { FileSaid } from "./fileSaid.js";
 import { readFolderTrust, writeFolderTrust } from "./folderTrustFile.js";
@@ -95,11 +93,9 @@ async function refusal(ask: () => unknown): Promise<FileSaid> {
 }
 
 const TASKS = "2026-12-22/orchestrator-tasks-troubles.json";
-const TOKENS = "2026-12-22/token-usage-whole.json";
 /** The next version, for a file that was written in an earlier one than today's. */
 const NEXT: Readonly<Record<string, number>> = {
 	[TASKS]: TASKS_FILE_VERSION + 1,
-	[TOKENS]: TOKEN_INDEX_VERSION + 1,
 };
 
 const STORES: readonly (readonly [written: string, at: string, Use])[] = [
@@ -216,29 +212,6 @@ const STORES: readonly (readonly [written: string, at: string, Use])[] = [
 			const sessions = new WebSessions(path);
 			sessions.redeem(sessions.mintCode().code);
 			return sessions.problem;
-		},
-	],
-	[
-		TOKENS,
-		"token-usage.json",
-		async (_path, directory) => {
-			const said: FileSaid[] = [];
-			const usage = startTokenUsage({
-				userDataPath: directory,
-				profiles: () => [],
-				machines: () => [],
-				agents: () => [],
-				sessionOf: () => Promise.resolve(undefined),
-				context: () => ({}) as never,
-				fileSaid: (one) => said.push(one),
-			});
-			usage.apiBilledCost(0, 1, {
-				billed: () => false,
-				asides: () => [],
-			});
-			await usage.spendRead();
-			await usage.save();
-			return said[0];
 		},
 	],
 	[

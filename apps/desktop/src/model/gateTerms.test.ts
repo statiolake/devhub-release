@@ -2,9 +2,6 @@ import { taskId } from "./orchestrationIds.js";
 import { describe, expect, it } from "vitest";
 import {
   changeWords,
-  CMD_DEFAULT_EVERY_MS,
-  commandRunWords,
-  commandSaid,
   termShort,
   termUrls,
   termWords,
@@ -43,7 +40,7 @@ describe("a gate's conditions (task gate new --until)", () => {
   it("refuses the checks, listing the kinds a gate takes", () => {
     for (const text of ["checks-passed:acme/web#7", "checks-failed:acme/web#7"])
       expect(() => condition(text)).toThrow(
-        /はなくなりました。PR のチェック.*ゲートに使えるのは cmd:、time:、external:、changed: です。/u,
+        /はなくなりました。PR のチェック.*ゲートに使えるのは time:、external:、changed: です。/u,
       );
   });
 
@@ -105,17 +102,7 @@ describe("a gate's conditions (task gate new --until)", () => {
     expect(conditionFrom(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
   });
 
-  it("reads a command with its interval, a time, and a party's word", () => {
-    expect(condition("cmd:'curl -fsS https://x/health' every=15m")).toEqual({
-      kind: "cmd",
-      command: "curl -fsS https://x/health",
-      everyMs: 15 * 60_000,
-    });
-    expect(condition("cmd:test -f /tmp/done")).toEqual({
-      kind: "cmd",
-      command: "test -f /tmp/done",
-      everyMs: CMD_DEFAULT_EVERY_MS,
-    });
+  it("reads a time and a party's word", () => {
     expect(read("time:2026-11-20T09:00")).toEqual({
       kind: "time",
       at: Date.parse("2026-11-20T09:00"),
@@ -137,7 +124,7 @@ describe("a gate's conditions (task gate new --until)", () => {
       throw new Error(`${text} was taken`);
     };
     expect(refused("deploy-done:x")).toMatch(
-      /はゲートの条件ではありません。cmd:、time:、external:、changed: のどれか/u,
+      /はゲートの条件ではありません。time:、external:、changed: のどれか/u,
     );
     // Another task is an edge, not a condition.
     expect(refused("task-done:7")).toMatch(/計画の辺です: task after/u);
@@ -146,11 +133,9 @@ describe("a gate's conditions (task gate new --until)", () => {
     expect(refused("changed:web#1")).toMatch(
       /は Issue でも PR でもありません/u,
     );
-    expect(refused("cmd:true every=30s")).toMatch(/1m 以上にしてください/u);
-    expect(refused("cmd:true every=soon")).toMatch(
-      /は時間の長さではありません/u,
+    expect(refused("cmd:'gh pr checks 9' every=10m")).toMatch(
+      /cmd: はなくなりました。.*task after.*ゲートに使えるのは/u,
     );
-    expect(refused("cmd:''")).toMatch(/にはコマンドを付けてください/u);
   });
 
   it("says each the way a line and the card do", () => {
@@ -160,9 +145,6 @@ describe("a gate's conditions (task gate new --until)", () => {
     };
     expect(termWords(stored)).toBe("changed acme/web#123");
     expect(termShort(stored)).toBe("#123 が変わったら");
-    expect(termWords(condition("cmd:'make check' every=2h"))).toBe(
-      "cmd 'make check' every=2h",
-    );
   });
 
   it("refuses lane-left: (gone), and leaves a stored one out", () => {
@@ -180,7 +162,6 @@ describe("a gate's conditions (task gate new --until)", () => {
   it("is read back from the file, and what does not read is left out", () => {
     const kept = [
       condition("changed:acme/web#123"),
-      condition("cmd:'make check' every=5m"),
       condition("time:2026-11-20T09:00"),
       condition("external:'Bob'"),
     ];
@@ -188,7 +169,7 @@ describe("a gate's conditions (task gate new --until)", () => {
       expect(conditionFrom(JSON.parse(JSON.stringify(one)))).toEqual(one);
     expect(conditionFrom({ kind: "nope" })).toBeUndefined();
     expect(
-      conditionFrom({ kind: "cmd", command: "x", everyMs: 1 }),
+      conditionFrom({ kind: "cmd", command: "x", everyMs: 60_000 }),
     ).toBeUndefined();
     expect(conditionFrom({ kind: "task-done", task: 7 })).toBeUndefined();
   });
@@ -227,7 +208,7 @@ describe("a gate's conditions (task gate new --until)", () => {
     expect(satisfierFrom({ kind: "party", name: "" })).toBeUndefined();
   });
 
-  it("says where each target opens, and nothing for a command or a time", () => {
+  it("says where each target opens, and nothing for a time", () => {
     expect(termUrls(condition("changed:acme/web#9"))).toEqual([
       "https://github.com/acme/web/issues/9",
     ]);
@@ -236,46 +217,6 @@ describe("a gate's conditions (task gate new --until)", () => {
         condition("external:'Bob の返事 https://slack.com/archives/C1/p2'"),
       ),
     ).toEqual(["https://slack.com/archives/C1/p2"]);
-    expect(termUrls(condition("cmd:'make check'"))).toEqual([]);
     expect(termUrls(condition("time:2026-11-20T09:00"))).toEqual([]);
-  });
-});
-
-describe("why a cmd: condition's run did not meet its gate", () => {
-  it("tells a command not found from another exit, a run past its time and one that never ran", () => {
-    expect(
-      commandRunWords({ kind: "exited", code: 0, stderr: "" }),
-    ).toBeUndefined();
-    expect(
-      commandRunWords({
-        kind: "exited",
-        code: 127,
-        stderr: "sh: 1: gh: not found",
-      }),
-    ).toBe("コマンドが見つからない（終了コード 127）「sh: 1: gh: not found」");
-    expect(commandRunWords({ kind: "exited", code: 126, stderr: "" })).toBe(
-      "コマンドを実行できない（終了コード 126）",
-    );
-    expect(commandRunWords({ kind: "exited", code: 1, stderr: "" })).toBe(
-      "終了コード 1",
-    );
-    expect(commandRunWords({ kind: "timed_out" })).toBe(
-      "60 秒で終わらず止めた",
-    );
-    expect(
-      commandRunWords({
-        kind: "not_run",
-        reason: "シグナル SIGKILL で止まった",
-      }),
-    ).toBe("実行できなかった（シグナル SIGKILL で止まった）");
-  });
-
-  it("keeps the line of a command's stderr that says why, cut short", () => {
-    expect(commandSaid("first\n  last line  \n\n")).toBe("last line");
-    expect(commandSaid("error: no such check\nhint: try --all\n")).toBe(
-      "error: no such check",
-    );
-    expect(commandSaid("")).toBe("");
-    expect(commandSaid("x".repeat(300))).toHaveLength(200);
   });
 });

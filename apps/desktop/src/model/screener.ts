@@ -1,6 +1,6 @@
 /**
  * The screener (`docs/orchestrator.md`, "Screening: the screener, then the
- * leader"): a session of its own with no history that reads an agent's
+ * leader"): a session of its own, new each time, that reads an agent's
  * escalation on its way up one level (a member's before the leader, the
  * leader's own before the master), on `[orchestrator.purposes] screener`'s
  * profile (unset: `quick_text`'s) as that profile is — a bare one as its
@@ -46,6 +46,7 @@ export type ScreenedText = Pick<
   | "recommendation"
   | "suppress"
   | "origin"
+  | "returns"
 >;
 
 /**
@@ -54,7 +55,10 @@ export type ScreenedText = Pick<
  * in every case, so neither criterion 4 nor what exists already is guessed
  * at) and what DevHub's pre-checks found
  * (`concerns`, `model/escalationBrief.ts`): put to it to weigh with the
- * rest, never a verdict of their own.
+ * rest, never a verdict of their own. How it was sent back before and what
+ * its raiser said to that (`Escalation.returns`) is shown with it, for the
+ * screener to think again; the earlier words are not, so the text is judged
+ * by itself.
  */
 export function screenerPrompt(
   escalation: ScreenedText,
@@ -68,6 +72,8 @@ export function screenerPrompt(
       ? `イベント ${escalation.suppress.event}${escalation.suppress.subject === "" ? "" : ` (${escalation.suppress.subject})`} の通知を止める許し`
       : "問い";
   const options = escalation.question.options ?? [];
+  const returns = escalation.returns ?? [];
+  const raiser = escalation.origin === "leader" ? "リーダー" : "メンバー";
   return [
     escalation.origin === "leader"
       ? "あなたはスクリーナー。チームのリーダーが上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。ツールは使わない。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。リーダーが上げたものなので、return と leader はどちらもリーダーに返る (leader は、マスターではなくリーダーが自分で決められるという意味)。"
@@ -100,6 +106,17 @@ export function screenerPrompt(
     "",
     ...facts,
     ...(concerns.length === 0 ? [] : ["", concernsBlock(concerns)]),
+    ...(returns.length === 0
+      ? []
+      : [
+          "",
+          `これは差し戻したものの上げ直し。これまでの差し戻しの理由と、${raiser}の返事 (古い順。前の文面は見せない):`,
+          ...returns.flatMap(({ reason, reply }) => [
+            `- スクリーナー: ${reason}`,
+            `- ${raiser}: ${reply}`,
+          ]),
+          `返事を読んで、前の判定から考え直す。返事が理由を解くなら (例: 自分で決められるはずだと差し戻したが、必ずマスターに確認するよう指示されていた)、差し戻しを撤回して master か leader を選ぶ。文面が前と同じでも、それを理由に差し戻さない。もう一度 return にするのは、返事を読んでも理由が残るときだけで、返事のどこがなぜ足りないかを理由に書く。前の差し戻しと逆の直しや、新しい注文を付けない。マスターは返事を読まない: 自己完結しているかは下の文面だけで見て、判断に要ることが返事にしかなければ、それを本文に書くよう求める。`,
+        ]),
     "",
     `答え方: 1 行目に判定の語だけ (${SCREENER_VERDICTS.join(" / ")})。2 行目に理由を日本語で 1 文。3 行目に「${SUMMARY_LABEL}」とだけ書き、4 行目から 3 行以内でこのエスカレーションの要約を日本語で: マスターに何を決めてほしいか、その拠り所 (効いている事実)、選択肢。要約は判定によらず必ず書く。ほかには何も書かない。`,
     "",

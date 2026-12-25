@@ -25,6 +25,8 @@ function store() {
 	const spend = new ApiSpend({
 		limit: () => 100,
 		spend: () => ({ cost: 4.1, countedCost: 4.1, unpricedModels: [] }),
+		refresh: async () => undefined,
+		moved: () => undefined,
 		read: async () => undefined,
 		now: () => state.now,
 	});

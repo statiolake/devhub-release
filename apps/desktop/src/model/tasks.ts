@@ -113,18 +113,17 @@ export interface Task {
    * Development connection: `#syncPulls`); taken off by `task unlink`.
    */
   readonly pulls: readonly string[];
-  /** Oldest first: every agent bound to it, the primary among them. */
+  /** Oldest first: its member and the ones that were it before. */
   readonly agents: readonly TaskAgent[];
   /**
-   * Its primary member (主担当, `docs/orchestrator.md`, "The task's
+   * Its member (担当, `docs/orchestrator.md`, "The task's
    * member"): the `agentId` of one of `agents`, the one fact for "this
    * task's member". Its card and GitHub events, the master's words, the
    * leader's `agent send %T` and an extension's message to the task's agent
-   * go to it; the others are secondary (副担当: a parallel verifier, say).
-   * Set by the bind that names it (`--primary`) or `task primary`; it
-   * follows its conversation (a resume takes the entry's place,
-   * `succeedAgent`). Absent: none — the leader is told to choose or start
-   * one (`start_member`), and what is for the member waits.
+   * go to it. Set by the bind (`bindAgent`) and by the resume of one of
+   * `agents` (`succeedAgent`: it takes the entry's place). Absent: none —
+   * the leader is told to start one or have an earlier one go on
+   * (`start_member`), and what is for the member waits.
    */
   readonly primary?: AgentId;
   /** Made from the person's request (the board's +): their words. */
@@ -311,6 +310,11 @@ export interface AnswerDelivery {
   readonly others?: readonly OtherEscalation[];
   /** Too many to list: the related ones follow in a message of their own. */
   readonly othersFollow?: true;
+  /**
+   * Whether a leader is to read it is being judged (`AnswerSifting`): no
+   * leader turn takes it until that is said.
+   */
+  readonly sifting?: true;
 }
 
 /** How a task ends: closed, or dropped. */

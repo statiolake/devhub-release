@@ -3,7 +3,6 @@
 import { agentIdWritten } from "../../ids.js";
 import { gateId, isNumbered, taskId } from "../../orchestrationIds.js";
 import {
-  CMD_MIN_EVERY_MS,
   type GateTerm,
   type ItemChange,
   type Satisfier,
@@ -81,16 +80,6 @@ export function conditionFrom(value: unknown): GateTerm | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const record = value as Record<string, unknown>;
   const kind = record["kind"];
-  if (kind === "cmd") {
-    const command = record["command"];
-    const everyMs = record["everyMs"];
-    return typeof command === "string" &&
-      command.trim() !== "" &&
-      typeof everyMs === "number" &&
-      everyMs >= CMD_MIN_EVERY_MS
-      ? { kind, command, everyMs }
-      : undefined;
-  }
   if (kind === "time") {
     const at = record["at"];
     return typeof at === "number" && Number.isFinite(at)

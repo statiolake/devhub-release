@@ -21,7 +21,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("a separate trouble's task waits on the master: 回答待ち on the board, its header and the Sidebar's count, as a blocking one's task is; moved, the task it left is not", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		/** The state the board says of task `id`. */
 		const state = (id: number) =>
 			run.service.board.wire().tasks.find((each) => each.id === id)?.state.kind;
@@ -103,7 +103,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				...(issueUrl === undefined ? {} : { issue: issueUrl }),
 			});
 			of = task.id;
-			run.service.tasks.bindTask(task.id, [WORKER], "primary");
+			run.service.tasks.bindTask(task.id, WORKER);
 			const trouble = run.service.troubles.fileTrouble({
 				taskId: task.id,
 				blocking: true,
@@ -128,7 +128,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("a rule's report closed with its cause lets go what it held in the same pass: a done draft is on the board", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const open = () =>
 			run.service.troubles
 				.all()
@@ -158,7 +158,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			finishTaskWork: async () => ["エージェントを止めた"],
 		});
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const report = (title: string, blocking: boolean) =>
 			run.service.troubles.fileTrouble({
 				taskId: task.id,
@@ -203,7 +203,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 describe("an agent's 困りごと: the leader checks it before the master is alerted", () => {
 	const raised = (run: ReturnType<typeof world>) => {
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const report = run.service.troubles.fileTrouble({
 			taskId: task.id,
 			blocking: false,
@@ -267,7 +267,7 @@ describe("an agent's 困りごと: the leader checks it before the master is ale
 	it("one DevHub raised is refused while its cause holds, saying what stands and how it ends; taken off once that is over", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "止まる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		await tick();
@@ -347,7 +347,7 @@ describe("a report DevHub raised by itself is read by quick_text before the pers
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "黙る" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			silentSince?: number;
 			sending?: boolean;

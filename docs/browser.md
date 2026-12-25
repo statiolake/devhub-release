@@ -1882,7 +1882,8 @@ everything an Agent at work on a page changes reads it:
 
 - the page is **held in front** (`main/browser/agentHold.ts`): unthrottled,
   drawn while its tab is kept (parked, rule c of **A tab is a view**);
-- the toolbar takes the accent and names the Agent (「<Agent> が操作中」),
+- the toolbar takes the accent and says 「操作中」 (which Agent, and its last act,
+  in the tooltip: a name is as long as its task's title),
   the strip's tab and every pane showing the page wear the Agent's colour;
 - what in the toolbar acts on the page (back, forward, reload or stop, the
   address, a comment) is disabled until the person takes
@@ -1936,6 +1937,10 @@ in between that took the page away left the Agent failing half-way.
   the Agent's verbs ("the person has the browser", `wait-for --handed-back`
   waits) and the CDP endpoint **holds** its commands — Playwright reads a hold
   as a slow step, not a failure — and runs them in order after.
+- **A word with the hand-back**: 「ひとこと添えて返す…」, beside 返す and on an
+  ask's notice, opens a field under the toolbar. What is written there is told
+  to the Agent with the next verb of its that is answered: the `ask` or the
+  `wait-for --handed-back` that waited, or whatever it does next.
 - **An Agent asks** with `browser ask --text "Enter the code from your
 authenticator"`: the browser is the person's at once, the tab in front
   comes to its pane with the question as the page's notice (DevHub's

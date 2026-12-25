@@ -289,7 +289,7 @@ export class BrowserDriver {
 		command: BrowserCommand,
 		caller: DriverCaller,
 	): Promise<DriverAnswer> {
-		return act(
+		const answer = await act(
 			this.browser,
 			{
 				agentId: caller.agentId,
@@ -339,6 +339,14 @@ export class BrowserDriver {
 					: { ...answer, message: `${answer.message}\n\n${opened}` };
 			},
 		);
+		const words = this.browser.control.takeWords();
+		return words === undefined
+			? answer
+			: {
+					...answer,
+					message: `${answer.message}\n\n### マスターがブラウザを返したときの言葉\n${words}`,
+					data: { ...answer.data, handBackWords: words },
+				};
 	}
 
 	/**

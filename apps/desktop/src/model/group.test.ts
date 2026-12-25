@@ -198,6 +198,7 @@ describe("a group chat's rounds", () => {
     expect(mentionBeingTyped("a@c", 3)).toBeUndefined();
     expect(mentionsIn("@c @a, then @b and @c again", members)).toEqual({
       agentIds: ["C", "A", "B"],
+      everyone: false,
       unknown: [],
     });
     const g = new Drive(["c", "a", "b"]);
@@ -207,6 +208,56 @@ describe("a group chat's rounds", () => {
     g.answer("b1");
     g.answer("c2");
     expect(g.order()).toEqual(["c", "a", "b", "c"]);
+  });
+
+  it("reads a mention up to the punctuation after the handle, and @全員 as everyone, which no handle is", () => {
+    const members = [
+      { agentId: "A", handle: "a", kind: "claude", cursor: 1 },
+      { agentId: "V", handle: "api-(v2)", kind: "claude", cursor: 1 },
+    ];
+    expect(mentionsIn("@a、どう思う？ @api-(v2) も", members)).toEqual({
+      agentIds: ["A", "V"],
+      everyone: false,
+      unknown: [],
+    });
+    expect(mentionsIn("@全員、どう？ @ab", members)).toEqual({
+      agentIds: [],
+      everyone: true,
+      unknown: ["ab"],
+    });
+    expect(handleFor("全員", [])).toBe("全員-2");
+    const g = new Drive(["a"]);
+    expect(() =>
+      g.step({ kind: "rename", agentId: "a", handle: "全員" }),
+    ).toThrow(/names every member/u);
+  });
+
+  it("gives nobody a turn for a message that mentions nobody: it goes on what is going on, and is read with the next turn", () => {
+    const g = new Drive(["a", "b"]);
+    g.person("ひとりごと", []);
+    expect(g.turns).toEqual([]);
+    expect(g.state.round.id).toBe(0);
+    g.person("@a q", ["a"]);
+    expect(g.turns[0]!.text).toContain("マスター (宛先なし)");
+    expect(g.turns[0]!.text).toContain("ひとりごと");
+    // Said while a answers: a's 指名 is of the round still.
+    g.person("もうひとこと", []);
+    g.answer("a says", [["b"]]);
+    expect(g.order()).toEqual(["a", "b"]);
+    expect(g.turns[1]!.text).toContain("もうひとこと");
+  });
+
+  it("gives whom a 発言 mentions the next turn, as group ask does: once, within the budget, never itself", () => {
+    const g = new Drive(["a", "b", "c"]);
+    g.person("@a q", ["a"]);
+    g.answer("@b と @a と @types/node、どう？", [["b"]]);
+    expect(g.order()).toEqual(["a", "b"]);
+    expect(g.logged.at(-1)).toMatchObject({ kind: "said", asked: ["b"] });
+    expect(g.state.round.left).toBe(1);
+    // Everyone: the budget's one is given, the rest is held for the person.
+    g.answer("@全員 確認して");
+    expect(g.order()).toEqual(["a", "b", "a"]);
+    expect(g.state.held).toEqual([{ agentId: "c", by: "b" }]);
   });
 
   it("(4b) takes a drawn order as given, records it with the message, and every member comes first for some seed", () => {

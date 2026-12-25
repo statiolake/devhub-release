@@ -81,7 +81,7 @@ describe("the Orchestrator board", () => {
     ).toHaveTextContent("停止中 · 再開できる");
   });
 
-  it("marks the task's primary member 主担当, and only it", () => {
+  it("marks the task's member 担当, and only it", () => {
     motion(true);
     mount({
       ...BOARD,
@@ -114,11 +114,11 @@ describe("the Orchestrator board", () => {
     openFull(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
     const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     const primary = within(view).getByRole("link", { name: /main-fix/u });
-    expect(primary).toHaveTextContent("主担当 · 停止中 · 再開できる");
-    expect(primary.getAttribute("title")).toMatch(/^主担当: /u);
+    expect(primary).toHaveTextContent("担当 · 停止中 · 再開できる");
+    expect(primary.getAttribute("title")).toMatch(/^担当: /u);
     expect(
       within(view).getByRole("link", { name: /verifier/u }),
-    ).not.toHaveTextContent("主担当");
+    ).not.toHaveTextContent("担当");
   });
 
   it("shows a stopped agent whose resume would be refused as stopped, saying what is in the way, and a press asks main, which says it", async () => {

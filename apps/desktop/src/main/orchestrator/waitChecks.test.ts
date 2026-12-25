@@ -1,5 +1,6 @@
 import type { AgentStatus } from "../../model/agentStatus.js";
 import { describe, expect, it } from "vitest";
+import type { RunningWork } from "../../model/runningWork.js";
 import { Refusal } from "../../model/refusal.js";
 import { injected } from "../../model/injectedTexts.js";
 import { SWEEP_INTERVAL_MS } from "../../model/passTimes.js";
@@ -16,65 +17,86 @@ import {
 	BODY,
 } from "./orchestratorWorld.testKit.js";
 
-describe("the router waiting on its background work", () => {
-	it("is told once after 60s, then a 困りごと is filed 60s later: its work never stopped", () => {
-		const run = world();
-		run.status(ORCH, "background");
-		run.pass(59_000);
-		const told = () => run.sent.filter((one) => one.includes("待たずに"));
-		expect(told()).toEqual([]);
-		run.pass(2_000);
-		expect(told()).toHaveLength(1);
-		expect(run.service.troubles.all()).toEqual([]);
-		run.pass(61_000);
-		expect(run.service.troubles.all()).toEqual([
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+describe("the router running something long", () => {
+	const shell = {
+		id: "t1",
+		where: "background",
+		title: "npm test",
+	} as const;
+	const call = { id: "c1", where: "foreground", title: "sleep 300" } as const;
+
+	function leading(works: readonly RunningWork[], ends = true) {
+		let running = works;
+		const stopped: RunningWork[] = [];
+		const run = world({
+			ports: {
+				runningWork: () => Promise.resolve(running),
+				stopWork: (_agent, work) => {
+					stopped.push(work);
+					if (ends) running = running.filter((one) => one.id !== work.id);
+					return Promise.resolve();
+				},
+			},
+		});
+		const pass = async (ms: number) => {
+			for (let at = 0; at < ms; at += 10_000) {
+				run.pass(10_000);
+				await settled();
+			}
+		};
+		return {
+			run,
+			stopped,
+			pass,
+			told: () =>
+				run.sent.filter((one) => one.includes("DevHub が停止しました")),
+		};
+	}
+
+	it.each([
+		["background", shell],
+		["working", call],
+	] as const)(
+		"%s: is stopped after a minute, and told why",
+		async (status, work) => {
+			const one = leading([work]);
+			one.run.status(ORCH, status);
+			await one.pass(50_000);
+			expect(one.stopped).toEqual([]);
+			await one.pass(60_000);
+			expect(one.stopped).toEqual([work]);
+			expect(one.told()).toHaveLength(1);
+			expect(one.told()[0]).toContain(work.title);
+			await one.pass(5 * 60_000);
+			expect(one.told()).toHaveLength(1);
+			expect(one.run.service.troubles.all()).toEqual([]);
+		},
+	);
+
+	it("running on what could not be stopped is a 困りごと, over with it", async () => {
+		const one = leading([shell], false);
+		one.run.status(ORCH, "background");
+		await one.pass(4 * 60_000);
+		expect(one.stopped).toEqual([shell]);
+		expect(one.run.service.troubles.all()).toEqual([
 			expect.objectContaining({
 				origin: "devhub",
 				condition: expect.objectContaining({ kind: "leader_wait" }),
 				blocking: false,
 			}),
 		]);
-		expect(told()).toHaveLength(1);
-		// Its turn over: the report is too.
-		run.status(ORCH, "idle");
-		run.pass(1_000);
-		expect(run.service.troubles.all().filter(troubleOpen)).toEqual([]);
+		one.run.status(ORCH, "idle");
+		await one.pass(10_000);
+		expect(one.run.service.troubles.all().filter(troubleOpen)).toEqual([]);
 	});
 
-	it("is not told twice over a restart: the second time is the 困りごと", () => {
-		const before = world();
-		before.status(ORCH, "background");
-		before.pass(61_000);
-		const run = world({ store: readBack(before), start: before.clock.now });
-		const told = () => run.sent.filter((one) => one.includes("待たずに"));
-		// The world starts with its leader read as idle; a launch has not read
-		// it yet, and finds the row as the file has it.
-		run.status(ORCH, "unknown");
-		const kept = readBack(before)
-			.rows()
-			.filter((one) => one.kind === "illegal_wait");
-		expect(kept).toHaveLength(1);
-		run.store.setRows(
-			(one) => one.kind === "illegal_wait",
-			() => kept,
-		);
-		run.pass(1_000);
-		run.status(ORCH, "background");
-		run.pass(61_000);
-		expect(told()).toEqual([]);
-		expect(run.service.troubles.all()).toEqual([
-			expect.objectContaining({
-				condition: expect.objectContaining({ kind: "leader_wait" }),
-			}),
-		]);
-	});
-
-	it("is left alone while it works in the foreground", () => {
-		const run = world();
-		run.status(ORCH, "working");
-		run.later(5 * 60_000);
-		expect(run.sent.filter((one) => one.includes("待たずに"))).toEqual([]);
-		expect(run.service.troubles.all()).toEqual([]);
+	it("waiting on the person is left alone", async () => {
+		const one = leading([call]);
+		one.run.status(ORCH, "waiting");
+		await one.pass(5 * 60_000);
+		expect(one.stopped).toEqual([]);
 	});
 });
 
@@ -102,7 +124,7 @@ describe("the watch on working members: waiting where it should not", () => {
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "A" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		if (options.mode !== undefined) run.service.modes.setMode(options.mode);
 		run.status(WORKER, options.status ?? "working");
 		const told = () =>
@@ -242,6 +264,24 @@ describe("the watch on working members: waiting where it should not", () => {
 				.filter(troubleOpen)
 				.filter((one) => one.title.includes("の待ち方")),
 		).toHaveLength(1);
+	});
+
+	it("a wait its work needs (training, CI) is left alone however long, and judged at every look: once it is not, it is told", async () => {
+		let verdict = "NEEDED";
+		const w = watched(() => Promise.resolve(verdict), { status: "background" });
+		w.run.service.observe();
+		for (let look = 1; look <= 6; look += 1) {
+			await w.look();
+			await settle();
+			expect(w.asked).toHaveLength(look);
+		}
+		expect(w.stops).toEqual([]);
+		expect(w.told()).toEqual([]);
+		expect(stalls(w.run)).toEqual([]);
+		verdict = "BACKGROUND";
+		await w.look();
+		await settle();
+		expect(w.told()).toHaveLength(1);
 	});
 
 	it("a member in a blocking sleep or poll: its turn interrupted, then told", async () => {

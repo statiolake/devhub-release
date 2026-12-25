@@ -81,7 +81,6 @@ import {
   as,
   below,
   either,
-  form,
   lineOf,
   maybe,
   next,
@@ -108,7 +107,7 @@ import {
   MIN_LOOP_INTERVAL_MS,
 } from "./agentLoop.js";
 import { META_KEY_LIMIT, META_VALUE_LIMIT } from "./agentMeta.js";
-import { CMD_DEFAULT_EVERY_MS, GATE_CHECK_EVERY_MS } from "./gateTerms.js";
+import { GATE_CHECK_EVERY_MS } from "./gateTerms.js";
 import { ESTIMATE_SIZES, ESTIMATE_UNITS, UNIT_WORDS } from "./plan.js";
 import { TROUBLE_SCREENING_MS } from "./troubles.js";
 import { FIVE_HOUR_MINUTES } from "./usage.js";
@@ -209,11 +208,6 @@ export type VerbCard = {
    * (`main/cli/tell/beyondHost.ts`).
    */
   readonly onlySays?: true;
-  /**
-   * The argument whose `cmd:` conditions DevHub runs on this machine: with
-   * one, it does more than say something, `onlySays` or not.
-   */
-  readonly runs?: "until";
   /**
    * Set when it gives a permission or answers for the person
    * (`personGives.ts`): run by a caller that is no Agent, it is taken only
@@ -397,8 +391,6 @@ const NEW_AGENT = [
   toggle("managed"),
   toggle("unmanaged"),
   flag("task", { shown: "<t>", reads: typedTaskId }),
-  toggle("primary"),
-  toggle("secondary"),
   flag("model", { shown: ANY_MODEL, reads: typedModelName }),
   flag("branch", { shown: "<b>" }),
   flag("worktree-name", { shown: "<folder>" }),
@@ -623,13 +615,13 @@ export const VERB_CARDS = {
           "prompt",
           "meta",
           turn(10),
-          maybe("task", oneWord("primary", "secondary")),
+          "task",
           turn(10),
           "model",
           turn(10),
           maybe("branch", "worktree-name"),
         ],
-        text: "エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウインドウの New Agent と同じ)。--unmanaged はマスター自身のターミナルからだけ: リーダーの側 (リーダー、fork、管理下のエージェント) からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI)。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。--task には --primary か --secondary が必須: --primary は主担当 (イベントとマスターの言葉が届く。前の主担当は副担当として残る)、--secondary は横に付ける (副担当: 並行の検証役など)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、得手不得手とプランの残り (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。リーダーの側からは、Issue をリンクするタスクはここで断る (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。<w> は開いていないフォルダのパスでもよい: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして選択もフォーカスもせずに開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (Claude のプロファイルだけ。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る",
+        text: "エージェントを始め (Cmd+Q c)、--prompt があれば起動後に伝える (なければ待機)。--managed は Orchestrator の管理下に置き (状態をリーダーが整える)、--unmanaged は外す (ウインドウの New Agent と同じ)。--unmanaged はマスター自身のターミナルからだけ: リーダーの側 (リーダー、fork、管理下のエージェント) からは管理下になり --unmanaged は断る。GUI か TUI かは選ばない: DevHub がプロファイルの種類で決め、GUI のある種類は GUI で始める (custom だけが TUI)。リーダーの側では GUI のないプロファイル (custom) は断る (issue assign と DevHub の待ちの開始も同じ。agent resume は GUI で続ける)。--task は最初からそのタスクに付け、--managed を取る (--unmanaged --task は断る: タスクのエージェントは Orchestrator のもの)。1 つのタスクのエージェントは 1 体: 開いているエージェントがいれば断る (そのエージェントに頼むか、止めてから替える)。--profile はいつも指定する: リーダーの側 (agent new、issue assign) は、得手不得手とプランの残り (profile list) で毎回選ぶ。bare・GUI なし・いま上限のものは断り、指定なしも断って、いまメンバーを動かせるプロファイルを示す。リーダーの側からは、Issue をリンクするタスクはここで断る (issue assign <url> --task T … を使う: メンバーを付けて worktree を作る)。--name は必須。クローンのメインのチェックアウトを --workspace にすると、クローンの隣の --worktree-name のフォルダの --branch の worktree に置き換える (そこでは両方必須、ほかのワークスペースでは断る。DevHub は名前を決めない)。マスターはメインのチェックアウトにも両方を付けられる。<w> は開いていないフォルダのパスでもよい: クローンのメインのチェックアウトなら同じく --branch と --worktree-name を取り (クローンではなく worktree を作って開く)、ほかのフォルダはワークスペースとして選択もフォーカスもせずに開いて、そこで始める。答えは何を開いたかを言う。フォルダの信頼はいつもどおり始めるときにマスターに聞く。--model はプロファイルの引数の --model に代えてそのモデルで動かす (Claude のプロファイルだけ。別名か完全な id をそのまま渡す)。再起動・再開をまたいで残り、agent list に出る",
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -640,6 +632,38 @@ export const VERB_CARDS = {
     here: true,
     takes: {
       flags: NEW_AGENT,
+    },
+  },
+  "agent-child": {
+    spelled: "agent child",
+    help: [
+      {
+        form: [all("text"), "name", "profile", "model", "resume", "background"],
+        text: `子エージェントを始めて、自分の作業の一部を頼む (CLI のサブエージェントと同じに使う)。要るのは --text だけ: フォルダ・プロファイル・モデルは自分と同じになり、別のモデルや別の CLI に頼むときだけ --profile か --model を付ける。子は自分の会話の中に出て、番を終えてバックグラウンドの作業もなくなると閉じる。その最後の返答がこのコマンドの出力になる。${timeLength(MAX_AGENT_WAIT_SECONDS * 1000)}たっても終わらないか、待つのをやめたら、答えは終わりしだいメッセージで届く (--background は初めからそうする)。--resume は閉じた子の続き (答えの末尾に出る <session>)。子は会話の途中を知らないので、要ることは --text に書く。何体でも同時に頼めるが、同じファイルを同時に編集させない。子は子を始められない`,
+      },
+    ],
+    for: ["leader", "member", "anyone"],
+    by: ["leader", "member", "agent"],
+    instead: "エージェントを始めるのは agent new です。",
+    unasked: true,
+    class: "act",
+    starts: true,
+    here: true,
+    takes: {
+      flags: [
+        flag("text", {
+          shown: "<t>",
+          stdin: true,
+          required: (synopsis: string) =>
+            `--text に頼むことを付けてください: ${typed(synopsis)}`,
+        }),
+        flag("name", { shown: "<n>", reads: typedAgentName }),
+        flag("profile", { shown: "<p>" }),
+        flag("model", { shown: ANY_MODEL, reads: typedModelName }),
+        flag("resume", { shown: "<session>" }),
+        toggle("background"),
+      ],
+      text: true,
     },
   },
   "agent-manage": {
@@ -1142,7 +1166,7 @@ export const VERB_CARDS = {
     spelled: "group ask",
     help: [
       {
-        text: "自分のグループの番の間に、発言をこのメンバーたちに渡す: 自分の番が終わったあと、名指した順に、この回の予算が続く限り話す (越えればマスターのために保留)。すぐ答える: 並べた (と残りの予算)、もう予定にある、保留。読まれるのは自分の番の最後の文で、コマンドは文を取らない。自分のグループの番の外、自分自身、メンバーでない handle は断る",
+        text: "自分のグループの番の間に、発言をこのメンバーたちに渡す: 自分の番が終わったあと、名指した順に、この回の予算が続く限り話す (越えればマスターのために保留)。すぐ答える: 並べた (と残りの予算)、もう予定にある、保留。読まれるのは自分の番の最後の文で、コマンドは文を取らない。発言に @handle と書いても同じ。自分のグループの番の外、自分自身、メンバーでない handle は断る",
       },
     ],
     for: ["anyone"],
@@ -1199,7 +1223,7 @@ export const VERB_CARDS = {
           "prompt",
           "meta",
           turn(13),
-          maybe("task", oneWord("primary", "secondary")),
+          "task",
           "offline",
           as("model", "<m>"),
           turn(13),
@@ -1214,7 +1238,7 @@ export const VERB_CARDS = {
             "offline",
           ),
         ],
-        text: "Issue か pull request を新しいエージェントに渡す (Cmd+Q i): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ。--worktree と書いても同じ)、または --root でクローンそのもので (--branch もあればそれに切り替え、なければそのまま)。コードのリポジトリは --repo (https://github.com/OWNER/NAME)、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (issue_assignment: Issue を読んで実装する) で、その文面を最初のメッセージとして送る (レビューのシートなし)。none は何も伝えない。--managed / --unmanaged、--primary / --secondary、--model は agent new と同じ。--worktree-name は worktree をクローンの隣のフォルダ <folder> にそのまま置く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う",
+        text: "Issue か pull request を新しいエージェントに渡す (Cmd+Q i): コードのリポジトリのクローンで、--branch の worktree で (なければ作る。pull request ならそのブランチ。--worktree と書いても同じ)、または --root でクローンそのもので (--branch もあればそれに切り替え、なければそのまま)。コードのリポジトリは --repo (https://github.com/OWNER/NAME)、なければ --task の (か自分のタスクの) ワークスペースのリポジトリ、なければ Issue のもの。クローンは、ワークスペースとしてもう開いているもの (このマシンでも SSH ホストでも)。開いていなければこのマシンのもの、なければ SSH ホストのもの。複数またはなしなら、各クローンとそれを開いているワークスペースを示して断る。--workspace <w> は使うクローンの開いているワークスペースを指す (どのマシンでも。コードのリポジトリのものであること)。--action は必須: issue actions のどれか (issue_assignment: Issue を読んで実装する) で、その文面を最初のメッセージとして送る (レビューのシートなし)。none は何も伝えない。--managed / --unmanaged、--model は agent new と同じ。--worktree-name は worktree をクローンの隣のフォルダ <folder> にそのまま置く (なければ Issue から <repo>_<N>)。管理下の開始には --branch、--worktree-name (worktree のとき)、--name、--task が必須。--task は項目のタスク: その Issue (task new --issue) か、その Issue の pull request のもの。管理下でない開始は DevHub の表示名を使える。エージェントの meta issue=<URL> が項目を指す。コードのリポジトリが Issue と別 (トラッカーの Issue) なら、PR はコードのリポジトリに置き owner/repo#n で参照するようエージェントに伝える。--editor-only はエディタを開くだけでエージェントを始めない。--name は最初からエージェントの名前を付ける (agent new --name と同じ。既定: DevHub の表示名)。--branch なら、ブランチを探したり始めたりする前に一度 origin を fetch する。fetch に失敗すると git の理由で止まる。--offline ならこのマシンのものを使い、答えでそう言う",
       },
     ],
     for: ["leader", "member", "anyone"],
@@ -1974,7 +1998,7 @@ export const VERB_CARDS = {
           all("expect"),
           as("note", "<text>"),
         ],
-        text: `ゲート: 後の作業が待つもの。次のどれか: cmd:'<shell>' [every=${formatInterval(CMD_DEFAULT_EVERY_MS)}]、time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。checks-*: と lane-left: はもうない (断る)。足せるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクの前だけ。止まっていないタスクのゲートと、checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は満たす者で、省けるのは条件が time: だけのとき (時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。external: のゲートは ${timeLength(GATE_CHECK_EVERY_MS)}ごと (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない`,
+        text: `ゲート: 後の作業が待つもの。次のどれか: time:<datetime>、external:'<what>' (満たす者だけが言える)、changed:<owner/repo#N|URL> (タスク自身のカードの外の Issue か pull request の変化: 状態、コメント、レビュー、スレッド、ラベル、担当者、push、レーン)。もう閉じた・マージした項目ならすぐ満たされる。cmd:、checks-*:、lane-left: はもうない (断る)。足せるのは、止まっている (Issue の Project のワークフローの状態が work = "waiting" か "deferred") タスクか、カードのないタスクの前だけ。止まっていないタスクのゲートと、cmd:/checks-*:/lane-left: や --by のループのゲートは DevHub が外す (記録して通知する)。自分やメンバーがする変化を、タスク自身の Issue や pull request の changed: で待たない: それは待ちではなく作業で、ゲートは自分の push やコメントで開く。ゲートなしで止まっているタスクは wait_unrecorded をリーダーに上げる。--by は満たす者で、省けるのは条件が time: だけのとき (時計のもの): agent=<a>、%<t>、DevHub の外の誰か ('upstream maintainer'。マスターではない: マスターにはエスカレーションで聞く)。<t> 自身が、解放するタスクを待っているなら %<t> は断る。--expect は必須: 過ぎるとゲートは段階に乗る (gate_overdue)。DevHub は external: 以外は自分で読む。external: のゲートは ${timeLength(GATE_CHECK_EVERY_MS)}ごと (時計の :00 と :30) に聞くので、task gate pass か task gate wait で答える。開いている質問のあるタスク (答えを待っている) の前には付けられない`,
       },
     ],
     for: ["leader"],
@@ -1982,7 +2006,6 @@ export const VERB_CARDS = {
     unasked: "task",
     class: "upkeep",
     onlySays: true,
-    runs: "until",
     takes: {
       flags: [
         flag("before", { shown: "<t>,...", gathers: nodeRefs }),
@@ -2047,7 +2070,6 @@ export const VERB_CARDS = {
     by: EVERYONE,
     unasked: "task",
     class: "gate",
-    runs: "until",
     takes: {
       positionals: [positional("id", GATE)],
       flags: [
@@ -2116,14 +2138,8 @@ export const VERB_CARDS = {
     spelled: "task bind",
     help: [
       {
-        form: [
-          either(
-            all("id", once("agents"), "primary"),
-            form(all("id", as("agents", "<a>..."), "secondary")),
-          ),
-          below(lineOf("task-unbind")),
-        ],
-        text: "タスクで作業するエージェント (エージェントは開いているタスク 1 つに付く: 付けると移る)。タスクには主担当が 1 体いて、イベント、マスターの言葉、%T が届く。ほかは副担当。unbind は止まった・古いエージェントをタスクから外す (会話は CLI に残る)",
+        form: ["id", "agent", below(lineOf("task-unbind"))],
+        text: "タスクで作業するエージェント (エージェントは開いているタスク 1 つに付く: 付けると移る)。タスクのエージェントは 1 体で、イベント、マスターの言葉、%T が届く: 開いているエージェントがいれば断る。unbind は止まった・古いエージェントをタスクから外す (会話は CLI に残る)",
       },
     ],
     for: ["leader"],
@@ -2131,11 +2147,9 @@ export const VERB_CARDS = {
     unasked: "task",
     class: "upkeep",
     takes: {
-      positionals: [
-        positional("id", { ...TASK, optional: true }),
-        positional("agents", { brief: "<a>", optional: true, many: true }),
-      ],
-      flags: [toggle("primary"), toggle("secondary")],
+      positionals: [positional("id", TASK), positional("agent", AGENT)],
+      wants:
+        "task bind には <task> <agent> を付けてください: タスクのエージェントにする、いま開いているエージェント (id、id の先頭、名前)。",
     },
   },
   "task-unbind": {
@@ -2147,23 +2161,6 @@ export const VERB_CARDS = {
     class: "upkeep",
     takes: {
       positionals: [positional("id", TASK), positional("agent", AGENT)],
-    },
-  },
-  "task-primary": {
-    spelled: "task primary",
-    help: [
-      {
-        text: "タスクのエージェント (動いていても止まっていても) を主担当にする。前の主担当は副担当として残る",
-      },
-    ],
-    for: ["leader"],
-    by: EVERYONE,
-    unasked: "task",
-    class: "upkeep",
-    takes: {
-      positionals: [positional("id", TASK), positional("agent", AGENT)],
-      wants:
-        "task primary には <task> <agent> を付けてください: 主担当にするタスクのエージェント (id、id の先頭、名前。動いていても止まっていても)。エージェントは task show <task> で見られます。",
     },
   },
   "task-done": {
@@ -2292,8 +2289,9 @@ export const VERB_CARDS = {
           turn(15),
           "link",
           "no-visual-appropriate",
+          maybe("returned", "reply"),
         ],
-        text: `自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「完了」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。${VISUAL_RULE}。${PICTURE_PLACED}。--to-master はおとり`,
+        text: `自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「完了」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--returned N --reply: スクリーナーに差し戻された N を書き直したもの。返事 (何を直したか、なぜマスターが要るか) はスクリーナーだけが読んで考え直す。${VISUAL_RULE}。${PICTURE_PLACED}。--to-master はおとり`,
       },
       {
         form: [
@@ -2323,6 +2321,8 @@ export const VERB_CARDS = {
         flag("pr", { shown: "<url>" }),
         flag("link", { shown: "<url>[=<label>]", gathers: links }),
         flag("agent", { shown: "<a>" }),
+        flag("returned", { shown: "<n>", ...ESCALATION }),
+        flag("reply", { shown: "<text>" }),
         toggle("to-master", { unsaid: "wrong turn" }),
         // The old classifications: what an escalation asks is named by what it carries (`docs/orchestrator.md`, "Raising one: a draft").
         flag("kind", { unsaid: "gone" }),
@@ -2470,7 +2470,8 @@ export const VERB_CARDS = {
     spelled: "escalation reraise",
     help: [
       {
-        text: `取り下げられたエスカレーション (マスターの一括再確認、メンバーが動いた) を、同じ文面のまま新しく上げ直す。題、本文、種類、工程かイベント、ボタン、推奨、リンク、添付、窓口はそのまま。タスクの下書きになり、番が終わると新しいものとして出る。スクリーナーが差し戻したものは同じ文面では上げ直せない。文面は変えられない: 変えるなら ${RAISE_NEW}`,
+        form: ["id", "reply"],
+        text: `取り下げられたエスカレーション (マスターの一括再確認、メンバーが動いた) を、同じ文面のまま新しく上げ直す。題、本文、種類、工程かイベント、ボタン、推奨、リンク、添付、窓口はそのまま。タスクの下書きになり、番が終わると新しいものとして出る。スクリーナーが差し戻したものには --reply で理由への返事 (なぜマスターが要るか) を付ける: スクリーナーだけが読んで考え直す。文面は変えられない: 変えるなら ${RAISE_NEW}`,
       },
     ],
     for: ["leader", "member"],
@@ -2482,6 +2483,7 @@ export const VERB_CARDS = {
     takes: {
       positionals: [positional("id", ESCALATION)],
       flags: [
+        flag("reply", { shown: "<text>" }),
         flag("title", { unsaid: "wrong turn" }),
         flag("body", { unsaid: "wrong turn" }),
       ],

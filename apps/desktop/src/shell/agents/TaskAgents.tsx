@@ -17,7 +17,7 @@ import {
 import { shellBridge } from "../window/bridge";
 import { BusyGlyph } from "../components/BusyGlyph";
 import { agentStatusWord } from "../../model/agentStatus";
-import { PRIMARY_MEMBER } from "../../model/primaryMember";
+import { TASK_MEMBER } from "../../model/taskMember";
 import { PlaceChip, PlaceChipFacts } from "../components/PlaceChip";
 import { CLOSING_WORD, stoppedSaid } from "../../model/stoppedAgent";
 
@@ -199,20 +199,20 @@ export function AgentPill({
   onFocusAgent,
 }: {
   readonly agent: TaskAgentWire;
-  /** The task's primary member (`TaskWire.primaryAgentId`): marked 主担当. */
+  /** The task's member (`TaskWire.primaryAgentId`): marked 担当. */
   readonly primary: boolean;
   readonly onFocusAgent: (agentId: string) => void;
 }) {
   const openEnded = useContext(OpenEnded);
   const stopped = agent.live ? undefined : stoppedSaid(agent.name, agent);
-  const sub = [primary ? PRIMARY_MEMBER : undefined, endWord(agent)]
+  const sub = [primary ? TASK_MEMBER : undefined, endWord(agent)]
     .filter((part) => part !== undefined)
     .join(" · ");
   return (
     <PlaceChip
       kind="agent"
       status={agent.status}
-      title={`${primary ? `${PRIMARY_MEMBER}: ` : ""}${
+      title={`${primary ? `${TASK_MEMBER}: ` : ""}${
         stopped === undefined
           ? `${agent.name} を表示 — ${DIRECT_TALK}する`
           : `会話を表示 — ${stopped.sentence}`

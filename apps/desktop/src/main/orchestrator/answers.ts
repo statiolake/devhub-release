@@ -10,7 +10,7 @@ import { taskMark, type EscalationId } from "../../model/orchestrationIds.js";
 import { escalationRef } from "../../model/raised.js";
 import type { PlanReview } from "./planReview.js";
 import type { TaskEndings } from "./taskEndings.js";
-import { decidedWords } from "./memberMessages.js";
+import { answeredWords, decidedWords } from "./memberMessages.js";
 import { reasonOf } from "../../model/failure.js";
 import type { PictureUpload } from "../../ipc/orchestrator.js";
 import { EscalationError } from "../../model/escalationChecks.js";
@@ -309,11 +309,44 @@ export class Answers {
 			);
 			return { escalation: answered, observe: true };
 		}
+		// A member's own escalation, while it still holds the task: a yes, or
+		// one of its own choices, with no words beside it is nothing for a
+		// leader to read, and goes to the member as the person's instruction.
+		// Words are sifted first (`AnswerSifting`): they are a leader's only
+		// where they object or teach.
+		const members =
+			told &&
+			task !== undefined &&
+			prompt === undefined &&
+			answered.origin === "member" &&
+			answered.condition === undefined &&
+			answered.agentId !== undefined &&
+			this.ports.memberWords.holds(task.id, answered.agentId);
+		if (
+			members &&
+			pictures.length === 0 &&
+			(effect !== undefined ||
+				(answered.kind === "question" &&
+					answered.question.options?.includes(pressed.trim()) === true)) &&
+			(words.trim() === "" || words.trim() === pressed.trim())
+		) {
+			this.ports.memberWords.words(
+				task.id,
+				"person",
+				answeredWords(answered.id, answered.title, [
+					{ text: "", option: pressed.trim() },
+				]),
+			);
+			this.ports.host.log(
+				`[devhub] ${escalationRef(answered.id)} answered by the person with 「${pressed}」 alone: for the member (${taskMark(task.id)}'s instruction)`,
+			);
+			return { escalation: answered, observe: true };
+		}
 		// The person's other open escalations the answer may settle (words
 		// may; a button settles no other question by itself).
 		const open = this.#otherEscalations(answered);
 		const narrow =
-			open !== undefined && this.#narrows(open)
+			!members && open !== undefined && this.#narrows(open)
 				? {
 						text: answered.answer?.markdown ?? markdown,
 						candidates: open,
@@ -359,10 +392,11 @@ export class Answers {
 				: {}),
 			...(others === undefined ? {} : { others }),
 			...(narrow === undefined ? {} : { othersFollow: true as const }),
+			...(members ? { sifting: true as const } : {}),
 		};
-		// The person's words go to a leader, never straight to the
-		// member (`docs/orchestrator.md`, "The person's answer,
-		// and the leader's"): about an open task, its `escalation_answer`,
+		// The person's own words (`docs/orchestrator.md`, "The person's answer,
+		// and the leader's"): about an open task, its `escalation_answer`, once
+		// sifted where a member asked,
 		// given by the loop to a leader turn about the task, which acts on
 		// it — instructs the member, answers its CLI (`agent answer`),
 		// starts another, re-plans; on a tracking task, to
@@ -373,7 +407,7 @@ export class Answers {
 			// After any answer before it still on its way: each goes, in order.
 			this.ports.store.oweAnswer(task.id, answer);
 			this.ports.host.log(
-				`[devhub] ${escalationRef(answered.id)} answered by the person: for the leader (${taskMark(task.id)}'s escalation_answer)`,
+				`[devhub] ${escalationRef(answered.id)} answered by the person: ${members ? "to be sifted" : `for the leader (${taskMark(task.id)}'s escalation_answer)`}`,
 			);
 		}
 		return {
@@ -654,7 +688,8 @@ export class Answers {
 
 	/**
 	 * Task `task`'s answers from the person no leader turn carries, oldest
-	 * first: due, as a row of the ledger is (`LeaderTurns.#turnOver` consumes them).
+	 * first: due, as a row of the ledger is (`LeaderTurns.#turnOver` consumes
+	 * them), those still being sifted (`AnswerDelivery.sifting`) among them.
 	 */
 	answersDue(task: Task): NonNullable<Task["escalationAnswers"]> {
 		return (task.escalationAnswers ?? []).filter(

@@ -282,7 +282,7 @@ export function subjectText(
 			return [
 				agentLine(found.agent),
 				found.task === undefined
-					? "task: なし (task bind T A --primary で付けてください)"
+					? "task: なし (task bind T A で付けてください)"
 					: `task: ${taskLine(found.task)}`,
 				...(startedOn === undefined ? [] : [`${startedOn} で開始`]),
 				...(review === undefined

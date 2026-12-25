@@ -36,6 +36,7 @@ import {
 	type HeldReceipt,
 } from "../../model/conversation.js";
 import { WAITING } from "../../model/conversation.js";
+import type { LiveRequest } from "../../model/tokenRequest.js";
 import type { Usage } from "../../model/usage.js";
 import { electron } from "../electron.js";
 import {
@@ -453,6 +454,9 @@ export class EngineClient {
 			case "usage":
 				this.#usage.tell(message.agentId, message.usage);
 				return;
+			case "used":
+				this.#used.tell(message.agentId, message.requests);
+				return;
 			case "result": {
 				const call = this.#pending.get(message.id);
 				if (call === undefined) return;
@@ -478,6 +482,17 @@ export class EngineClient {
 	/** Each conversation's usage, as the engine reports it. */
 	onUsage(listener: (agentId: AgentId, usage: Usage) => void): () => void {
 		return this.#usage.add(listener);
+	}
+
+	readonly #used = new Listeners<
+		(agentId: AgentId, requests: readonly LiveRequest[]) => void
+	>();
+
+	/** The requests each conversation's CLI was answered, as it is. */
+	onUsed(
+		listener: (agentId: AgentId, requests: readonly LiveRequest[]) => void,
+	): () => void {
+		return this.#used.add(listener);
 	}
 
 	readonly #sessions = new Listeners<

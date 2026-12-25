@@ -45,7 +45,6 @@ import {
 } from "../../../model/ruleCards.js";
 import type { NodeRef } from "../../../model/plan.js";
 import type { PriorityPlace } from "../../../model/priority.js";
-import type { TaskRole } from "../../../model/taskAgents.js";
 import type {
 	TokenGrouping,
 	TokenView,
@@ -185,6 +184,18 @@ type MadeCommand =
 			}[];
 	  }
 	| {
+			readonly verb: "agent-child";
+			readonly text: string;
+			/** Absent: what it is asked, in short. */
+			readonly name?: string;
+			/** Absent: the asking Agent's own, and with it its model. */
+			readonly profile?: string;
+			readonly model?: string;
+			/** The session of an earlier child, gone on with. */
+			readonly resume?: string;
+			readonly background?: boolean;
+	  }
+	| {
 			readonly verb: "agent-new";
 			/** Absent: the workspace of the pane that asked (`DEVHUB_ORIGIN`). */
 			readonly workspace?: string;
@@ -196,11 +207,6 @@ type MadeCommand =
 			readonly managed?: boolean;
 			/** `--task T`: bound to that task from the start. */
 			readonly task?: TaskId;
-			/**
-			 * `--primary` / `--secondary`, with `--task` only and required
-			 * there: the task's primary member, or a secondary one.
-			 */
-			readonly role?: TaskRole;
 			/** `--model`: the model over the profile's own (`model/agentModel.ts`). */
 			readonly model?: string;
 			/**
@@ -248,11 +254,6 @@ type MadeCommand =
 			 * item, or a new one linked to it.
 			 */
 			readonly task?: TaskId;
-			/**
-			 * `--primary` / `--secondary`, with `--task` only and required
-			 * there: the task's primary member, or a secondary one.
-			 */
-			readonly role?: TaskRole;
 			/**
 			 * `--offline`: a failed fetch of `origin` is gone past, from the copy
 			 * on disk. Absent: a failed fetch stops the assignment.
@@ -546,6 +547,8 @@ type MadeCommand =
 			readonly step?: string;
 			/** `--option TEXT`…: a plain question's buttons. */
 			readonly options?: readonly string[];
+			/** `--returned N --reply TEXT`: the escalation the screener sent back that this one follows, and what its raiser says to that. */
+			readonly returned?: { readonly id: EscalationId; readonly reply: string };
 			/** `--event E [--pr URL]`: what a suppress_event mutes. */
 			readonly suppress?: { readonly event: string; readonly pr?: string };
 			readonly task: TaskId;
@@ -587,6 +590,8 @@ type MadeCommand =
 			/** A withdrawn escalation raised again as it was (`escalation reraise`). */
 			readonly verb: "escalation-reraise";
 			readonly id: EscalationId;
+			/** `--reply`: what its raiser says to the screener's return of it. */
+			readonly reply?: string;
 	  }
 	| {
 			readonly verb: "escalation-list";
@@ -689,9 +694,7 @@ type MadeCommand =
 	| {
 			readonly verb: "task-bind";
 			readonly id: TaskId;
-			readonly agents: readonly string[];
-			/** `--primary` (one agent) or `--secondary`: required. */
-			readonly role: TaskRole;
+			readonly agent: string;
 	  }
 	| {
 			/**
@@ -915,8 +918,8 @@ export function callerLabelProblem(label: string): string | undefined {
 const GONE: Readonly<Record<string, string>> = {
 	sure: "sure はなくなりました。ゲートはすぐ作られます (確認待ちはありません)。要らないゲートなら devhub --tell task gate remove <g> で外してください。",
 	"agent keep":
-		"agent keep はなくなりました。エージェントをタスクに付け (task bind T A --primary)、待つものを計画に書いてタスクを待たせてください: ほかのタスクなら task after T <task>、ほかのことなら task gate new --before T --until <条件> --expect <いつごろ>。",
-	"escalation revise": `escalation revise はなくなりました。取り下げたエスカレーションを同じ文面のまま上げ直すなら escalation reraise ID、文面を変えるなら (差し戻されたものも) ${RAISE_NEW}。`,
+		"agent keep はなくなりました。エージェントをタスクに付け (task bind T A)、待つものを計画に書いてタスクを待たせてください: ほかのタスクなら task after T <task>、ほかのことなら task gate new --before T --until <条件> --expect <いつごろ>。",
+	"escalation revise": `escalation revise はなくなりました。取り下げたエスカレーションを同じ文面のまま上げ直すなら escalation reraise ID、文面を変えるなら (差し戻されたものは --returned ID --reply "<返事>" も付けて) ${RAISE_NEW}。`,
 	"escalation recheck":
 		"escalation recheck はなくなりました。DevHub は、メンバーが動き出したとき、タスクが閉じたとき、マスターが一括再確認したとき (orchestrator recheck) にエスカレーションを取り下げ、上げた者に見直すよう伝えます。取り下げられてもまだ困っているなら、変わったことを添えて上げ直してください (escalation reraise ID)。",
 	...goneFrom(

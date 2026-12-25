@@ -187,12 +187,14 @@ panes in several tabs).
     in that order. 20 wide for one state, 36 for two, 52 for three, 68
     for four. A press on it goes to the page under it.
   - **Asked for, it is the handle**: opaque, `--elevation-float`,
-    glyphs `--secondary`. From the left: the grip (dragged); for a stack,
+    glyphs `--secondary`. From the left: for a stack,
     the layers glyph with the icon of the page beneath, then back to it,
     then detach; for a shared page, its glyph; for a receiver of a
     broadcast, its glyph (on; a press turns the tab's broadcast off); zoom
-    (on while zoomed); close. Small icon buttons (20), each named by its
-    tooltip. 60 wide with no state, 134 with a stack, 174 at most.
+    (on while zoomed); close; and last the grip (dragged), at the right edge
+    the handle widens from, where the gap's grip lies: the pointer that opened
+    the handle is on it already, and a press there drags. Small icon buttons
+    (20), each named by its tooltip. 60 wide with no state, 134 with a stack, 174 at most.
   - **When**: once the pointer has rested (settled, 150ms) in the gap at the card's
     top right corner: above its top edge along the last 96px, or right of
     its right edge down the first 48; and while it stays in that corner,
@@ -1866,9 +1868,12 @@ ended is the empty state on its pane.
 - No dashed borders, no left rules, no tinted bands.
 - **Status items**: its switches, as toggles from the right (hide the
   leaders' reports; direct talk, on an Agent the Orchestrator runs), quiet
-  at rest. Nothing from the left. Nothing lies over the conversation's
-  text but the line of a machine that does not answer (section 5, "Out of
-  date"), and nothing is a band across it.
+  at rest. Nothing from the left. Two things lie over the conversation's
+  text: the line of a machine that does not answer (section 5, "Out of
+  date"), and, while the transcript does not follow its end, the way back to
+  it (「新しい出力」 / 「最新」), a small float at its foot, centred, so the
+  transcript does not change its height as it comes and goes. Nothing is a
+  band across it.
 
 ### Browser page, and tabs inside a page
 

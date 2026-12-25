@@ -239,6 +239,8 @@ export class ConversationEngine {
 			adapter: adapterOf(spec, () => opened.codex),
 			publish: (revision, event) => this.#published(agentId, revision, event),
 			changed: () => this.#facts.look(agentId),
+			used: (requests) =>
+				this.#options.post({ type: "used", agentId, requests }),
 			settings: () => this.#settings,
 			orchestrators: () => this.#members.has(agentId),
 			clock: this.#options.clock ?? SYSTEM_CLOCK,

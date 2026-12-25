@@ -94,9 +94,9 @@ export function billingIn(
 			creditExhausted: () => {
 				credit = false;
 			},
-			invalidate: () => {
-				did.push("spend");
-			},
+		},
+		asideUsed: () => {
+			did.push("aside");
 		},
 		usageLimits,
 		usageLimitsChanged: () => {

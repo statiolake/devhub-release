@@ -202,6 +202,15 @@ describe("the group's draft", () => {
     }
   });
 
+  it("says who answers what is typed: nobody without a mention, everyone by @全員", async () => {
+    const { bridge } = port(JOINED, "hello");
+    render(draw(bridge, true));
+    await settle();
+    expect(screen.getByText(/宛先なし: 誰も答えない/u)).toBeInTheDocument();
+    type("@全員 hello");
+    expect(screen.getByText(/宛先: 全員/u)).toBeInTheDocument();
+  });
+
   it("is cleared once main has the message", async () => {
     const { bridge, acts, drafts } = port(JOINED, "hello");
     render(draw(bridge, true));

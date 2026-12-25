@@ -94,6 +94,7 @@ import {
 	standsFor,
 	type Escalation,
 	type EscalationScreener,
+	type ScreenerReturn,
 	type EscalationAnsweredBy,
 	type LeaderCopy,
 	type NewEscalation,
@@ -112,14 +113,11 @@ import {
 	primaryOf,
 	ranIn,
 	earlierRuns,
-	choosePrimary,
 	succeedAgent,
 	withoutSuperseded,
-	type TaskRole,
 	type TaskAgent,
 	type TaskAgentPick,
 	type TaskAgentPlace,
-	onePrimary,
 } from "../../model/taskAgents.js";
 import {
 	completeTask,
@@ -179,6 +177,7 @@ import {
 	raiseByDevhub,
 	releaseScreened,
 	reraiseRequest,
+	returnsAnswered,
 	answerInFile,
 	raiseEscalation,
 	withEscalation,
@@ -938,7 +937,20 @@ export class TaskStore {
 		}));
 	}
 
-	/** The answer to escalation `escalation` on task `id`, taken by a leader turn: the first of it alone. */
+	/** The answer to escalation `escalation` on task `id` is a leader's to read. */
+	answerSifted(id: TaskId, escalation: EscalationId): void {
+		this.#kept(id, (task) => ({
+			...task,
+			escalationAnswers: (task.escalationAnswers ?? []).map((one) => {
+				if (one.escalation !== escalation) return one;
+				const { sifting: _sifting, ...rest } = one;
+				void _sifting;
+				return rest;
+			}),
+		}));
+	}
+
+	/** The answer to escalation `escalation` on task `id`, taken by a leader turn or given to its member: the first of it alone. */
 	answerTaken(id: TaskId, escalation: EscalationId): void {
 		this.#kept(id, ({ escalationAnswers, ...task }) => {
 			const at = escalationAnswers?.findIndex(
@@ -1319,15 +1331,11 @@ export class TaskStore {
 	 */
 	bind(
 		id: TaskId,
-		agents: readonly { readonly agentId: AgentId; readonly name: string }[],
+		agent: { readonly agentId: AgentId; readonly name: string },
 		now: number,
-		/** `primary` takes one agent alone (`Task.primary`). */
-		role: TaskRole,
 	): Task {
-		onePrimary(agents, role);
-		let bound = this.requireTask(id);
-		for (const agent of agents) bound = bindAgent(bound, agent, now, role);
-		return this.#onTask(bound, new Set(agents.map((one) => one.agentId)), now);
+		const bound = bindAgent(this.requireTask(id), agent, now);
+		return this.#onTask(bound, new Set([agent.agentId]), now);
 	}
 
 	/**
@@ -1343,13 +1351,6 @@ export class TaskStore {
 	): Task {
 		const bound = succeedAgent(this.requireTask(id), was, agent, now);
 		return this.#onTask(bound, new Set([agent.agentId]), now);
-	}
-
-	/** `task primary T <agent>` (`choosePrimary`). */
-	choosePrimary(id: TaskId, agentId: AgentId, now: number): Task {
-		const task = this.requireTask(id);
-		const next = choosePrimary(task, agentId, now);
-		return next === task ? task : this.#replace(next);
 	}
 
 	/**
@@ -1757,6 +1758,16 @@ export class TaskStore {
 		return result.escalation;
 	}
 
+	/** What a new escalation on `taskId` that answers the screener's return of `id` carries (`returnsAnswered`). */
+	returnsAnswered(
+		id: EscalationId,
+		reply: string,
+		taskId: TaskId,
+	): readonly ScreenerReturn[] {
+		this.requireEscalation(id);
+		return returnsAnswered(this.#file, id, reply, taskId);
+	}
+
 	/**
 	 * Withdrawn escalation `id` raised again (`escalation reraise`): the
 	 * task's draft, as it was — its kind, step, title, body, links and
@@ -1766,8 +1777,9 @@ export class TaskStore {
 		id: EscalationId,
 		now: number,
 		extra: Partial<NewEscalation> = {},
+		reply?: string,
 	): Escalation {
-		const request = reraiseRequest(this.#file, id);
+		const request = reraiseRequest(this.#file, id, reply);
 		return this.raise({ ...request, ...extra }, now);
 	}
 

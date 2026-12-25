@@ -16,7 +16,7 @@ const WORKER = anAgentId("dddd4444-0000");
 describe("while DevHub quits", () => {
 	it("a task's stopped Agent is gone on with neither by the command nor from the board", async () => {
 		const { ports, service, task } = liveWorld();
-		ports.service.tasks.bindTask(task.id, [WORKER], "primary");
+		ports.service.tasks.bindTask(task.id, WORKER);
 		observeAll(ports, [
 			agentAs({ id: WORKER, name: "Worker", session: sessionId("c1aa-0001") }),
 		]);

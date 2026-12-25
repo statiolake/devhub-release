@@ -44,7 +44,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				"k=v",
 				"--task",
 				String(task.id),
-				"--primary",
 			],
 			coordinator,
 		);
@@ -78,7 +77,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 					"check",
 					"--task",
 					String(task.id),
-					"--primary",
 					"--prompt",
 					"ログを調べて",
 				],
@@ -107,14 +105,13 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				"login",
 				"--task",
 				String(task.id),
-				"--primary",
 			],
 			coordinator,
 		);
 		expect(ports.contexts).toEqual([{ role: "worker", task: task.id }]);
 	});
 
-	it("never starts a second agent of the same name for a task (the sim's F2: two member-1 on one task)", async () => {
+	it("never starts a second agent for a task, whatever its name (the sim's F2: two member-1 on one task)", async () => {
 		const { ports, service, task } = liveWorld();
 		const start = (name: string) =>
 			carriedOut(
@@ -132,18 +129,16 @@ describe("a start with a task is never untasked, not for an instant", () => {
 					name,
 					"--task",
 					String(task.id),
-					"--primary",
 				],
 				coordinator,
 			);
 		await start("login");
-		await expect(start("login")).rejects.toThrow(
-			/にはもうエージェント “login” がいます \(new-agen、主担当、開いている: agent send new-agen --text "…" で届きます\)/u,
-		);
+		for (const name of ["login", "review"])
+			await expect(start(name)).rejects.toThrow(
+				/にはもうエージェントがいます \(login、new-agen\).*agent send new-agen --text "…".*agent child.*agent stop new-agen/u,
+			);
 		expect(bound(ports, task.id)).toEqual(["new-agent"]);
-		// Another role is another name.
-		await start("review");
-		expect(ports.contexts).toHaveLength(2);
+		expect(ports.contexts).toHaveLength(1);
 	});
 
 	it("agent new --task, born under management", async () => {
@@ -164,7 +159,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				"login",
 				"--task",
 				String(task.id),
-				"--primary",
 			],
 			coordinator,
 		);
@@ -184,7 +178,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				managed: true,
 				name: "login",
 				task: task.id,
-				role: "primary",
 			},
 			undefined,
 		);
@@ -215,7 +208,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				managed: true,
 				meta: [{ key: "k", value: "v" }],
 				task: task.id,
-				role: "primary",
 			},
 			coordinator,
 		);
@@ -233,7 +225,6 @@ describe("a start with a task is never untasked, not for an instant", () => {
 				managed: true,
 				name: "login",
 				task: task.id,
-				role: "primary",
 			},
 			caller: coordinator,
 			asker: "leader",
@@ -269,7 +260,6 @@ describe("who asks for a start is settled as it is typed", () => {
 			name: "worker",
 			prompt: "始めて",
 			task,
-			role: "primary",
 		}) as const;
 
 	const REFUSED = /codex ではいまメンバーを動かせません: 上限です/u;

@@ -320,18 +320,17 @@ export class Ledger {
 	}
 
 	/**
-	 * Agent `agentId`, a member or a leader, found waiting as it must not:
+	 * Member `agentId` found waiting as it must not:
 	 * told so once (`tell`), and each time it is found so again DevHub's
 	 * 困りごと says how (`report`; one open at a time). Its work is never
 	 * stopped for it. How a wait is seen, and when it is looked at again, is
-	 * each watch's (`WaitChecks`, `BackgroundWaitWatch`); that it was told is
+	 * the watch's (`WaitChecks`); that it was told is
 	 * the `illegal_wait` row here, so a restart tells nobody twice. The row's
 	 * `count` is how often it was found.
 	 */
 	waitFound(
 		agentId: AgentId,
 		found: {
-			readonly to: Addressee;
 			readonly marks: string;
 			readonly text: string;
 			/** Since when it waits. */
@@ -339,7 +338,7 @@ export class Ledger {
 		},
 		act: { readonly tell: () => void; readonly report: () => void },
 	): void {
-		const { to, marks, text, since } = found;
+		const { marks, text, since } = found;
 		const was = this.waitTold(agentId);
 		const row = {
 			...agentCondition("illegal_wait", agentId, marks),
@@ -348,7 +347,7 @@ export class Ledger {
 		};
 		this.#setRow(row.subject, "illegal_wait", () =>
 			was === undefined
-				? withRung({ ...row, text }, to, this.ports.now(), text)
+				? withRung({ ...row, text }, "member", this.ports.now(), text)
 				: withRungs({ ...row, text: `${text} again` }, was.rungs ?? []),
 		);
 		if (was === undefined) act.tell();

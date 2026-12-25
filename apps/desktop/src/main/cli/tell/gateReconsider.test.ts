@@ -56,7 +56,7 @@ describe("a second look at an agent's gate, after it is made", () => {
 		expect(time.message).not.toContain("本当にこのゲートが必要ですか？");
 		const both = await viaSocket(
 			service,
-			gate("cmd:'true' every=10m", "external:'x'"),
+			gate("external:'y'", "external:'x'"),
 			agentA,
 		);
 		expect(both.message.split("本当にこのゲートが必要ですか？")).toHaveLength(

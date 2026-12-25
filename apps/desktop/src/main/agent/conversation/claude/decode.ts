@@ -38,7 +38,11 @@ import { textBlock } from "./cliText.js";
 import { taskEvent, type TaskEvent } from "./taskEvents.js";
 import { readControl, type ClaudeControl } from "./control.js";
 import { elicited, formFields, type Elicitation } from "../elicitation.js";
-import { CLAUDE_USAGE } from "../../../../model/tokenTranscripts.js";
+import {
+	CLAUDE_USAGE,
+	claudeCounts,
+} from "../../../../model/tokenTranscripts.js";
+import type { UsedTokens } from "../../../../model/tokenRequest.js";
 import { ASK_USER_QUESTION } from "./tools.js";
 import {
 	NOTICE_WORDS,
@@ -145,6 +149,8 @@ export type ClaudeLine =
 			readonly contextTokens: number | undefined;
 			/** The message's usage, as the prompt cache reads it (`promptCache.ts`). */
 			readonly cache: CacheSample | undefined;
+			/** The same, as what its request used; undefined: the line has none. */
+			readonly used: Pick<UsedTokens, "counts" | "fast"> | undefined;
 	  }
 	| {
 			readonly type: "user";
@@ -371,6 +377,11 @@ export type StreamEvent =
 			readonly block: ContentBlock;
 	  }
 	| { readonly kind: "delta"; readonly index: number; readonly delta: Delta }
+	/** What the message came to, once written; undefined: not said. */
+	| {
+			readonly kind: "message_delta";
+			readonly outputTokens: number | undefined;
+	  }
 	| { readonly kind: "message_stop" }
 	| { readonly kind: "unused" }
 	| {
@@ -1551,10 +1562,21 @@ function decodeStreamEvent(event: JsonObject, f: Fields): StreamEvent {
 			};
 		case "message_stop":
 			return { kind: "message_stop" };
-		// The block's end is told by its complete `assistant` message; the
-		// message's usage and stop reason, by the turn's `result`.
+		case "message_delta": {
+			const usage =
+				event.usage === undefined || event.usage === null
+					? undefined
+					: f.object(event.usage, `${at}.usage`);
+			return {
+				kind: "message_delta",
+				outputTokens: f.optionalNumber(
+					usage?.[CLAUDE_USAGE.output],
+					`${at}.usage.${CLAUDE_USAGE.output}`,
+				),
+			};
+		}
+		// The block's end is told by its complete `assistant` message.
 		case "content_block_stop":
-		case "message_delta":
 		case "ping":
 			return { kind: "unused" };
 		default:
@@ -1741,6 +1763,13 @@ function decodeAssistant(
 		model: f.optionalString(message.model, "assistant.message.model"),
 		contextTokens: contextTokens(usage),
 		cache: cacheSample(usage, f),
+		used:
+			message.usage === undefined || message.usage === null
+				? undefined
+				: {
+						counts: claudeCounts(usage.raw),
+						...(usage.raw.speed === "fast" ? { fast: true as const } : {}),
+					},
 		timestamp: f.optionalTime(raw.timestamp, "assistant.timestamp"),
 	};
 }

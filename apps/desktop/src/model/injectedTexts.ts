@@ -11,7 +11,11 @@
  */
 
 import { DIRECT_TALK, DIRECT_TALK_STATE } from "./directTalk.js";
-import { NO_PROXY_FOR_MASTERS_OWN, RAISE_NEW } from "./ruleCards.js";
+import {
+  NO_PROXY_FOR_MASTERS_OWN,
+  RAISE_NEW,
+  sentBackWays,
+} from "./ruleCards.js";
 
 export interface InjectedText {
   /** What it is, for the skill's list. */
@@ -33,7 +37,7 @@ export const INJECTED_TEXTS = {
     about:
       "バックグラウンドの作業を待っている (番の中で、または終わった番の裏で)、または sleep やポーリングで止まっているメンバーへ。番が動いていれば DevHub が中断したあとで、バックグラウンドの作業は動かしたまま ({TASK}: そのタスク。{WHY}: DevHub が見たことと、番を中断したか)",
     placeholders: ["TASK", "WHY"],
-    text: '{WHY}。待たずに、ほかに進められる作業を進めてください。なければこの番を終えてください (バックグラウンドの作業は止めていません)。時間をおいて確かめたいだけなら、devhub --tell agent loop --every 10m --times 1 --text "<確かめること>" で DevHub にあとで送らせて番を終えてください。待つかどうかをマスターに決めてもらうなら escalation new で上げてください。',
+    text: '{WHY}。待ち続けるとタスクが停滞し、待っているイベントも処理できません。待ってよいのは、タスクに必要で、いま動いていて、ひとりでに終わるもの (機械学習の学習、長いビルドやテスト、CI、ワークフロー) です。翌日まで待つ、自分の PR がマージされるのを待つ、終わらない開発サーバーや watch を待つ、は待っても進みません。DevHub の見立てが違い、正当な待ちなら、何を待っていていつ終わる見込みかを書いて、そのまま待ちに戻ってください。そうでなければ、待たずに、ほかに進められる作業を進めてください。なければこの番を終えてください (バックグラウンドの作業は止めていません)。時間をおいて確かめたいだけなら、devhub --tell agent loop --every 10m --times 1 --text "<確かめること>" で DevHub にあとで送らせて番を終えてください。待つかどうかをマスターに決めてもらうなら escalation new で上げてください。',
   },
   master_prefix: {
     about: "メンバーへのマスターの言葉の頭",
@@ -78,17 +82,41 @@ export const INJECTED_TEXTS = {
     placeholders: ["ID", "TITLE", "WORDS", "REASON"],
     text: "!{ID}「{TITLE}」への答え: {WORDS}\n理由: {REASON}\nこれに沿って続けてください。",
   },
+  answered: {
+    about:
+      "メンバーへ: そのメンバーのエスカレーションへのマスターの答え。リーダーを通さずに直接届く (ただの承認や選択、異を唱えても学びになってもいない言葉。{ANSWER}: 選んだボタンと言葉)",
+    placeholders: ["ID", "TITLE", "ANSWER"],
+    text: "!{ID}「{TITLE}」への答え: {ANSWER}",
+  },
   managed_question: {
     about:
       "Orchestrator が管理しているエージェント (タスクのメンバー、管理下のエージェント) へ: 質問ツール (Claude の AskUserQuestion、Codex の requestUserInput) を DevHub が断った答えとして ({TASK}: そのタスク。なければ <タスク>)",
     placeholders: ["TASK"],
     text: "今は Orchestrator によって管理されているので、質問ツールは使えません (DevHub が断りました)。マスターに決めてもらうことは、エスカレーションとして escalation new --task {TASK} --title '<題>' --body - で上げてください (選択肢は --option で付ける)。自分で決められることは決めて進めてください。",
   },
+  child_request: {
+    about:
+      "子エージェント (agent child) へ、頼みごとの前に ({PARENT}: 頼んだ親エージェントの名前)",
+    placeholders: ["PARENT"],
+    text: "あなたは「{PARENT}」の子エージェントです。最後の返答が、そのまま親への答えになります。親はあなたの途中の作業を見ていないので、分かったこと・したこと・残ったことを、それだけで分かるように書いてください。親と同じフォルダで動いています。マスターには質問せず、決めてもらうことがあれば最後の返答に書いて番を終えてください (親が続きを頼みます)。番を終え、バックグラウンドの作業もなくなると、あなたは閉じられます。",
+  },
+  child_closed: {
+    about:
+      "親エージェントへ、子エージェントの答えのあとに ({NAME}: 子の名前。{GO_ON}: 続きを頼むときのフラグ)",
+    placeholders: ["NAME", "GO_ON"],
+    text: '-- 子エージェント「{NAME}」は閉じました。続きを頼むなら: devhub --tell agent child {GO_ON} --text "…"',
+  },
+  child_question: {
+    about:
+      "子エージェントへ: 質問ツール (Claude の AskUserQuestion、Codex の requestUserInput) を DevHub が断った答えとして",
+    placeholders: [],
+    text: "子エージェントなので、質問ツールは使えません (DevHub が断りました)。自分で決められることは決めて進め、親に決めてもらうことは最後の返答に書いて番を終えてください。",
+  },
   sent_back: {
     about:
       "エスカレーションを上げた者 (メンバーかリーダー) へ: スクリーナーがそのエスカレーションを差し戻した (取り下げで、マスターには上げていない。リーダーが上げたものでリーダーが決められるとされたときも、{WHY} がそう言って届く)",
     placeholders: ["ID", "TITLE", "WHY"],
-    text: `!{ID}「{TITLE}」はまだマスターに上げていません: {WHY}\nまだマスターが要るなら、理由を踏まえて書き直し、${RAISE_NEW} (取り下げ済みなので escalation edit では直せず、同じ文面のままの escalation reraise は断られます)。工程の承認として上げるよう言われたなら --step <工程> を付けます (--step 付きはスクリーナーを通らずマスターのボードに出ます)。自分で決められることなら、決めて進めてください。`,
+    text: `!{ID}「{TITLE}」はまだマスターに上げていません: {WHY}\nまだマスターが要るなら、理由に返事をして上げ直してください (取り下げ済みなので escalation edit では直せません)。${sentBackWays("{ID}")}工程の承認として上げるよう言われたなら --step <工程> を付けます (--step 付きはスクリーナーを通らずマスターのボードに出ます)。自分で決められることなら、決めて進めてください。`,
   },
   withdrawn_moved: {
     about:
@@ -205,27 +233,21 @@ export const INJECTED_TEXTS = {
   },
   start_member: {
     about:
-      "`start_member` の事実、リーダーへ: タスクに届く主メンバーがいない ({NEXT}: 次の手、`start_member_new` か `start_member_choose`。{WAITING}: 待っているもの、1 行ずつ、または空。{CARDS}: カードがすべて閉じているときの注記、または空)",
+      "`start_member` の事実、リーダーへ: タスクに届く担当がいない ({NEXT}: 次の手、`start_member_new` か `start_member_choose`。{WAITING}: 待っているもの、1 行ずつ、または空。{CARDS}: カードがすべて閉じているときの注記、または空)",
     placeholders: ["TASK", "TITLE", "NEXT", "WAITING", "CARDS"],
-    text: "%{TASK} に動ける主担当がいません。{NEXT}{CARDS}{WAITING}",
+    text: "%{TASK} に動ける担当がいません。{NEXT}{CARDS}{WAITING}",
   },
   start_member_new: {
     about:
       "タスクにエージェントが 1 つもないときの `start_member` の次の手 ({TASK})",
     placeholders: ["TASK"],
-    text: "devhub --tell agent new --task {TASK} --primary --profile <p> … (Issue のタスクなら issue assign <url> --task {TASK} --primary …) で主担当を起動してください。",
+    text: "devhub --tell agent new --task {TASK} --profile <p> … (Issue のタスクなら issue assign <url> --task {TASK} …) で担当を起動してください。",
   },
   start_member_choose: {
     about:
-      "タスクにエージェントはいるが届く主メンバーがいないときの `start_member` の次の手 ({AGENTS}: 各エージェントを 1 行で: 名前、ハンドル、状態、モデル、最後の作業)",
+      "タスクにエージェントはいるが届く担当がいないときの `start_member` の次の手 ({AGENTS}: 各エージェントを 1 行で: 名前、ハンドル、状態、モデル、最後の作業)",
     placeholders: ["TASK", "AGENTS"],
-    text: "エージェント:\n{AGENTS}\n続けさせる一人を devhub --tell task primary {TASK} <agent> で主担当にし (止まっていても DevHub が再開します)、要らないものは task unbind {TASK} <agent> で外してください。どれも続けられなければ agent new --task {TASK} --primary … で起動してください。",
-  },
-  stale_members: {
-    about:
-      "`stale_members` の事実、リーダーへ: 主メンバー以外のタスクのエージェントが閉じている ({AGENTS}: 1 行ずつ: 名前、ハンドル、状態、モデル、最後の作業)",
-    placeholders: ["TASK", "AGENTS"],
-    text: "%{TASK} に止まった副担当がいます:\n{AGENTS}\n仕事が残っていなければ devhub --tell task unbind {TASK} <agent> で外してください。主担当にするなら task primary {TASK} <agent>、続けさせるなら agent resume <agent> です。",
+    text: "エージェント:\n{AGENTS}\n続けさせる一人を、止まっていれば devhub --tell agent resume <agent>、動いていれば task bind {TASK} <agent> で担当にしてください。どれも続けられなければ agent new --task {TASK} … で起動してください。",
   },
   cleanup_leftovers: {
     about:
@@ -320,14 +342,14 @@ export const INJECTED_TEXTS = {
     about:
       "リーダー (fork か、DevHub のメッセージへのメインリーダーの番) の番が終わったとき、短い問いのセッションに、マスターの読まないその最後の言葉にマスター宛てのものがあるかを読ませる問い。答えは YES か NO の 1 行 ({WORDS}: リーダーの最後の言葉)",
     placeholders: ["WORDS"],
-    text: "次は、DevHub の Orchestrator のリーダー (AI) が自分の番の最後に書いた言葉です。マスター (人) はこの言葉を読みません。マスターが見るのはボードのエスカレーションだけです。\n\nこの言葉に、マスターに読んでほしいことが含まれるかを判定してください。\n- 含まれる: マスターへの質問・確認・相談・依頼・提案、マスターに宛てた報告・気づき・注意 (「マスターへ」「ご確認ください」「〜でよいですか」など)。\n- 含まれない: 自分が何を決め、誰に何を渡し、何をしたかの記録だけ (エスカレーションを上げた、という記録も含まれない)。\n\n答えは 1 行だけ: 含まれるなら YES、含まれないなら NO。\n\n--- リーダーの言葉 ---\n{WORDS}",
+    text: "次は、DevHub の Orchestrator のリーダー (AI) が自分の番の最後に書いた言葉です。マスター (人) はこの言葉を読みません。マスターが見るのはボードのエスカレーションだけです。\n\nこの言葉に、マスターが読まないと困ることが含まれるかを判定してください。\n- 含まれる: マスターが答えるか動くまで先へ進まない質問・依頼 (「〜でよいですか」「〜してください」とマスターに求めている) で、エスカレーションや困りごととして上げたとは書かれていないもの。\n- 含まれない: それ以外のすべて。何を決め、誰に何を渡し、何をしたかの記録、状況の説明、気づき・感想・見通し、マスター宛ての口調の報告、すでに上げたものの話、自分で進めるつもりの提案。\n迷ったら含まれないとしてください。\n\n答えは 1 行だけ: 含まれるなら YES、含まれないなら NO。\n\n--- リーダーの言葉 ---\n{WORDS}",
   },
   unseen_words: {
     about:
       "リーダー (fork かメインリーダー) へ、マスターの読まない番の最後の言葉にマスター宛てのものがあると unseen_words_question が読んだとき: それはマスターに届いていない、伝えるならエスカレーションで。1 つの番に 1 度だけで、これへの返事は読まない ({WORDS}: リーダーの最後の言葉、引用)",
     placeholders: ["WORDS"],
     inside: { name: "system_prefix" },
-    text: "この番の最後に書いた次の言葉は、マスターに届いていません。マスターが見るのはボードのエスカレーションだけで、リーダーの会話は読みません。\n\n{WORDS}\n\nマスターに伝えること・聞くことがあるなら、devhub --tell escalation new --task <タスク> --title … --body - で上げてください (本文だけで読めるように。タスクに当たらない話なら先に task new で置く)。マスター宛てでなければ、何もせずにこの番を終えてください。",
+    text: "この番の最後の次の言葉には、マスターの答えか行動を待つものがあるようですが、マスターはリーダーの会話を読みません。\n\n{WORDS}\n\nマスターの答えが要るなら、devhub --tell escalation new --task <タスク> --title … --body - で上げてください (本文だけで読めるように。タスクに当たらない話なら先に task new で置く)。要らなければ、何もせずにこの番を終えてください。",
   },
   gate_check_note: {
     about: "ゲートの確認役に渡すゲートのあと",
@@ -362,7 +384,7 @@ export const INJECTED_TEXTS = {
     about:
       "メインのリーダーへ、マスターの答えを伝える 1 つのメッセージ (写しなら answered_words と言葉のあと、自分で運ぶ配送ならその中) の最後: その答えで片付くほかの開いたエスカレーションにも当てはめる ({ID}: エスカレーション)",
     placeholders: ["ID"],
-    text: `■ この答えのあとにすること\n同じ理由で決まるほかの開いているエスカレーション (devhub --tell escalation list) にも当ててください (${NO_PROXY_FOR_MASTERS_OWN}): 代理判断待ちなら devhub --tell escalation screen N answer --text "<メンバーへの言葉>" --reason "!{ID} のマスターの答えと同じ理由"、前提がなくなったものは devhub --tell escalation withdraw N --note "<なぜ>"。ボードのものに答えるのはマスターだけです。`,
+    text: `■ この答えのあとにすること\n同じ理由で決まるほかの開いているエスカレーション (devhub --tell escalation list) にも当ててください (${NO_PROXY_FOR_MASTERS_OWN}): 代理判断待ちなら devhub --tell escalation screen N answer --text "<メンバーへの言葉>" --reason "!{ID} のマスターの答えと同じ理由"、前提がなくなったものは devhub --tell escalation withdraw N --note "<なぜ>"。`,
   },
   memory_head: {
     about:
@@ -447,11 +469,11 @@ export const INJECTED_TEXTS = {
     placeholders: [],
     text: "バックグラウンドの作業 (コマンド、サブエージェント) は使わないでください。前景で動かし、結果をすべて受け取ってから番を終えてください。これは使い捨てのタスクで、番が終わると DevHub がタスクを閉じてあなたも止めます。この CLI ではバックグラウンドの作業がいつ終わるかを DevHub が知ることができず、終わるのを待てません。",
   },
-  background_wait: {
+  leader_work_stopped: {
     about:
-      "バックグラウンドの作業を待っているリーダーのセッションへ ({SECONDS}: 待っている時間)",
-    placeholders: ["SECONDS"],
-    text: "バックグラウンドの作業を {SECONDS} 秒待っています。待たずにこの番を終えてください (作業は止めていません)。1 分以上かかることはエージェントに渡します。",
+      "長く続いた処理を DevHub が停止したリーダーのセッションへ ({LENGTH}: 停止するまでの時間。{WORKS}: 停止した処理)",
+    placeholders: ["LENGTH", "WORKS"],
+    text: "{LENGTH}以上続いた処理があったため、DevHub が停止しました: {WORKS}。リーダーの番が塞がるとキューが詰まり、ほかのイベントが処理されずに停滞します。同じ処理をやり直したり、別の形で待ったりしないでください。複雑な処理や待機を伴うものは、調査の段階から別のタスクとして起票し (task new)、エージェントをアサインしてください (agent new / issue assign)。担当がもういるなら agent send で頼みます。そのうえで、この番の残りを片付けて番を終えてください。変化は DevHub が知らせます。",
   },
   trouble_reading: {
     about:
@@ -469,7 +491,7 @@ export const INJECTED_TEXTS = {
     about:
       "ワークスペースのグループのメンバーへ、各 Context の最初のグループメッセージの頭で ({WORKSPACE}: ワークスペース。{HANDLE}: そのハンドル。{MEMBERS}: `handle (kind)` をつないだもの。docs/group-chat.md)",
     placeholders: ["WORKSPACE", "HANDLE", "MEMBERS"],
-    text: "あなたはグループ「{WORKSPACE}」のメンバー {HANDLE} です (メンバー: {MEMBERS})。あなたの番に、前回からの会話 (各自の最終発言) がまとめて届きます。返答の最後の文章が全員に届くあなたの発言です。ほかのメンバーの意見が要るときだけ devhub --tell group ask <handle> で番を渡します (渡さなければ番はマスターに戻ります)。足すことがなければ短くそう言ってください。",
+    text: "あなたはグループ「{WORKSPACE}」のメンバー {HANDLE} です (メンバー: {MEMBERS})。あなたの番に、前回からの会話 (各自の最終発言) がまとめて届きます。返答の最後の文章が全員に届くあなたの発言です。ほかのメンバーの返事が要るときだけ、発言に「@handle 」と書いて呼びます (番の中で devhub --tell group ask <handle> としても同じ。@全員 は全員)。呼ばれた者だけに次の番が来て、誰も呼ばなければ番はマスターに戻ります。名前を出すだけなら @ を付けません。足すことがなければ短くそう言ってください。",
   },
   group_header: {
     about:

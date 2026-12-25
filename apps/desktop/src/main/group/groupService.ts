@@ -486,27 +486,27 @@ export class GroupService {
 
 	/**
 	 * The person's message: to the members it `@mentions`, in the order
-	 * mentioned, or to every member in an order drawn now (recorded with
-	 * it). A mention of no member sends nothing: it is logged and refused.
+	 * mentioned, or for `@全員` to every member in an order drawn now
+	 * (recorded with it); with no mention, to nobody: said and no more. A
+	 * mention of no member sends nothing: it is logged and refused.
 	 */
 	send(workspaceId: string, text: string): void {
 		const state = this.state(workspaceId);
 		if (state.members.length === 0)
 			throw new GroupRefused("グループにメンバーがいません。");
-		const { agentIds, unknown } = mentionsIn(text, state.members);
+		const { agentIds, everyone, unknown } = mentionsIn(text, state.members);
 		if (unknown.length > 0) {
 			const words = `宛先 ${unknown.map((one) => `@${one}`).join(", ")} はメンバーではないため、送信しませんでした。`;
 			this.#step(workspaceId, { kind: "note", text: words });
 			throw new GroupRefused(words);
 		}
-		const drawn = agentIds.length === 0;
 		this.#step(workspaceId, {
 			kind: "person",
 			text,
-			order: drawn
+			order: everyone
 				? this.#draw(state.members.map((one) => one.agentId))
 				: agentIds,
-			drawn,
+			drawn: everyone,
 		});
 	}
 

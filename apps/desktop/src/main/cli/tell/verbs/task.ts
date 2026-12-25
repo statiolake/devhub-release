@@ -93,7 +93,6 @@ export function taskVerbs(
 	| "task-link"
 	| "task-unlink"
 	| "task-bind"
-	| "task-primary"
 	| "task-unbind"
 	| "task-done"
 	| "task-drop"
@@ -283,27 +282,18 @@ export function taskVerbs(
 			};
 		},
 		"task-bind": async (command, call) => {
-			const agents = command.agents.map((name) => call.agent(name));
-			const ids = agents.map((agent) => agent.id);
+			const agent = call.agent(command.agent);
 			// A task's close and drop end its agents.
 			await permitOver(
 				ports,
 				call,
-				agents,
+				[agent],
 				(names) =>
 					`エージェント${names}を ${taskMark(command.id)} に付ける (タスクを閉じるか外すと、一緒に終わる)`,
 			);
 			const task = said(
-				ports.orchestrator.tasks.bindTask(command.id, ids, command.role),
+				ports.orchestrator.tasks.bindTask(command.id, agent.id),
 			);
-			return {
-				message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
-				data: task,
-			};
-		},
-		"task-primary": (command, call) => {
-			const id = boundAgentOf(ports, call, command.id, command.agent);
-			const task = said(ports.orchestrator.tasks.choosePrimary(command.id, id));
 			return {
 				message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
 				data: task,
@@ -434,7 +424,7 @@ async function newTask(
 			? "計画の中で待ちます。前のものが満たされると、DevHub がリーダーにメンバーを始めるよう頼みます。"
 			: // The same with the run slots free or full: a start given now
 				// waits for a slot by itself (the queue is transparent).
-				`エージェントは agent new --task ${String(task.id)} … か issue assign <url> --task ${String(task.id)} … で始めるか、いるものを task bind ${String(task.id)} <a> --primary で付けてください。`;
+				`エージェントは agent new --task ${String(task.id)} … か issue assign <url> --task ${String(task.id)} … で始めるか、いるものを task bind ${String(task.id)} <a> で付けてください。`;
 	const said = ports.orchestrator.board.taskWire(task);
 	return {
 		message: [

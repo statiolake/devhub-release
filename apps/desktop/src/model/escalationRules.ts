@@ -72,10 +72,11 @@ import {
   type EscalationAnswer,
   type EscalationAnsweredBy,
   type EscalationScreener,
+  type ScreenerReturn,
   type NewEscalation,
   type ShownHeads,
 } from "./escalations.js";
-import { RAISE_NEW } from "./ruleCards.js";
+import { RAISE_NEW, sentBackWays } from "./ruleCards.js";
 import { NOT_HELD_SHOWN } from "./archive.js";
 import { unknownRefusal } from "./archiveForAgents.js";
 import type { TasksFile } from "./tasksFile.js";
@@ -254,7 +255,7 @@ export function howToReword(one: Escalation): string {
     case "withdrawn": {
       const back = screenerSentBack(one);
       if (back !== undefined)
-        return `${ref} はスクリーナーが${back.verdict === "return" ? "差し戻した" : "リーダーが決められるとした"}ものなので、同じ文面のままでは上げ直せません (${back.reason})。escalation edit で直せるのは下書きだけです。${back.verdict === "leader" ? "自分で決めて進めるか、" : ""}理由を踏まえて書き直し、${RAISE_NEW}。`;
+        return `${ref} はスクリーナーが${back.verdict === "return" ? "差し戻した" : "リーダーが決められるとした"}ものです (${back.reason})。上げ直すには、その理由への返事が要ります。escalation edit で直せるのは下書きだけです。${back.verdict === "leader" ? "自分で決めて進めるか、" : ""}${sentBackWays(id)}`;
       return `${ref} は取り下げられています (withdrawn${one.withdrawn?.note === undefined ? "" : `: ${one.withdrawn.note}`})。escalation edit で直せるのは下書きだけです。同じ文面のまま要るなら escalation reraise ${id} で上げ直せます (題・本文・種類・ボタン・リンク・添付などはそのまま)。文面を変えるなら、上げ直さず ${RAISE_NEW}。`;
     }
     case "screening":
@@ -390,8 +391,9 @@ export function withdrawRefusal(
 
 /**
  * The verdict by which the screener sent withdrawn `one` back to its raiser:
- * `return`, or, the leader's own, `leader` (the leader's to decide). The same
- * words raised again would be judged the same: never reraised as they are.
+ * `return`, or, the leader's own, `leader` (the leader's to decide). Raised
+ * again, it takes its raiser's reply to that (`returnsAnswered`): the same
+ * words with nothing said would be judged the same.
  */
 function screenerSentBack(
   one: Escalation,
@@ -673,19 +675,47 @@ export function withdrawInFile(
 }
 
 /**
+ * What the screener is to be shown of the times `id` was sent back
+ * (`Escalation.returns`), now that its raiser answers the last with `reply`,
+ * raising again on `taskId`. Refused where nothing was sent back.
+ */
+export function returnsAnswered(
+  file: TasksFile,
+  id: EscalationId,
+  reply: string,
+  taskId: TaskId,
+): readonly ScreenerReturn[] {
+  const old = escalationIn(file, id);
+  const back = screenerSentBack(old);
+  if (back === undefined || escalationState(old) !== "withdrawn")
+    refuse(
+      `${escalationRef(id)} はスクリーナーに差し戻されたものではないので、--reply は付けられません。--reply${old.taskId === taskId ? "" : " と --returned"} を外してください。`,
+    );
+  if (old.taskId !== taskId)
+    refuse(
+      `${escalationRef(id)} は ${taskMark(old.taskId)} のものなので、${taskMark(taskId)} のエスカレーションの --returned には付けられません。`,
+    );
+  if (reply.trim() === "")
+    refuse(
+      `--reply が空です。差し戻しの理由 (${back.reason}) への返事を書いてください。`,
+    );
+  return [...(old.returns ?? []), { reason: back.reason, reply: reply.trim() }];
+}
+
+/**
  * The escalation to raise again for withdrawn `id` (`escalation reraise`):
  * a new escalation, the withdrawn one as it was — its title and body, kind,
  * step or event, buttons, recommendation, links and contact. Never
  * reworded: changed words are a new escalation (`RAISE_NEW`). Refused when
  * `id` was not withdrawn (an answered one's follow-up is new), and when the
- * screener sent it back (`return`, or, the leader's own, `leader`): the
- * same words would be judged the same, so its reason is said and what to
- * do instead. Raising it is `raiseEscalation`'s; its attachments are
+ * screener sent it back and no `reply` to its reason comes with it
+ * (`returnsAnswered`). Raising it is `raiseEscalation`'s; its attachments are
  * copied by the caller.
  */
 export function reraiseRequest(
   file: TasksFile,
   id: EscalationId,
+  reply?: string,
 ): NewEscalation {
   const old = file.escalations.find((one) => one.id === id);
   if (old === undefined)
@@ -698,9 +728,13 @@ export function reraiseRequest(
     );
   if (
     escalationState(old) !== "withdrawn" ||
-    screenerSentBack(old) !== undefined
+    (screenerSentBack(old) !== undefined && reply === undefined)
   )
     refuse(howToReword(old));
+  const returns =
+    reply === undefined
+      ? old.returns
+      : returnsAnswered(file, id, reply, old.taskId);
   const kind = old.kind;
   return {
     taskId: old.taskId,
@@ -716,6 +750,7 @@ export function reraiseRequest(
     ...(old.suppress === undefined ? {} : { suppress: old.suppress }),
     ...(old.agentId === undefined ? {} : { agentId: old.agentId }),
     // Its words as they were: so is its raiser's word on a visual.
+    ...(returns === undefined ? {} : { returns }),
     ...(old.noVisualAppropriate === true
       ? { noVisualAppropriate: true as const }
       : {}),

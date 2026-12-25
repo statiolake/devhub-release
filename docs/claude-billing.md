@@ -129,10 +129,11 @@ room for it in the limit.
 
 Which requests those are is kept in `api-periods.json` (`claudeBilling.ts`):
 each stretch of time an Agent ran on API, with the **Claude session** it ran
-then (its machine and session id). A Claude request in the transcripts counts
-when its session has a period covering its time (`billedAt`,
-`apiBilledTotals`) — whether its Agent is still open, closed, or ever shown
-in the Token Manager. The session enters the period from what each GUI Agent's
+then (its machine and session id). A Claude request is marked as the API's where
+it is kept ([token-manager.md](token-manager.md)), and stays so: one heard as it
+is answered, when its Agent has a period covering its time (`billedTo`); one
+read in a transcript, when its session has (`billedAt`) — whether its Agent is
+still open, closed, or ever shown in the Token Manager. The session enters the period from what each GUI Agent's
 conversation says of it (`AgentRounds`): each start on the API opens a period,
 with the session its Agent was last seen running; a new session's period gets
 it as soon as its CLI names it (from the period's start), and a different session seen
@@ -163,8 +164,7 @@ tasks' list), or Restart session.
 **A question on the side counts as a turn does.** `/btw` is answered by a fork
 that keeps no session ([agent-gui.md](agent-gui.md), "A question on the side"),
 so it is in no transcript: what it used is read off the fork's own output and
-kept in `api-asides.json` (`apiAsides.ts`), and the spend is the sum of both
-(`ApiUse`). A fork stopped before its result counts what its answer said when
+kept as any request is (`TokenReports.asideUsed`). A fork stopped before its result counts what its answer said when
 it began, so its output is short; one that said nothing counts nothing. A
 fork of an Agent on the API is given the key as the Agent's start is
 ("Where the key is"), in a file of its own on the Agent's machine, removed
@@ -176,17 +176,19 @@ or with a key that cannot be read, a question to an Agent on the API is refused
 with why, where a start of the Agent itself would go back to the subscription.
 It can be asked again once the Agent has.
 
-The transcripts are read for the sum itself: each time the spend is summed
-(at most every 30 seconds, `ApiSpend`), the figure comes from what is read so
-far and a new reading starts, so new requests show within about a minute
-without the Token Manager open. The Token Manager's **API** total is the same
-sum over the same periods. A request that several sessions' files hold (a
-session forked or gone on with) is counted once, for whichever of them was on
-the API when it was made (`IndexedRecord.copies`).
+An Agent's request counts as soon as it is answered, on this Mac or an SSH host:
+the spend is summed again, and the Usage popup redraws (`ApiSpend.used`). The
+transcripts are read for the sum too, for what the live output does not have
+(all of a subagent's output, what ran while DevHub was closed): each time the
+spend is summed (at most every 30 seconds) a new reading starts, a host's at most
+once a minute, and once it is over the spend is summed again. The Token
+Manager's **API** total is the same sum. A request that several sessions' files
+hold (a session forked or gone on with) is one row, the API's when any of them
+was on it when it was made.
 
 **A sum that is not whole allows nothing** (`BilledCost`'s `unread`). Until
 this Mac's Claude transcripts are read to their end — after DevHub starts, or
-after the index is made anew — or while one of them cannot be read, the month
+after the database is made anew — or while one of them cannot be read, the month
 may be past the limit already. No Agent is given the key then; a start that
 wants it waits for the reading (`SPEND_READ_MS`, 20 seconds) and is on the
 subscription after that, until the sum is whole and the next round moves it.

@@ -232,41 +232,6 @@ describe("the グラフ tab", () => {
     expect(popover).toHaveTextContent("acme/app#9");
   });
 
-  it("says on a gate's details why its command's last run did not meet it", () => {
-    const ran = Date.now() - 5 * 60_000;
-    const { stalled: _stalled, ...gateBase } = PLAN.plan.gates[0]!;
-    mount({
-      ...PLAN,
-      plan: {
-        gates: [
-          {
-            ...gateBase,
-            conditions: [
-              {
-                words: "cmd 'gh pr checks 9'",
-                short: "「gh pr checks 9」が成功したら",
-                full: "「gh pr checks 9」が成功したら",
-                unmet: {
-                  at: ran,
-                  words:
-                    "コマンドが見つからない（終了コード 127）「sh: 1: gh: not found」",
-                },
-              },
-            ],
-          },
-        ],
-      },
-    });
-    toGraph();
-    const gate = screen.getByRole("button", { name: /^ゲート 1 /u });
-    gate.focus();
-    fireEvent.keyDown(gate, { key: "Enter" });
-    const popover = screen.getByRole("dialog", { name: /^ゲート 1 /u });
-    expect(popover.querySelector("[data-unmet]")).toHaveTextContent(
-      "の実行では満たされていない: コマンドが見つからない（終了コード 127）「sh: 1: gh: not found」",
-    );
-  });
-
   it("opens a gate's details over it from the keyboard: every condition, who, when, what waits", () => {
     mount(PLAN);
     toGraph();

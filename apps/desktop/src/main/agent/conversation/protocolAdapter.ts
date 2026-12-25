@@ -29,6 +29,7 @@
  * half-updated (`TranscriptWriter`, which keeps what every adapter needs).
  */
 
+import type { LiveRequest } from "../../../model/tokenRequest.js";
 import type { TranscriptFold } from "../../../model/transcriptFold.js";
 import type { SessionId } from "../../../model/ids.js";
 import type {
@@ -150,6 +151,11 @@ export interface AdapterStep {
 	readonly events: readonly ConversationEvent[];
 	/** Lines the protocol requires DevHub to write back at once. */
 	readonly replies: readonly string[];
+	/**
+	 * Requests to a model the line says were answered, and what each used so
+	 * far: one said more than once has the same key. Absent: none.
+	 */
+	readonly used?: readonly LiveRequest[];
 }
 
 export interface ProtocolAdapter {

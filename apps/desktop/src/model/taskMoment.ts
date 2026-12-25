@@ -21,6 +21,7 @@ import { type WorkflowReading } from "./projectWorkflow.js";
 import { type CardsState } from "./cardTree.js";
 import type { Agent } from "./agent.js";
 import { mutes } from "./escalationKinds.js";
+import { isChildAgent, PARENT_KEY } from "./ownSessions.js";
 import {
   escalatedOn,
   escalationState,
@@ -175,7 +176,13 @@ export interface Stood {
  * waiting.
  */
 export function memberOf(moment: TaskMoment): MemberState {
-  return memberStateOf(moment.taken.filter(turnReadable), {
+  const { taken, now } = moment;
+  const members = new Set<string>(taken.map((one) => one.id));
+  // A member's children are its work, as its CLI's own subagents are.
+  const children = now.agents.filter(
+    ({ meta }) => isChildAgent(meta) && members.has(meta[PARENT_KEY] ?? ""),
+  );
+  return memberStateOf([...taken, ...children].filter(turnReadable), {
     runs: moment.running,
     // A turn just ended, its commits being read: the nag waits for the
     // fingerprint that includes them.
@@ -276,12 +283,7 @@ export function notReadKinds(moment: TaskMoment): ReadonlySet<RowKind> {
   )
     out.add("no_progress");
   if (!loopReads(moment))
-    for (const kind of [
-      "start_member",
-      "stale_members",
-      "no_progress",
-    ] as const)
-      out.add(kind);
+    for (const kind of ["start_member", "no_progress"] as const) out.add(kind);
   // Its cards' facts and its member's HEAD are `no_progress`'s marks: one not
   // read now is not the task moving, so its row stands as it is.
   if (!factsRead || (task.agents.length > 0 && !head.read))

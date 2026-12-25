@@ -111,6 +111,7 @@ agent meta ${TARGET} set role reviewer
 agent meta ${TARGET}
 agent read ${TARGET}
 agent send ${TARGET} --text hello
+agent child --text look
 agent interrupt ${TARGET}
 agent ask ${TARGET} --text which
 agent goal ${TARGET} --text finish
@@ -176,16 +177,15 @@ task deps set 1=2
 task priority set 1 2
 task plan
 task gate new --before 1 --until time:2026-11-10T09:00Z --expect 3d
-task gate new --before 1 --until 'cmd:'\\''make ok'\\'' every=10m' --expect 3d --by agent=${MEMBER}
+task gate new --before 1 --until 'changed:acme/web#9' --expect 3d --by agent=${MEMBER}
 task gate pass g1
 task gate wait g1 --note later
 task gate edit g1 --expect 2h
 task gate remove g1
 task link 1 https://github.com/o/app/pull/2
 task unlink 1 https://github.com/o/app/pull/2
-task bind 2 ${TARGET} --primary
+task bind 2 ${TARGET}
 task unbind 1 ${MEMBER}
-task primary 1 ${MEMBER}
 task done 1 --body B --no-visual-appropriate
 task drop 1
 task cleanup 1
@@ -294,7 +294,7 @@ async function world(given: { readonly grants: readonly string[] }) {
 	ports.store.transaction(() => {
 		service.tasks.newTask({ title: "一" });
 		service.tasks.newTask({ title: "二" });
-		service.tasks.bindTask(taskId(1), [MEMBER], "primary");
+		service.tasks.bindTask(taskId(1), MEMBER);
 		ports.store.setOrchestrator(ORCHESTRATOR);
 	});
 	service.leaderTurns.assign(ORCHESTRATOR);

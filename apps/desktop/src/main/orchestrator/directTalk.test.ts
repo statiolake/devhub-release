@@ -94,7 +94,7 @@ describe("the person's words", () => {
 	it("are not told for a maintenance turn, or for an agent the orchestrator set going", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",
@@ -131,8 +131,8 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 	it("writing to a task's agent starts direct talk: a fact on the agent, the notice before their words, no escalation", async () => {
 		const run = world({ personSaid: "テストも足して" });
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
-		run.service.tasks.bindTask(task.id, [OTHER], "secondary");
+		run.store.bind(task.id, { agentId: OTHER, name: "b" }, run.clock.now);
+		run.store.bind(task.id, { agentId: WORKER, name: "a" }, run.clock.now);
 		expect(run.service.board.wire().agentStates[WORKER]?.orchestrated).toBe(
 			true,
 		);
@@ -162,7 +162,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 	it("switched on from the banner, tells the agent; switched off, the member is told and the leader catches up by direct_talk", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([
 			{ agent: WORKER, text: directEnterMessage() },
@@ -206,7 +206,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 	it("holds back what DevHub sends the agent while on — no nag, no stalled, however long — and lets it go after; the person's own instruction goes at once", async () => {
 		const run = world();
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.directTalk.setDirectTalk(WORKER, true);
 		run.to.length = 0;
 		// The person's words are no event: never held,
@@ -243,7 +243,7 @@ describe("direct talk: the person talking to an agent the orchestrator manages",
 			personSaid: "やっぱり staging だけで",
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const one = run.service.escalations.raise({
 			origin: "leader",
 			kind: "question",

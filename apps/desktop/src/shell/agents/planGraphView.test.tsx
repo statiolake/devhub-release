@@ -508,11 +508,11 @@ describe("the グラフ tab", () => {
         moving: [
           taskWire({
             id: taskId(2),
-            title: "主担当あり",
+            title: "担当あり",
             primaryAgentId: anAgentId("a1"),
             agents,
           }),
-          taskWire({ id: taskId(3), title: "主担当なし", agents }),
+          taskWire({ id: taskId(3), title: "担当なし", agents }),
         ],
       }),
     });
@@ -520,8 +520,8 @@ describe("the グラフ tab", () => {
     const named = (name: RegExp) =>
       screen.getByRole("button", { name }).querySelector(".mac-place-chip-name")
         ?.textContent;
-    expect(named(/主担当あり/u)).toBe("実装");
-    expect(named(/主担当なし/u)).toBeUndefined();
+    expect(named(/担当あり/u)).toBe("実装");
+    expect(named(/担当なし/u)).toBeUndefined();
   });
 
   it("shows no flag for a deadline's risk or a void gate: the node says its state alone", () => {

@@ -1108,15 +1108,17 @@ export function ConversationSurface({
                                         </div>
                                       </div>
                                       {following ? null : (
-                                        <button
-                                          type="button"
-                                          className="mac-button conversation-latest"
-                                          data-size="small"
-                                          onClick={jumpToLatest}
-                                        >
-                                          <ArrowDownIcon />
-                                          {unseen ? "新しい出力" : "最新"}
-                                        </button>
+                                        <div className="conversation-latest">
+                                          <button
+                                            type="button"
+                                            className="mac-button"
+                                            data-size="small"
+                                            onClick={jumpToLatest}
+                                          >
+                                            <ArrowDownIcon />
+                                            {unseen ? "新しい出力" : "最新"}
+                                          </button>
+                                        </div>
                                       )}
                                     </div>
                                     {maximized !== undefined ? (

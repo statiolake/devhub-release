@@ -66,7 +66,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「Escalati
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "ビルドを掃除" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		const ask = (
 			value: PermissionAsk | undefined,
@@ -393,7 +393,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 	const setup = () => {
 		const run = world(undeclinable);
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		const ask = (
 			value: QuestionAsk | undefined,
@@ -435,7 +435,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		const agent = run.agents.find((one) => one.id === WORKER) as {
 			question?: unknown;
 		};
@@ -473,7 +473,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		(
 			run.agents.find((one) => one.id === WORKER) as { question?: unknown }
 		).question = ASK;
@@ -1140,7 +1140,7 @@ describe("a member's question while off (queued, said so, given once on)", () =>
 	};
 	const setup = (run = world(undeclinable)) => {
 		const task = run.service.tasks.newTask({ title: "移行" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		return { run, task };
 	};
@@ -1361,7 +1361,7 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "ステージングを確かめる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		return { run, task, declined };
 	};
@@ -1538,7 +1538,7 @@ describe("DevHub's question about a secret, for a task's member (docs/orchestrat
 			},
 		});
 		const task = run.service.tasks.newTask({ title: "ステージングを確かめる" });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.status(WORKER, "working");
 		return { run, task, refused };
 	};

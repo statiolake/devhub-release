@@ -37,11 +37,7 @@ describe("direct talk", () => {
 	it("in direct talk, refuses the orchestrator's acts on the agent and the agent's escalations, and no one else's", async () => {
 		const { service, ports } = orchestrated();
 		const task = ports.service.tasks.newTask({ title: "移行" });
-		ports.service.tasks.bindTask(
-			task.id,
-			[anAgentId("aaaa1111-0000")],
-			"primary",
-		);
+		ports.service.tasks.bindTask(task.id, anAgentId("aaaa1111-0000"));
 		ports.service.directTalk.setDirectTalk(anAgentId("aaaa1111-0000"), true);
 		const worker = parsePaneOrigin("local\tscratch-id\taaaa1111-0000");
 		await expect(

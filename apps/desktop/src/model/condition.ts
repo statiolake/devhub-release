@@ -20,7 +20,6 @@ import { subjectKey, taskSubject } from "./subject.js";
 /** The kinds of the ledger: a row each while it holds, told as its rule says (`ROW_RULES`). */
 export const ROW_KINDS = [
   "start_member",
-  "stale_members",
   "no_progress",
   "start_failed",
   "wait_unrecorded",
@@ -73,7 +72,7 @@ const PERSON_KINDS = [
   "interrupt_failed",
   /** A member waits again as it was told not to. */
   "wait_again",
-  /** A leader's session waits on its background work. */
+  /** A leader's session runs on what DevHub stopped. */
   "leader_wait",
   /**
    * A task cannot go on without the person: an act for it that keeps failing,

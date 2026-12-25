@@ -7,7 +7,10 @@ import { escalationRef } from "../../../../model/raised.js";
 import { dateTime } from "../../../../model/clockTime.js";
 import { causeWords } from "../../../../model/escalations.js";
 import { screenerLine } from "../../../../model/ruleCards.js";
-import type { EscalationWire } from "../../../../ipc/orchestratorBoard.js";
+import type {
+	EscalationTold,
+	EscalationWire,
+} from "../../../../ipc/orchestratorBoard.js";
 import type { AttachmentFile } from "../../../orchestrator/attachments.js";
 
 /**
@@ -32,7 +35,7 @@ function originWords(one: EscalationWire): string {
 }
 
 /** An escalation, its question and its answer, as `escalation show` prints it. */
-export function escalationLines(one: EscalationWire): string[] {
+export function escalationLines(one: EscalationTold): string[] {
 	return [
 		`${escalationRef(one.id)} ${one.title}  [${one.state}]`,
 		originWords(one),
@@ -42,6 +45,10 @@ export function escalationLines(one: EscalationWire): string[] {
 		...(one.screener === undefined
 			? []
 			: [`スクリーナー: ${screenerLine(one.screener, one.origin, "message")}`]),
+		...(one.returns ?? []).flatMap(({ reason, reply }) => [
+			`前の差し戻し: ${reason}`,
+			`上げた者の返事: ${reply}`,
+		]),
 		...(one.links.length === 0 ? [] : [`links: ${one.links.join(" ")}`]),
 		`--- the question, ${dateTime(one.question.at)}`,
 		one.question.markdown,

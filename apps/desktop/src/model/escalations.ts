@@ -289,6 +289,12 @@ export interface Escalation extends Reported {
    */
   readonly screener?: EscalationScreener;
   /**
+   * How it was sent back before and what its raiser said to that, oldest
+   * first (`ScreenerReturn`): all the screener is shown of what came before,
+   * never the earlier words themselves, so it still judges this text alone.
+   */
+  readonly returns?: readonly ScreenerReturn[];
+  /**
    * The escalation summarised by the screener in its verdict's reply
    * (`model/screener.ts`): internal, never
    * shown to the person — what the main leader is told the escalation was
@@ -369,6 +375,14 @@ export interface LeaderCopy {
    * message.
    */
   readonly words: readonly PersonWords[];
+}
+
+/** One time the screener sent an escalation back, and its raiser's reply. */
+export interface ScreenerReturn {
+  /** The screener's reason, in its words. */
+  readonly reason: string;
+  /** What the raiser said to it when raising again (`--reply`). */
+  readonly reply: string;
 }
 
 /** `Escalation.draft`: whether it was shown before (`held`). */
@@ -550,6 +564,8 @@ export interface NewEscalation extends Reported {
   readonly condition?: Condition;
   /** What DevHub noticed raising it (`Escalation.checks`). */
   readonly checks?: readonly string[];
+  /** What was sent back before, with the raiser's replies (`Escalation.returns`). */
+  readonly returns?: readonly ScreenerReturn[];
   /** The raiser's `--no-visual-appropriate` (`Escalation.noVisualAppropriate`). */
   readonly noVisualAppropriate?: true;
 }
@@ -694,6 +710,7 @@ export function createEscalation(
     ...(request.noVisualAppropriate === true
       ? { noVisualAppropriate: true as const }
       : {}),
+    ...(request.returns === undefined ? {} : { returns: request.returns }),
   };
 }
 

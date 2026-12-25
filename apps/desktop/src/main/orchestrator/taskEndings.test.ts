@@ -317,7 +317,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 			title: "着手済み",
 			issue: ISSUE_URL,
 		});
-		run.service.tasks.bindTask(worked.id, [WORKER], "primary");
+		run.service.tasks.bindTask(worked.id, WORKER);
 		run.status(WORKER, "working");
 		await expect(run.service.endings.dropTask(worked.id)).rejects.toThrow(
 			/動いているものがある/u,
@@ -344,9 +344,9 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 			},
 		});
 		const old = run.service.tasks.newTask({ title: "調査" });
-		run.service.tasks.bindTask(old.id, [WORKER], "primary");
+		run.service.tasks.bindTask(old.id, WORKER);
 		const next = run.service.tasks.newTask({ title: "修正" });
-		run.service.tasks.bindTask(next.id, [WORKER], "primary");
+		run.service.tasks.bindTask(next.id, WORKER);
 		const dropped = await run.service.endings.dropTask(old.id);
 		expect(put).toEqual([[]]);
 		expect(dropped).toEqual({ steps: [] });
@@ -354,7 +354,7 @@ describe("task drop: the leader removes a task with no card; one with an Issue i
 			WORKER,
 		]);
 		const other = run.service.tasks.newTask({ title: "別" });
-		run.service.tasks.bindTask(other.id, [WORKER], "primary");
+		run.service.tasks.bindTask(other.id, WORKER);
 		expect(await run.service.endings.dropTask(other.id)).toEqual({
 			steps: [`エージェント ${WORKER} を止めた`],
 		});
@@ -407,7 +407,7 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				: { readLeftovers: () => Promise.resolve(read()) }),
 		});
 		const task = run.service.tasks.newTask({ title: "移行", issue: URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.service.observe();
 		/** The member's `task done`: its `done` escalation. */
 		const report = async () =>
@@ -1112,10 +1112,10 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 				}),
 		});
 		const busy = run.service.tasks.newTask({ title: "動いている" });
-		run.service.tasks.bindTask(busy.id, [OTHER], "primary");
+		run.service.tasks.bindTask(busy.id, OTHER);
 		run.status(OTHER, "working");
 		const task = run.service.tasks.newTask({ title: "定時", ephemeral: true });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		run.later(10 * 60_000);
 		await tick();
 		const queued = run.logs.length;
@@ -1183,7 +1183,7 @@ describe('done = "auto": DevHub closes the task by rule where the state says (do
 			workflows: { "acme/7": [work, ...states] },
 		});
 		const task = run.service.tasks.newTask({ title: "移行", issue: ISSUE_URL });
-		run.service.tasks.bindTask(task.id, [WORKER], "primary");
+		run.service.tasks.bindTask(task.id, WORKER);
 		withPulls(run, run.store.task(task.id)!, [PR]);
 		run.service.observe();
 		const workflow = () =>
@@ -1298,7 +1298,7 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 				presentation: "gui",
 			});
 			const task = run.service.tasks.newTask({ title: `t${String(i)}` });
-			run.service.tasks.bindTask(task.id, [anAgentId(agent)], "primary");
+			run.service.tasks.bindTask(task.id, anAgentId(agent));
 			await run.inTurn(() => undefined, anAgentId(agent));
 			run.service.memberWords.instruct(task.id, "これも見て ![](shot.png)", [
 				shot,

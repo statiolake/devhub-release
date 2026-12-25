@@ -118,12 +118,11 @@ describe("what an ssh host asks past itself", () => {
 		}
 	});
 
-	it("a gate whose condition runs a command here is asked about, and any other only where it holds a task there is", async () => {
+	it("a gate made there only says something, and goes on", async () => {
 		const gate = (until: string) => [
 			...["task", "gate", "new", "--before", "%1"],
 			...["--until", until, "--expect", "2h"],
 		];
-		expect(await asked(gate("cmd:'true' every=2h"), TERMINAL)).toHaveLength(1);
 		expect(await asked(gate("external:the release"), TERMINAL)).toEqual([]);
 	});
 
@@ -145,11 +144,7 @@ describe("what an ssh host asks past itself", () => {
 		const { ports, service } = withHost();
 		ports.beyondHostWord = "no";
 		const task = ports.service.tasks.newTask({ title: "t" });
-		ports.service.tasks.bindTask(
-			task.id,
-			[anAgentId("dddd4444-0000")],
-			"primary",
-		);
+		ports.service.tasks.bindTask(task.id, anAgentId("dddd4444-0000"));
 		observeAll(
 			ports,
 			[agentAs({ id: anAgentId("dddd4444-0000"), name: "x" })],
@@ -229,8 +224,8 @@ describe("what an ssh host asks past itself", () => {
 			ports.service.leaderTurns.assign(ORCHESTRATOR);
 			const task = tasks.newTask({ title: "t" });
 			tasks.newTask({ title: "u" });
-			tasks.bindTask(task.id, [HERE], "primary");
-			tasks.bindTask(task.id, [THERE], "secondary");
+			ports.store.bind(task.id, { agentId: THERE, name: "b" }, ports.clock.now);
+			ports.store.bind(task.id, { agentId: HERE, name: "a" }, ports.clock.now);
 			const gate = waitingGate(ports);
 			const reporter = tellCaller(`local\tw1\t${HERE}`, THIS_MACHINE);
 			await viaSocket(
@@ -265,7 +260,7 @@ describe("what an ssh host asks past itself", () => {
 			expect(stands, line).toEqual(gate);
 			const { agents, primary } = ports.store.task(task.id)!;
 			expect([agents.map((one) => one.agentId), primary], line).toEqual([
-				[HERE, THERE],
+				[THERE, HERE],
 				HERE,
 			]);
 		}
@@ -278,7 +273,7 @@ describe("what an ssh host asks past itself", () => {
 			const { tasks } = made.ports.service;
 			tasks.newTask({ title: "t" });
 			tasks.newTask({ title: "u" });
-			tasks.bindTask(taskId(1), [HERE], "primary");
+			tasks.bindTask(taskId(1), HERE);
 			waitingGate(made.ports);
 			made.ports.beyondHostWord = "no";
 			const ask = async (
@@ -306,9 +301,8 @@ describe("what an ssh host asks past itself", () => {
 			);
 			const near = { about: expect.stringContaining("Claude 1"), tasks: [1] };
 			expect(await ask(["task", "unbind", "%1", HERE])).toEqual([near]);
-			expect(await ask(["task", "primary", "%1", HERE])).toEqual([near]);
 			// It is taken from the task it is on too.
-			expect(await ask(["task", "bind", "%2", HERE, "--primary"])).toEqual([
+			expect(await ask(["task", "bind", "%2", HERE])).toEqual([
 				{ ...near, tasks: [2, 1] },
 			]);
 			const { ports, ask: byLeader } = planned();
@@ -322,7 +316,7 @@ describe("what an ssh host asks past itself", () => {
 			const { ports, ask } = planned();
 			const { tasks } = ports.service;
 			tasks.newTask({ title: "v" });
-			tasks.bindTask(taskId(2), [THERE], "primary");
+			tasks.bindTask(taskId(2), THERE);
 			expect(await ask(["task", "after", "%2", "%1"])).toEqual([]);
 			expect(await ask(["task", "deps", "set", "2=1,3"])).toEqual([]);
 			const order = [{ about: "%1 のあとに %2", tasks: [2, 1] }];
@@ -351,7 +345,7 @@ describe("what an ssh host asks past itself", () => {
 		it("asks about what makes another's task wait, and not its own", async () => {
 			const { ports, ask } = planned();
 			ports.service.tasks.newTask({ title: "v" });
-			ports.service.tasks.bindTask(taskId(2), [THERE], "primary");
+			ports.service.tasks.bindTask(taskId(2), THERE);
 			const until = ["--until", "external:the release", "--expect", "2h"];
 			const made = ["--title", "w"];
 			const by = ["--by", "upstream"];
@@ -401,18 +395,11 @@ describe("what an ssh host asks past itself", () => {
 
 		it("lets a host's Agent change the gates of its own task, and its own binding", async () => {
 			const { ports, ask } = planned();
-			ports.service.tasks.bindTask(taskId(2), [THERE], "primary");
+			ports.service.tasks.bindTask(taskId(2), THERE);
 			expect(await ask(["task", "unbind", "%2", THERE])).toEqual([]);
 			expect(await ask(["task", "gate", "remove", "g1"])).toHaveLength(1);
-			ports.service.tasks.bindTask(taskId(1), [THERE], "secondary");
-			// One that runs a program here is asked about all the same, and is
-			// never let with the task's plan.
-			expect(
-				await ask([
-					...["task", "gate", "edit", "g1"],
-					...["--until", "cmd:'true' every=2h"],
-				]),
-			).toEqual([{ about: "DevHub 全体", tasks: [] }]);
+			ports.store.unbind(taskId(1), HERE, ports.clock.now);
+			ports.service.tasks.bindTask(taskId(1), THERE);
 			// A terminal there is no Agent of the task.
 			expect(
 				await ask(["task", "gate", "remove", "g1"], TERMINAL),

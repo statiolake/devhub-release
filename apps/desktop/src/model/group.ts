@@ -13,11 +13,15 @@
  * - **A cursor per member** says what it has been told: a group turn starts
  *   with every entry after it, oldest first, and moves it on once the turn
  *   is answered. A failed turn leaves it, so nothing is lost.
+ * - **Only who is mentioned answers.** A message of the person's that
+ *   mentions nobody is said and no more: it reaches each member with its
+ *   next turn. A member's `@handle` in its 発言 is a 指名, as its `group ask`
+ *   during the turn is.
  * - **One turn at a time** (the floor). The turns due wait in the queue in
  *   the order they became due: the person's addressees in their answering
- *   order (mentioned, or drawn at random by the service and recorded with
- *   the message), then each 指名 in the order named. At most one queued
- *   turn per member.
+ *   order (mentioned, or for `@全員` drawn at random by the service and
+ *   recorded with the message), then each 指名 in the order named. At most
+ *   one queued turn per member.
  * - **The budget**: a round (one of the person's messages until the floor
  *   is theirs again) starts at most `budget` turns by 指名; a 指名 past it
  *   is held for the person to continue (+N) or stop. So a round runs at
@@ -41,6 +45,9 @@ export interface GroupMember {
   readonly rulesIn?: string;
 }
 
+/** What `@` names every member by; no member's handle. */
+export const EVERYONE_HANDLE = "全員";
+
 /** One line of the log; `n` counts from 1. */
 export type GroupEntry =
   | {
@@ -48,9 +55,9 @@ export type GroupEntry =
       readonly at: number;
       readonly kind: "person";
       readonly text: string;
-      /** Who answers, by handle, in answering order. */
+      /** Who answers, by handle, in answering order. Empty: nobody was mentioned. */
       readonly to: readonly string[];
-      /** No mention: every member, in an order drawn for this message. */
+      /** `@全員`: every member, in an order drawn for this message. */
       readonly drawn: boolean;
     }
   | {
@@ -126,7 +133,7 @@ export interface GroupState {
 }
 
 export type GroupInput =
-  /** The person's message; `order`: its addressees by agent id, in answering order. */
+  /** The person's message; `order`: its addressees by agent id, in answering order (none: nobody answers). */
   | {
       readonly kind: "person";
       readonly text: string;
@@ -214,44 +221,62 @@ export function emptyGroup(budget: number): GroupState {
 export function handleProblem(handle: string): string | undefined {
   if (handle.length === 0) return "a handle is not empty";
   if (/[\s@]/u.test(handle)) return `"${handle}" has a space or an @ in it`;
+  if (handle === EVERYONE_HANDLE)
+    return `@${EVERYONE_HANDLE} names every member`;
   return undefined;
 }
 
 /** A handle for an agent called `name`, unique among `taken`: its name, then `-2`, `-3`… */
 export function handleFor(name: string, taken: readonly string[]): string {
   const base = name.trim().replace(/@/gu, "").replace(/\s+/gu, "-") || "agent";
-  if (!taken.includes(base)) return base;
+  if (!taken.includes(base) && base !== EVERYONE_HANDLE) return base;
   for (let at = 2; ; at += 1) {
     const one = `${base}-${String(at)}`;
     if (!taken.includes(one)) return one;
   }
 }
 
+const PUNCTUATION = ".,:;!?、。，．：；！？)）」』";
+const TRAILING = new RegExp(`[${PUNCTUATION}]+$`, "u");
+const FROM_PUNCTUATION = /[,:;!?、。，．：；！？（）()「」『』].*$/u;
+
 /**
- * The `@handle`s the person's text names, in order, each at its first
- * mention, and the `@words` that name no member. A mention is `@` at the
- * start or after a space, up to the next space; trailing punctuation is not
- * part of it.
+ * The `@handle`s a text names, in order, each at its first mention; whether
+ * it names everyone (`@全員`); and the `@words` that name no member. A
+ * mention is `@` at the start or after a space, up to the next space, or up
+ * to the punctuation that follows the handle.
  */
 export function mentionsIn(
   text: string,
   members: readonly GroupMember[],
 ): {
   readonly agentIds: readonly string[];
+  readonly everyone: boolean;
   readonly unknown: readonly string[];
 } {
+  let everyone = false;
   const agentIds: string[] = [];
   const unknown: string[] = [];
   for (const match of text.matchAll(/(?:^|\s)@([^\s@]+)/gu)) {
-    const word = match[1]!.replace(/[.,:;!?、。，．：；！？)）」』]+$/u, "");
-    if (word === "") continue;
-    const member = members.find((one) => one.handle === word);
+    // As written first: a handle may itself hold punctuation.
+    const trimmed = match[1]!.replace(TRAILING, "");
+    const cut = trimmed.replace(FROM_PUNCTUATION, "");
+    const readings = [match[1]!, trimmed, cut];
+    if (trimmed === "") continue;
+    if (readings.includes(EVERYONE_HANDLE)) {
+      everyone = true;
+      continue;
+    }
+    const member = readings
+      .map((reading) => members.find((one) => one.handle === reading))
+      .find((one) => one !== undefined);
+    const word = cut === "" ? trimmed : cut;
     if (member === undefined) {
       if (!unknown.includes(word)) unknown.push(word);
     } else if (!agentIds.includes(member.agentId))
       agentIds.push(member.agentId);
   }
-  return { agentIds, unknown };
+  return { agentIds, everyone, unknown };
 }
 
 /** The mention (`mentionsIn`) being typed at `caret`, if any: where it starts and what is typed. */
@@ -271,6 +296,7 @@ function speaker(entry: GroupEntry, reader: GroupMember | undefined): string {
       const to = entry.to.map((handle) =>
         handle === reader?.handle ? `あなた (${handle})` : handle,
       );
+      if (to.length === 0) return "マスター (宛先なし)";
       return entry.drawn
         ? `マスター → 全員 (回答順: ${to.join(" → ")})`
         : `マスター → ${to.join(", ")}`;
@@ -446,13 +472,16 @@ class Run {
 
   person(text: string, order: readonly string[], drawn: boolean): void {
     if (text.trim() === "") throw new GroupRefused("the message is empty");
-    if (order.length === 0)
-      throw new GroupRefused("the message has nobody to answer it");
     if (new Set(order).size !== order.length)
       throw new GroupRefused("a member answers a message once");
     for (const agentId of order)
       if (this.member(agentId) === undefined)
         throw new GroupRefused(`${agentId} is not a member of the group`);
+    // To nobody: said, and whatever goes on goes on.
+    if (order.length === 0) {
+      this.log({ kind: "person", text, to: [], drawn: false });
+      return;
+    }
     // A new round: what 指名 left queued or held goes to the person.
     const leftover = this.state.queue.filter((due) => due.why.kind === "ask");
     const held = [
@@ -526,6 +555,11 @@ class Run {
         );
       if (!named.includes(member)) named.push(member);
     }
+    this.answer = this.nominate(floor, named).join("\n");
+  }
+
+  /** `named` given a turn after the floor's, within the round's budget: what comes of each, one line each. */
+  nominate(floor: GroupFloor, named: readonly GroupMember[]): string[] {
     const lines: string[] = [];
     let asked = floor.asked;
     let left = this.state.round.left;
@@ -565,7 +599,7 @@ class Run {
       round: { ...this.state.round, left },
       floor: { ...floor, asked },
     };
-    this.answer = lines.join("\n");
+    return lines;
   }
 
   written(
@@ -590,6 +624,15 @@ class Run {
   }
 
   answered(agentId: string, words: string | undefined): void {
+    // Whom its 発言 mentions is asked, as by `group ask` during the turn.
+    const others = this.state.members.filter((one) => one.agentId !== agentId);
+    const { agentIds, everyone } = mentionsIn(words ?? "", others);
+    this.nominate(
+      this.floorOf(agentId),
+      everyone
+        ? others
+        : agentIds.map((id) => others.find((one) => one.agentId === id)!),
+    );
     const floor = this.floorOf(agentId);
     const sameRound = floor.round === this.state.round.id;
     const queued = sameRound

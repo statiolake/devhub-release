@@ -13,7 +13,7 @@ import {
 	escalationRef,
 } from "../../../../model/raised.js";
 import { agoWords, dateTime } from "../../../../model/clockTime.js";
-import { PRIMARY_MEMBER } from "../../../../model/primaryMember.js";
+import { TASK_MEMBER } from "../../../../model/taskMember.js";
 import { workflowStepWords } from "../../../../model/wait.js";
 import { taskStateWords, trustWaitWords } from "../../../../model/taskState.js";
 import { waitJudgedWords } from "../../../../model/waitVerdict.js";
@@ -22,10 +22,9 @@ import type { TaskWire } from "../../../../ipc/orchestratorBoard.js";
 import { type Plan, taskRef } from "../../../../model/plan.js";
 import type { AgentOfTask } from "../../../../model/taskPresence.js";
 import type { Task } from "../../../../model/tasks.js";
-import type { TaskRole } from "../../../../model/taskAgents.js";
+import { memberInTheWay } from "../../../../model/taskAgents.js";
 import { leftoverLine } from "../../../../model/tasks.js";
 import { planLines } from "./plan.js";
-import { Refusal } from "../../../../model/refusal.js";
 
 /** `%12 確認中 「…」`: a task on one line, its state by the one function. */
 export function taskLine(
@@ -38,17 +37,17 @@ export function taskLine(
 	].join(" ");
 }
 
-/** A task's agents, its primary marked (主担当), or that it has none. */
+/** A task's agents, its member marked (担当), or that it has none. */
 export function agentsLine(task: TaskWire): string {
 	if (task.agents.length === 0) return "none";
 	const line = task.agents
 		.map(
 			(one) =>
-				`${one.agentId === task.primaryAgentId ? `${PRIMARY_MEMBER} ` : ""}${one.name} (${shortId(one.agentId)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
+				`${one.agentId === task.primaryAgentId ? `${TASK_MEMBER} ` : ""}${one.name} (${shortId(one.agentId)}, ${one.live ? (one.status ?? "open") : one.resumable ? "停止、再開可" : "stopped"})`,
 		)
 		.join(", ");
 	return task.primaryAgentId === undefined
-		? `${line} — 主担当なし: task primary ${String(task.id)} <agent> で決めてください`
+		? `${line} — 担当なし: agent resume <agent> で続けさせるか、新しく始めてください`
 		: line;
 }
 
@@ -137,19 +136,6 @@ export function taskDetailLines(task: TaskWire, now: number): string[] {
 }
 
 /**
- * The role a start binds its agent as, given with `--task` (the parser
- * requires it there, `roleOnTask`, `issueRole`): a start that binds with
- * none given is DevHub's own trouble, never a guess.
- */
-export function roleOf(role: TaskRole | undefined): TaskRole {
-	if (role === undefined)
-		throw new Refusal(
-			"--primary or --secondary is required to bind the agent to its task (DevHub reached the bind without it).",
-		);
-	return role;
-}
-
-/**
  * What stands on a task for the master (`whatStands`: its one trouble,
  * else its open escalations), one line each, in one form whatever it is:
  * `? !N 「…」 asked 3m ago`,
@@ -173,24 +159,39 @@ export function raisedLines(task: TaskWire, now: number): string[] {
 }
 
 /**
- * A start of an agent for `task` under the name one of its agents has,
- * open or resumable: the same member started twice (two
- * "member-1" on one task, from one notice given twice). Refused, with the
- * way on to the one there; another role is another `--name`.
+ * What stands in the way of a start of an agent for `task`: its member is
+ * open (`memberInTheWay`), or the name is one an agent of it has, open or
+ * resumable (the same member started twice, from one notice given twice).
+ * Refused, with the way on to the one there.
  */
-export function sameMemberProblem(
+export function memberProblem(
 	task: Task,
 	agents: readonly AgentOfTask[],
 	name: string | undefined,
+	/** A start of an agent for it is in flight (`Members.starting`). */
+	starting: boolean,
 	missing: string[],
 ): void {
+	if (starting) {
+		missing.push(
+			`${taskMark(task.id)} のエージェントをいま始めているところです。1 つのタスクのエージェントは 1 体なので、2 体目は始めません。始まったら task show ${String(task.id)} で見られます`,
+		);
+		return;
+	}
+	const inTheWay = memberInTheWay(task, (id) =>
+		agents.some((one) => one.record.agentId === id && one.open !== undefined),
+	);
+	if (inTheWay !== undefined) {
+		missing.push(inTheWay);
+		return;
+	}
 	if (name === undefined) return;
 	const same = agents.find(
 		(one) => one.name === name && (one.open !== undefined || one.resumable),
 	);
 	if (same === undefined) return;
 	missing.push(
-		`${taskMark(task.id)} にはもうエージェント “${name}” がいます (${shortId(same.id)}${same.record.agentId === task.primary ? `、${PRIMARY_MEMBER}` : ""}、${same.open !== undefined ? `開いている: agent send ${shortId(same.id)} --text "…" で届きます` : `停止: agent resume ${shortId(same.id)} で続けられます`})。同じ名前のエージェントは 2 体目を始めません。別の役割なら別の --name にしてください`,
+		`${taskMark(task.id)} にはもうエージェント “${name}” がいます (${shortId(same.id)}、${same.open !== undefined ? `開いている: agent send ${shortId(same.id)} --text "…" で届きます` : `停止: agent resume ${shortId(same.id)} で続けられます`})。同じ名前のエージェントは 2 体目を始めません。会話を引き継がせずに替えるなら別の --name にしてください`,
 	);
 }
 
