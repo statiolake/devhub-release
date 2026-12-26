@@ -265,15 +265,15 @@ body.is-moving-pane {
 }
 
 /*
- * A pane's handle (`PaneHandle.tsx`): one element in two sizes, centred on
- * the gap over the card's top right corner (`handleTop`), at the inset from
- * its right edge, 20 high, taking no height. Its right edge never moves; it widens leftward.
+ * A pane's handle (`PaneHandle.tsx`): one element in two sizes, the
+ * inset (`handleCorner`) in from the card's top right corner, 20 high,
+ * taking no height. Its right edge never moves; it widens leftward.
  *
  * At rest it is a mark, and only when the pane has state: the ground at
  * 70%, no elevation, one 12 glyph per state in the primary ink (the zoom
  * in the accent), 20 wide for one state and 16 more for each further one.
  * It takes no press there: what is under it is the page's. Once the pointer
- * rests in the gap at the corner, under it, or with the keys on one of its
+ * rests on the corner, under it, or with the keys on one of its
  * buttons (`data-open`, which `PaneHandle.tsx` says once), it is the handle:
  * opaque, with the float's elevation, every button 20 wide.
  * The change is the width, the ground's opacity and the elevation over
@@ -328,14 +328,17 @@ body.is-moving-pane {
   cursor: grab;
 }
 
-/* Where the handle is asked for, in the gap over the card's corner, while
-   the pointer is in the pane: the handle's grip lying down, in a resting
-   control's ink. A press goes to the divider under it. */
+/* Where the handle is asked for, in the card's corner, while the pointer is
+   in the pane: the handle's grip, in its box and its ink. A press goes to
+   the page under it. */
 .pane-grip {
   position: absolute;
   z-index: var(--z-chrome);
   display: flex;
   align-items: center;
+  justify-content: center;
+  width: var(--control-height-small);
+  height: var(--control-height-small);
   color: var(--secondary);
   opacity: 0;
   pointer-events: none;
@@ -349,7 +352,6 @@ body.is-moving-pane {
 .pane-grip svg {
   width: var(--icon-size-small);
   height: var(--icon-size-small);
-  transform: rotate(90deg);
 }
 
 /* A stack's mark: the layers and, in the handle, the icon of the page

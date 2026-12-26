@@ -83,12 +83,12 @@ The window is one chrome with cards on it. Every edge is one of four things.
 Which one is decided by how the two sides stand to each other, never by
 taste or by which file draws it.
 
-| The two sides are…                                           | They are parted by                                                                               | Why                                                                                      |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| The two sides are…                                          | They are parted by                                                                               | Why                                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | **Parts of the frame** (chrome ↔ chrome)                    | **Nothing**: position and space.                                                                 | They are one surface. A line between two parts of it is a cut in one thing.              |
 | **A page and the frame, a page and a page** (card ↔ chrome) | The card's **ground and corners**, and the **gap**: `--inset` of chrome.                         | A pane is an object on the frame. The space around an object parts it; a line would not. |
-| **One over the other**                                       | **Elevation**: a ring and a shadow, as one token.                                                | It really is above. A border as well would say it twice.                                 |
-| **Parts of one surface**                                     | **Space** first. Between the items of a series that must be told apart, a `--line-soft` divider. | Grouping is proximity. A box around a group that spacing already groups is noise.        |
+| **One over the other**                                      | **Elevation**: a ring and a shadow, as one token.                                                | It really is above. A border as well would say it twice.                                 |
+| **Parts of one surface**                                    | **Space** first. Between the items of a series that must be told apart, a `--line-soft` divider. | Grouping is proximity. A box around a group that spacing already groups is noise.        |
 
 Two exceptions, both stated:
 
@@ -119,16 +119,16 @@ The Sidebar is the chrome itself, not a card. Only pages are cards.
 
 ### The window's edges
 
-| Edge                                                       | Parted by                                      |
-| ---------------------------------------------------------- | ---------------------------------------------- |
+| Edge                                                    | Parted by                                      |
+| ------------------------------------------------------- | ---------------------------------------------- |
 | Title bar ↔ Sidebar, title bar ↔ strip, Sidebar ↔ strip | nothing: one chrome                            |
-| Tab ↔ tab                                                 | space (2px); the current tab's fill            |
-| Strip ↔ panes, Sidebar ↔ panes                           | the gap (8px)                                  |
-| Pane ↔ pane                                               | the gap (8px), which is also the resize handle |
-| Pane ↔ the window's right edge                            | the gap (8px)                                  |
-| Panes ↔ the status bar                                    | the gap (8px); the bar is the chrome           |
-| A browser's toolbar ↔ its web content                     | `--line` (foreign content)                     |
-| The window's outer edges                                   | never a line: the system draws the window      |
+| Tab ↔ tab                                               | space (2px); the current tab's fill            |
+| Strip ↔ panes, Sidebar ↔ panes                          | the gap (8px)                                  |
+| Pane ↔ pane                                             | the gap (8px), which is also the resize handle |
+| Pane ↔ the window's right edge                          | the gap (8px)                                  |
+| Panes ↔ the status bar                                  | the gap (8px); the bar is the chrome           |
+| A browser's toolbar ↔ its web content                   | `--line` (foreign content)                     |
+| The window's outer edges                                | never a line: the system draws the window      |
 
 There is no structural line in the window.
 
@@ -175,8 +175,8 @@ panes in several tabs).
   items.
 - **The handle** is what the pointer drags to re-lay the panes, and
   carries zoom and close. It is a handle, not a title bar: icons only, no
-  title. It is **one element in two sizes**, centred on the gap over the
-  card's top right corner and at the inset from its right edge, `--control-height-small` high, `--radius-small`,
+  title. It is **one element in two sizes**, `--inset` in from
+  the card's top and right edges, as every box in a card, `--control-height-small` high, `--radius-small`,
   ground `--raised`, taking no height; its right edge never moves and it
   widens leftward.
   - **At rest it is a mark**, and only when the pane has state; a pane
@@ -192,16 +192,17 @@ panes in several tabs).
     then detach; for a shared page, its glyph; for a receiver of a
     broadcast, its glyph (on; a press turns the tab's broadcast off); zoom
     (on while zoomed); close; and last the grip (dragged), at the right edge
-    the handle widens from, where the gap's grip lies: the pointer that opened
+    the handle widens from, where the grip is at rest: the pointer that opened
     the handle is on it already, and a press there drags. Small icon buttons
     (20), each named by its tooltip. 60 wide with no state, 134 with a stack, 174 at most.
   - **When**: once the pointer has rested (settled, 150ms) in the gap at the card's
     top right corner: above its top edge along the last 96px, or right of
-    its right edge down the first 48; and while it stays in that corner,
+    its right edge down the first 48; or on the grip by the corner
+    (20 × 20); and while it stays in that corner,
     down to the handle's lower edge, or on the handle; while one of its
     buttons has keyboard focus; on the dragged pane during a drag. **The
-    handle is asked for from the chrome, never from the page**: the gap is
-    DevHub's, so a pointer over a card, on its way to whatever the page has
+    handle is asked for from the chrome and its own grip, never from the rest
+    of the page**: a pointer over a card, on its way to whatever the page has
     there, never brings the handle, and crossing the gap (from the tab
     strip into a page) does not either. The gap is also the divider's grab,
     so a press puts an open handle away and nothing asks for one again until
@@ -209,10 +210,10 @@ panes in several tabs).
     extension's page and its web frame included; no page has to make room
     for it to stay usable.
   - **Where to find it**: while the pointer is in a pane (over its card, a
-    web page included, or in its corner of the gap), the handle's grip lies
-    on its side in the gap over the card's top right corner, its right end
-    at the inset: 12 wide, `--secondary`, in and out by `--motion-fast`. It
-    takes no room and no press: the gap under it stays the divider's. It
+    web page included, or in its corner of the gap), the handle's grip is
+    by the card's top right corner, where the open handle has it: 12 wide, `--secondary`, in and out by `--motion-fast`. It
+    takes no room and no press: until the handle opens, a press there is the
+    page's. It
     goes when the handle opens and while a pane is dragged, and is not there
     for a pane alone that cannot be moved. The dots, not a bar: a bar in the
     gap is the divider's mark.
@@ -222,11 +223,11 @@ panes in several tabs).
     heading) covers them.
   - **Motion**: width, the ground's opacity and the elevation over
     `--motion-fast` with `--ease-standard`, both ways; a pane with no mark
-    gets the handle from zero width in the same place, level with the grip in
-    the gap. Reduced motion: no
+    gets the handle from zero width in the same place, its grip where
+    the grip was. Reduced motion: no
     animation.
-  - **What it covers**: the handle reaches 6px over the card and 6px over what is above the
-    gap. At rest the mark lies over the top of the last 3 columns (5, 7) of a terminal's first line, which show through it at 1.9:1 (light)
+  - **What it covers**: the handle lies wholly over the card and leaves the
+    gap and the card's own inset clear. At rest the mark lies over the last 3 columns (5, 7) of a terminal's first lines, which show through it at 1.9:1 (light)
     and 2.1:1 (dark): visible, not comfortable to read, so this corner never
     holds essential content, and a row of controls along a page's top ends
     before it. The open handle covers the last 8 columns (18 with a stack,
@@ -1893,8 +1894,8 @@ about.
   and at least 64; a title cuts at its end; the close takes room only on
   the current tab and under the pointer. Under 64 the tabs furthest from
   the current one leave into a count after the "+", which opens the picker.
-- **The row's end** keeps its last 188px clear: the pane's handle is on the
-  same line (same top, same height, 174 at its widest), never over a tab.
+- **The row's end** keeps its last 188px clear: the pane's handle is in
+  that corner (174 at its widest), never over a tab.
 - **Whose session a web tab is in.** A Workspace has one browser; each web tab
   is in a container: the person's kept session, one of the person's
   private containers, or one of an Agent's. Each container but the kept

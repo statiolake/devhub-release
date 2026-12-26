@@ -76,7 +76,7 @@ import { renderings } from "../../model/layoutRenderings";
 import { PANE_LEAST_WIDTH, pathKey } from "../../model/layoutPlaces";
 import { GROUP_COLOUR_COUNT } from "../../model/innerTabs";
 import { placedAt } from "../../model/geometry";
-import { dividedSizes, PANE_INSET, treePanes } from "../../model/windowLayout";
+import { dividedSizes, treePanes } from "../../model/windowLayout";
 import type { PaneBridge } from "../../ipc/contract";
 import { treeOf } from "../../ipc/window";
 import { paneKeyWords } from "../../model/paneCommands";
@@ -94,7 +94,7 @@ import {
   PageKindGlyph,
 } from "./PaneHandle";
 import { tabKeys, type KeyedTab } from "./tabKeys";
-import { handleTop } from "./handleZone";
+import { handleCorner } from "./handleZone";
 import { useHandleAsk } from "./useHandleAsk";
 import { usePaneDrag } from "./usePaneDrag";
 import { Empty, Failure } from "../components/shell/SurfaceState";
@@ -689,9 +689,8 @@ function TreeView({
             <HandleGrip
               key={`grip:${pane.id}`}
               style={{
-                top: box.y - PANE_INSET,
-                right: size.width - (box.x + box.width) + PANE_INSET,
-                height: PANE_INSET,
+                top: handleCorner(box).y,
+                right: size.width - handleCorner(box).x,
               }}
               shown={over === pane.id && near !== pane.id && drag === undefined}
             />
@@ -699,10 +698,10 @@ function TreeView({
           <PaneHandle
             key={`handle:${pane.id}`}
             pane={pane.id}
-            // Centred on the gap over the card, where its grip is seen.
+            // By the card's top right corner, where its grip is seen.
             style={{
-              top: handleTop(box),
-              right: size.width - (box.x + box.width) + PANE_INSET,
+              top: handleCorner(box).y,
+              right: size.width - handleCorner(box).x,
             }}
             near={near === pane.id}
             beneath={under && (looks?.[under.id] ?? under.of)}

@@ -1,10 +1,10 @@
 /**
  * A pane's handle (`docs/design-language.md`, "Panes, the gap, focus, the
  * handle"): what the pointer drags to re-lay the panes, with zoom and
- * close. One element in two sizes on the gap over the card's top right,
+ * close. One element in two sizes in the card's top right corner,
  * taking no height: at rest a small translucent mark, and only when the pane has
  * state (a stack, a shared page, a zoom), which takes no press; once the
- * pointer rests in the gap at that corner (`handleZone.ts`), or with the
+ * pointer rests on that corner (`handleZone.ts`), or with the
  * keys on one of its buttons, the handle itself. It widens leftward; its
  * right edge never moves.
  *
@@ -129,9 +129,9 @@ export function PageKindGlyph({ of }: { readonly of: PageLook }) {
 }
 
 /**
- * Where a pane's handle is asked for: the handle's own grip, lying down, in
- * the gap over the card's top right corner. It is only looked at; the gap
- * under it stays the divider's.
+ * Where a pane's handle is asked for: the handle's own grip, in the
+ * card's top right corner, where the open handle has it. It is only looked
+ * at: a press before the handle has opened goes to the page.
  */
 export function HandleGrip({
   style,
@@ -155,7 +155,7 @@ export function HandleGrip({
 export interface PaneHandleProps {
   readonly pane: string;
   readonly style: CSSProperties;
-  /** It was asked for from the gap at the card's corner (`handleZone.ts`). */
+  /** It was asked for from the card's corner (`handleZone.ts`). */
   readonly near: boolean;
   /** The glyph of the page beneath the one shown, when the pane is a stack. */
   readonly beneath: PageLook | undefined;
@@ -314,7 +314,7 @@ export function PaneHandle({
             "close",
             pane,
           ])}
-      {/* Last, at the edge the handle widens from: where the gap's own grip lies
+      {/* Last, at the edge the handle widens from: where the grip is
           at rest, so the pointer that opened the handle is on it already. */}
       {locked || onGrip === undefined ? null : (
         <span

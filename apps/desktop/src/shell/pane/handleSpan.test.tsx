@@ -3,8 +3,7 @@
 /**
  * A row under a pane's handle keeps the handle's widest clear
  * (`--handle-span`, `tokens.css`): the handle with everything it can hold
- * is no wider than that, and a page's own tabs end short of it by it and
- * the inset the handle stands at. So no tab reaches the handle's box.
+ * is no wider than that, and a page's own tabs end an inset short of it. So no tab reaches the handle's box.
  */
 
 import { cleanup, render } from "@testing-library/react";
@@ -52,7 +51,7 @@ describe("the handle's span", () => {
     expect(widest).toBeLessThanOrEqual(px("--handle-span"));
   });
 
-  it("is what a page's own tabs keep clear, with the handle's inset", () => {
+  it("is what a page's own tabs keep clear, and an inset", () => {
     const css = readSheet("src/shell/styles/macos.css");
     const rule = /\.mac-inner-tabs \{[^}]*\}/u.exec(css)?.[0] ?? "";
     expect(rule.replace(/\s+/gu, " ")).toMatch(

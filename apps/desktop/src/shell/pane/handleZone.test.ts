@@ -11,12 +11,24 @@ const PANES = new Map([
   ["under", UNDER],
 ]);
 
-describe("the handle is asked for from the gap, never from the page", () => {
-  it("asks nowhere over a card, its top right corner included", () => {
+describe("the handle is asked for from the gap and the grip, never from the rest of the page", () => {
+  it("asks over a card only on the grip in its top right corner", () => {
     for (const box of PANES.values())
       for (let x = box.x; x < box.x + box.width; x += 1)
-        for (const y of [box.y, box.y + 1, box.y + 10, box.y + 47])
-          expect(asksForHandle(PANES, { x, y })).toBeUndefined();
+        for (const y of [
+          box.y,
+          box.y + 7,
+          box.y + 8,
+          box.y + 27,
+          box.y + 28,
+          box.y + 47,
+        ])
+          expect(asksForHandle(PANES, { x, y }) !== undefined).toBe(
+            x >= box.x + box.width - 28 &&
+              x < box.x + box.width - 8 &&
+              y >= box.y + 8 &&
+              y < box.y + 28,
+          );
   });
 
   it("asks above the corner and right of it, each card for itself", () => {
@@ -32,7 +44,7 @@ describe("the handle is asked for from the gap, never from the page", () => {
   it("stays while the pointer is in the corner, and goes once it is on the page below", () => {
     expect(keepsHandle(LEFT, { x: 380, y: 40 })).toBe(true);
     expect(keepsHandle(LEFT, { x: 380, y: 30 })).toBe(true);
-    expect(keepsHandle(LEFT, { x: 380, y: 50 })).toBe(false);
+    expect(keepsHandle(LEFT, { x: 380, y: 64 })).toBe(false);
     expect(keepsHandle(LEFT, { x: 200, y: 40 })).toBe(false);
   });
 });
